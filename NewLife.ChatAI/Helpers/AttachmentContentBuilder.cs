@@ -24,6 +24,9 @@ public static class AttachmentContentBuilder
     /// <summary>单个附件注入上下文的最大字符数。超大表格只保留前段，避免挤占模型上下文窗口</summary>
     public const Int32 MaxDocumentChars = 200_000;
 
+    /// <summary>直接注入上下文的字符上限。超过该长度只注入开头，并把完整文本留给 read_file 分页读取</summary>
+    public const Int32 MaxInlineDocumentChars = 8_000;
+
     /// <summary>OOXML 容器修复的体积上限。超过该大小的附件不做容器修复，直接按原样解析</summary>
     private const Int32 MaxRepairSize = 64 * 1024 * 1024;
 
@@ -64,8 +67,10 @@ public static class AttachmentContentBuilder
     /// <param name="attachmentsJson">附件 ID 列表 JSON（Int64 或字符串数组）</param>
     /// <param name="textContent">用户文本内容</param>
     /// <param name="inlineImages">内联图片列表（可选），用于直接传入图片内容而非附件 ID</param>
+    /// <param name="attachmentPathPrefix">附件虚拟路径前缀（可选）。宿主把附件暴露为只读文件时传入，
+    /// 超长文档将引导模型改用 read_file/grep_search；为空时按传统方式截断注入</param>
     /// <returns>多模态或纯文本 AiChatMessage</returns>
-    public static AiChatMessage Build(String attachmentsJson, String? textContent, IList<ImageContent>? inlineImages = null)
+    public static AiChatMessage Build(String attachmentsJson, String? textContent, IList<ImageContent>? inlineImages = null, String? attachmentPathPrefix = null)
     {
         var contents = new List<AIContent>();
         var docParts = new List<String>();
@@ -93,27 +98,28 @@ public static class AttachmentContentBuilder
                     }
 
                     name = att.FileName;
-                    var filePath = att.IsLocalStorage() ? att.GetFilePath() : null;
-                    var data = ReadAttachmentBytes(att);
-                    if (data == null || data.Length == 0)
-                    {
-                        XTrace.WriteLine("[AttachmentContentBuilder] 附件读取失败：Id={0} FileName={1} Storage={2} FilePath={3}", att.Id, att.FileName, att.Storage, filePath);
-                        docParts.Add(BuildUnreadableNote(name, "文件缺失或存储不可访问"));
-                        continue;
-                    }
-
                     if (!att.ContentType.IsNullOrEmpty() && att.ContentType.StartsWithIgnoreCase("image/"))
+                    {
+                        var data = ReadAttachmentBytes(att);
+                        if (data == null || data.Length == 0)
+                        {
+                            XTrace.WriteLine("[AttachmentContentBuilder] 附件读取失败：Id={0} FileName={1} Storage={2}", att.Id, att.FileName, att.Storage);
+                            docParts.Add(BuildUnreadableNote(name, "文件缺失或存储不可访问"));
+                            continue;
+                        }
+
                         contents.Add(new ImageContent { Data = data, MediaType = att.ContentType });
+                    }
                     else
                     {
                         // 非图片文件：提取文本作为上下文注入消息。扩展名可能与真实内容不一致（ERP 导出常把 HTML/CSV 存成 .xls），按内容识别
-                        var docText = filePath != null ? ExtractDocumentAsMarkdown(filePath, name) : ExtractDocumentAsMarkdown(data, name);
+                        var docText = GetDocumentText(att);
                         if (!docText.IsNullOrEmpty())
-                            docParts.Add($"【附件：{name}】\n{docText}");
+                            docParts.Add(BuildDocumentPart(name, docText, attachmentPathPrefix));
                         else
                         {
                             XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：Id={0} FileName={1} ContentType={2}", att.Id, name, att.ContentType);
-                            docParts.Add(BuildUnreadableNote(name, "文件格式无法解析"));
+                            docParts.Add(BuildUnreadableNote(name, "文件缺失或格式无法解析"));
                         }
                     }
                 }
@@ -406,6 +412,63 @@ public static class AttachmentContentBuilder
     /// <returns>注入消息的提示文本</returns>
     private static String BuildUnreadableNote(String? fileName, String reason)
         => $"【附件：{fileName}】\n（该附件未能读取：{reason}。请如实告知用户附件无法识别，并建议重新上传或改用其它格式。）";
+
+    /// <summary>构建附件文本注入片段。短文档全量注入；超长文档只注入开头，并给出虚拟路径引导
+    /// 模型改用 read_file 分页读取或 grep_search 定位，避免把几万行表格硬塞进上下文</summary>
+    /// <param name="fileName">附件文件名</param>
+    /// <param name="text">提取出的全文</param>
+    /// <param name="pathPrefix">附件虚拟路径前缀；为空表示宿主不提供文件访问</param>
+    /// <returns>注入消息的文本片段</returns>
+    private static String BuildDocumentPart(String? fileName, String text, String? pathPrefix)
+    {
+        if (text.Length <= MaxInlineDocumentChars || pathPrefix.IsNullOrEmpty())
+            return $"【附件：{fileName}】\n{text}";
+
+        var path = pathPrefix + fileName;
+        var sb = new StringBuilder();
+        sb.AppendLine($"【附件：{fileName}】");
+        sb.AppendLine($"（该文档共 {text.Length:N0} 字符，此处只给出开头 {MaxInlineDocumentChars:N0} 字符。虚拟路径：{path}）");
+        sb.AppendLine($"（需要其它内容时：用 read_file 读取 {path} 并指定 startLine/endLine 分页获取，或用 grep_search 搜索关键词定位行号。）");
+        sb.AppendLine();
+        sb.Append(text[..MaxInlineDocumentChars]);
+
+        return sb.ToString();
+    }
+
+    /// <summary>读取附件的文本内容（Markdown/纯文本）。首次解析后按"附件路径+文件长度"缓存到磁盘，
+    /// 后续读取直接命中缓存；缓存丢失可随时重建</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>文本内容；文件缺失或无法解析时返回 null</returns>
+    public static String? GetDocumentText(Attachment att)
+    {
+        if (att == null) return null;
+
+        // 云存储附件没有本地路径，直接按字节解析（不落缓存）
+        if (!att.IsLocalStorage())
+        {
+            var bytes = ReadAttachmentBytes(att);
+            return bytes == null || bytes.Length == 0 ? null : ExtractDocumentAsMarkdown(bytes, att.FileName);
+        }
+
+        var filePath = att.GetFilePath();
+        if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) return null;
+
+        var cacheFile = $"{filePath}.{new FileInfo(filePath).Length}.md";
+        try
+        {
+            if (File.Exists(cacheFile)) return File.ReadAllText(cacheFile, Encoding.UTF8);
+        }
+        catch (Exception ex) { XTrace.WriteException(ex); }
+
+        var text = ExtractDocumentAsMarkdown(filePath!, att.FileName);
+        if (!text.IsNullOrEmpty())
+        {
+            try { File.WriteAllText(cacheFile, text, new UTF8Encoding(false)); }
+            catch (Exception ex) { XTrace.WriteException(ex); }
+        }
+
+        return text;
+    }
 
     /// <summary>读取附件文件字节。本地存储直接读磁盘，云存储（OSS/COS/七牛/EasyIO）按 <see cref="Attachment.GetUrl"/> 下载</summary>
     /// <param name="att">附件实体</param>
