@@ -50,6 +50,16 @@ public static class AttachmentContentBuilder
     private static readonly Regex _htmlBlockRegex = new(@"<\s*(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex _htmlTagRegex = new(@"<[^>]+>", RegexOptions.Compiled);
     private static readonly Regex _blankLineRegex = new(@"[ \t]+\r?\n", RegexOptions.Compiled);
+    /// <summary>附件文本缓存目录（系统临时目录下，按天清理）。缓存可随时重建，丢失不影响功能</summary>
+    private static readonly String _cacheDir = Path.Combine(Path.GetTempPath(), "StarChat", "AttachmentCache");
+
+    /// <summary>缓存保留天数。超过该天数未更新的缓存文件在每日例行清理时删除</summary>
+    public const Int32 CacheRetentionDays = 7;
+
+    /// <summary>最近一次缓存清理日期（每进程每天最多清理一次）</summary>
+    private static DateTime _lastCleanup;
+    private static readonly Object _cleanupLock = new();
+
     private static readonly HttpClient _httpClient = ToolHelper.CreateDefaultHttpClient();
 
     static AttachmentContentBuilder() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -435,39 +445,78 @@ public static class AttachmentContentBuilder
         return sb.ToString();
     }
 
-    /// <summary>读取附件的文本内容（Markdown/纯文本）。首次解析后按"附件路径+文件长度"缓存到磁盘，
-    /// 后续读取直接命中缓存；缓存丢失可随时重建</summary>
+    /// <summary>读取附件的文本内容（Markdown/纯文本）。首次解析后缓存到临时目录，后续读取直接命中；
+    /// 缓存按天清理（保留 <see cref="CacheRetentionDays"/> 天），丢失可随时重建</summary>
     /// <param name="att">附件实体</param>
     /// <returns>文本内容；文件缺失或无法解析时返回 null</returns>
     public static String? GetDocumentText(Attachment att)
     {
         if (att == null) return null;
 
-        // 云存储附件没有本地路径，直接按字节解析（不落缓存）
-        if (!att.IsLocalStorage())
-        {
-            var bytes = ReadAttachmentBytes(att);
-            return bytes == null || bytes.Length == 0 ? null : ExtractDocumentAsMarkdown(bytes, att.FileName);
-        }
-
-        var filePath = att.GetFilePath();
-        if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) return null;
-
-        var cacheFile = $"{filePath}.{new FileInfo(filePath).Length}.md";
+        var cacheFile = GetCachePath(att);
         try
         {
             if (File.Exists(cacheFile)) return File.ReadAllText(cacheFile, Encoding.UTF8);
         }
         catch (Exception ex) { XTrace.WriteException(ex); }
 
-        var text = ExtractDocumentAsMarkdown(filePath!, att.FileName);
-        if (!text.IsNullOrEmpty())
+        var text = att.IsLocalStorage()
+            ? ExtractDocumentAsMarkdown(att.GetFilePath()!, att.FileName)
+            : ExtractDocumentAsMarkdown(ReadAttachmentBytes(att) ?? [], att.FileName);
+
+        // 云存储附件下载失败时不写缓存，避免把空内容固化下来
+        if (!text.IsNullOrEmpty() && cacheFile != null)
         {
-            try { File.WriteAllText(cacheFile, text, new UTF8Encoding(false)); }
+            try
+            {
+                Directory.CreateDirectory(_cacheDir);
+                File.WriteAllText(cacheFile, text, new UTF8Encoding(false));
+                EnsureCacheCleanup();
+            }
             catch (Exception ex) { XTrace.WriteException(ex); }
         }
 
         return text;
+    }
+
+    /// <summary>获取附件文本缓存文件路径</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>缓存文件完整路径（按附件编号+大小隔离）</returns>
+    public static String GetCachePath(Attachment att) => Path.Combine(_cacheDir, $"{att.Id}.{att.Size}.md");
+
+    /// <summary>每日例行清理过期缓存。仅在成功写入缓存后触发，进程内每天最多一次</summary>
+    private static void EnsureCacheCleanup()
+    {
+        var today = DateTime.Today;
+        if (_lastCleanup >= today) return;
+
+        lock (_cleanupLock)
+        {
+            if (_lastCleanup >= today) return;
+            _lastCleanup = today;
+
+            try
+            {
+                if (!Directory.Exists(_cacheDir)) return;
+
+                var expired = DateTime.Now.AddDays(-CacheRetentionDays);
+                var count = 0;
+                foreach (var file in Directory.GetFiles(_cacheDir, "*.md"))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTime(file) >= expired) continue;
+
+                        File.Delete(file);
+                        count++;
+                    }
+                    catch { }
+                }
+
+                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理过期附件文本缓存 {0} 个", count);
+            }
+            catch (Exception ex) { XTrace.WriteException(ex); }
+        }
     }
 
     /// <summary>读取附件文件字节。本地存储直接读磁盘，云存储（OSS/COS/七牛/EasyIO）按 <see cref="Attachment.GetUrl"/> 下载</summary>
