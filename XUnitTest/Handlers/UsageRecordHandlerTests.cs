@@ -64,6 +64,53 @@ public class UsageRecordHandlerTests
 
     #endregion
 
+    #region OnAfter — 来源守卫
+
+    [Fact]
+    [DisplayName("OnAfter—网关来源不写用量，由网关出口统一记录")]
+    public async Task OnAfter_GatewaySource_SkipsRecord()
+    {
+        var service = new CountingUsageService();
+        var handler = new UsageRecordHandler(service);
+        var flow = BuildFlow();
+        flow.Source = ChatFlowSource.Gateway;
+
+        await handler.OnAfter(flow, CancellationToken.None);
+
+        Assert.Equal(0, service.Count);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—Web 来源写入一次用量")]
+    public async Task OnAfter_WebSource_RecordsOnce()
+    {
+        var service = new CountingUsageService();
+        var handler = new UsageRecordHandler(service);
+        var flow = BuildFlow();
+        flow.Source = ChatFlowSource.Web;
+
+        await handler.OnAfter(flow, CancellationToken.None);
+
+        Assert.Equal(1, service.Count);
+        Assert.Equal("Chat", service.LastSource);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—渠道来源仍由本处理器记录")]
+    public async Task OnAfter_ChannelSource_RecordsOnce()
+    {
+        var service = new CountingUsageService();
+        var handler = new UsageRecordHandler(service);
+        var flow = BuildFlow();
+        flow.Source = ChatFlowSource.Channel;
+
+        await handler.OnAfter(flow, CancellationToken.None);
+
+        Assert.Equal(1, service.Count);
+    }
+
+    #endregion
+
     // ── 工厂方法 ──────────────────────────────────────────────────────────
 
     private static MessageFlowContext BuildFlow() => new()
@@ -109,5 +156,43 @@ public class UsageRecordHandlerTests
             get => Items.TryGetValue(key, out var v) ? v : null;
             set => Items[key] = value;
         }
+    }
+
+    /// <summary>只统计 Record 调用次数的用量服务替身</summary>
+    private sealed class CountingUsageService : UsageService
+    {
+        public Int32 Count { get; private set; }
+
+        public String? LastSource { get; private set; }
+
+        public CountingUsageService() : base(new FakeChatSetting(), Logger.Null) { }
+
+        public override UsageRecord? Record(IConversation conversation, IChatMessage? message, IAppKey? appKey, IModelConfig? model, UsageDetails usage, String source)
+        {
+            Count++;
+            LastSource = source;
+            return null;
+        }
+    }
+
+    /// <summary>最小配置替身</summary>
+    private sealed class FakeChatSetting : IChatSetting
+    {
+        public Boolean AutoGenerateTitle => true;
+        public Int32 DefaultModel => 0;
+        public String LightweightModel => "";
+        public String EmbedModel => "";
+        public String RerankModel => "";
+        public Int32 DefaultContextRounds => 20;
+        public Int32 ToolMaxIterations => 10;
+        public Int32 ToolResultMaxChars => 0;
+        public Int32 SkillBudgetChars => 8000;
+        public String QuerySqlAllowedOperations => "INSERT,UPDATE";
+        public String SystemInstruction => "";
+        public Boolean EnableUsageStats => true;
+        public Boolean EnableFunctionCalling => true;
+        public Boolean EnableMcp => true;
+        public Boolean BackgroundGeneration => true;
+        public Boolean EnableUserIsolation => false;
     }
 }
