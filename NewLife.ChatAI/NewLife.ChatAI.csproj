@@ -80,7 +80,7 @@
     <PackageReference Include="NewLife.Cube.Core" Version="6.16.2026.1030" />
     <PackageReference Include="NewLife.Holiday" Version="1.5.2026.1024" />
     <PackageReference Include="NewLife.MySql" Version="1.5.2026.1024" />
-    <PackageReference Include="NewLife.Office" Version="1.5.2026.1024" />
+    <PackageReference Include="NewLife.Office" Version="1.5.2026.1115-beta1618" />
     <PackageReference Include="NewLife.XCode" Version="12.3.2026.1024" />
   </ItemGroup>
 
