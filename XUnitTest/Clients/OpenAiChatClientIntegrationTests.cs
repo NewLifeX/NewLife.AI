@@ -106,10 +106,10 @@ public class OpenAiChatClientIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("非流式_QwenTurbo_轻量模型可用")]
-    public async Task ChatAsync_QwenTurbo_Works()
+    [DisplayName("非流式_QwenFlash_轻量模型可用")]
+    public async Task ChatAsync_QwenFlash_Works()
     {
-        var request = CreateSimpleRequest("qwen-turbo", "1+1等于几？只回答数字");
+        var request = CreateSimpleRequest("qwen-flash", "1+1等于几？只回答数字");
         var response = await ChatAsync(request);
 
         Assert.NotNull(response);
@@ -1060,7 +1060,7 @@ public class OpenAiChatClientIntegrationTests
     [DisplayName("Options_Endpoint尾部斜杠被正确处理")]
     public async Task Options_TrailingSlash_Handled()
     {
-        var request = CreateSimpleRequest("qwen-turbo", "hi", 10);
+        var request = CreateSimpleRequest("qwen-flash", "hi", 10);
         var options = new AiClientOptions
         {
             Endpoint = Endpoint + "/",
@@ -1082,7 +1082,7 @@ public class OpenAiChatClientIntegrationTests
     {
         var tasks = Enumerable.Range(1, 3).Select(i =>
         {
-            var request = CreateSimpleRequest("qwen-turbo", $"{i}+{i}=?", 10);
+            var request = CreateSimpleRequest("qwen-flash", $"{i}+{i}=?", 10);
             return ChatAsync(request, CreateOptions());
         }).ToArray();
 
@@ -1101,12 +1101,12 @@ public class OpenAiChatClientIntegrationTests
     public async Task ChatAsync_And_StreamAsync_Interleaved()
     {
         // 非流式
-        var request1 = CreateSimpleRequest("qwen-turbo", "1+1=?", 10);
+        var request1 = CreateSimpleRequest("qwen-flash", "1+1=?", 10);
         var response1 = await ChatAsync(request1);
         Assert.NotNull(response1?.Messages);
 
         // 流式
-        var request2 = CreateSimpleRequest("qwen-turbo", "2+2=?", 10);
+        var request2 = CreateSimpleRequest("qwen-flash", "2+2=?", 10);
         request2.Stream = true;
         var chunks = new List<IChatResponse>();
         await foreach (var chunk in ChatStreamAsync(request2))
@@ -1116,7 +1116,7 @@ public class OpenAiChatClientIntegrationTests
         Assert.NotEmpty(chunks);
 
         // 再次非流式
-        var request3 = CreateSimpleRequest("qwen-turbo", "3+3=?", 10);
+        var request3 = CreateSimpleRequest("qwen-flash", "3+3=?", 10);
         var response3 = await ChatAsync(request3);
         Assert.NotNull(response3?.Messages);
     }

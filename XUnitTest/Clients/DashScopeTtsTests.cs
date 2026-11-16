@@ -28,6 +28,9 @@ namespace XUnitTest.Clients;
 /// </remarks>
 public class DashScopeTtsTests
 {
+    /// <summary>千问 TTS 在用模型。qwen-tts 已从百炼下线，统一使用 qwen3-tts-flash</summary>
+    private const String QwenTtsModel = "qwen3-tts-flash";
+
     private readonly String _apiKey;
     private readonly String? _organization;
 
@@ -258,7 +261,7 @@ public class DashScopeTtsTests
     #region Qwen-TTS 非实时 HTTP 合成
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("SpeechAsync_qwen_tts_合成音频并记录Token用量")]
+    [DisplayName("SpeechAsync_qwen3_tts_flash_合成音频并记录Token用量")]
     public async Task SpeechAsync_QwenTts_ReturnsAudio()
     {
         EnsureConfiguredApiKeyAvailable();
@@ -266,7 +269,7 @@ public class DashScopeTtsTests
         using var client = new DashScopeChatClient(CreateOptions());
         var request = new SpeechRequest
         {
-            Model = "qwen-tts",
+            Model = QwenTtsModel,
             Input = "你好，欢迎使用千问语音合成服务。",
             Voice = "Cherry",
             ResponseFormat = "mp3",
@@ -308,7 +311,7 @@ public class DashScopeTtsTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("SpeechAsync_qwen_tts_带language_type参数")]
+    [DisplayName("SpeechAsync_qwen3_tts_flash_带language_type参数")]
     public async Task SpeechAsync_QwenTts_WithLanguageType()
     {
         EnsureConfiguredApiKeyAvailable();
@@ -316,7 +319,7 @@ public class DashScopeTtsTests
         using var client = new DashScopeChatClient(CreateOptions());
         var request = new SpeechRequest
         {
-            Model = "qwen-tts",
+            Model = QwenTtsModel,
             Input = "Hello, welcome to Qwen TTS.",
             Voice = "Cherry",
             ResponseFormat = "mp3",
@@ -333,7 +336,7 @@ public class DashScopeTtsTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("SpeechAsync_qwen_tts_OAPI音色映射为Cherry")]
+    [DisplayName("SpeechAsync_qwen3_tts_flash_OAPI音色映射为Cherry")]
     public async Task SpeechAsync_QwenTts_OapiVoiceMappedToCherry()
     {
         EnsureConfiguredApiKeyAvailable();
@@ -341,7 +344,7 @@ public class DashScopeTtsTests
         using var client = new DashScopeChatClient(CreateOptions());
         var request = new SpeechRequest
         {
-            Model = "qwen-tts",
+            Model = QwenTtsModel,
             Input = "测试默认音色映射。",
             Voice = "alloy",
             ResponseFormat = "mp3",
@@ -357,7 +360,7 @@ public class DashScopeTtsTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("SpeechAsync_qwen_tts_CancellationToken取消")]
+    [DisplayName("SpeechAsync_qwen3_tts_flash_CancellationToken取消")]
     public async Task SpeechAsync_QwenTts_Cancellation()
     {
         EnsureConfiguredApiKeyAvailable();
@@ -365,7 +368,7 @@ public class DashScopeTtsTests
         using var client = new DashScopeChatClient(CreateOptions());
         var request = new SpeechRequest
         {
-            Model = "qwen-tts",
+            Model = QwenTtsModel,
             Input = "人工智能是计算机科学的一个分支，它企图了解智能的实质，并生产出一种新的能以人类智能相似的方式做出反应的智能机器。该领域的研究包括机器人、语言识别、图像识别、自然语言处理和专家系统等。",
             Voice = "Cherry",
             ResponseFormat = "mp3",

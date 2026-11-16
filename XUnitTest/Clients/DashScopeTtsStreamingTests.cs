@@ -242,7 +242,7 @@ public class DashScopeTtsStreamingTests
     }
 
     [Fact]
-    [DisplayName("SpeechStreamAsync_qwen_tts_realtime_Cherry音色")]
+    [DisplayName("SpeechStreamAsync_qwen3_tts_flash_realtime_Cherry音色")]
     public async Task SpeechStreamAsync_QwenTtsRealtime_CherryVoice()
     {
         if (String.IsNullOrEmpty(_apiKey) || String.IsNullOrEmpty(_organization)) return;
@@ -251,7 +251,8 @@ public class DashScopeTtsStreamingTests
         using var client = new DashScopeChatClient(option);
         var request = new SpeechRequest
         {
-            Model = "qwen-tts-realtime",
+            // qwen-tts-realtime 已下线，改用 qwen3-tts-flash-realtime（Cherry 为其支持音色）
+            Model = "qwen3-tts-flash-realtime",
             Input = "这是一段简短的测试文本。",
             Voice = "Cherry",
             ResponseFormat = "pcm",
@@ -363,20 +364,21 @@ public class DashScopeTtsStreamingTests
     }
 
     [Fact]
-    [DisplayName("SpeechStreamAsync_qwen3_tts_instruct_flash_realtime_opus格式")]
+    [DisplayName("SpeechStreamAsync_qwen3_tts_flash_realtime_Stella音色opus格式")]
     public async Task SpeechStreamAsync_Qwen3TtsInstructFlashRealtime_OpusFormat()
     {
         if (String.IsNullOrEmpty(_apiKey) || String.IsNullOrEmpty(_organization)) return;
 
         var option = CreateOptions();
-        option.Model = "qwen3-tts-instruct-flash-realtime";
+        // qwen3-tts-instruct-flash-realtime 已下线，改用 qwen3-tts-flash-realtime（Stella 音色覆盖非 Cherry 分支）
+        option.Model = "qwen3-tts-flash-realtime";
 
         using var client = new DashScopeChatClient(option);
         var request = new SpeechRequest
         {
-            Model = "qwen3-tts-instruct-flash-realtime",
+            Model = "qwen3-tts-flash-realtime",
             Input = "你好，这是opus格式流式测试。",
-            Voice = "Cherry",
+            Voice = "Stella",
             ResponseFormat = "opus",
             SampleRate = 24000,
         };

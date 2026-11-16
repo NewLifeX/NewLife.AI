@@ -81,6 +81,14 @@ public class ChatAIWebAppFactory : WebApplicationFactory<Program>
                 dashScope.Save();
             }
 
+            // DashScope 密钥从测试配置注入（config/DashScope.key），否则网关向上游发起请求会被判为无效密钥
+            var keyConfig = XUnitTest.Helpers.DashScopeKeyLoader.LoadConfig();
+            if (keyConfig?.ApiKey is { Length: > 0 } apiKey && dashScope.ApiKey != apiKey)
+            {
+                dashScope.ApiKey = apiKey;
+                dashScope.Save();
+            }
+
             // 2. 触发 ModelConfig.InitData()（若表为空）并确保 qwen3.6-flash 已启用
             //    全新数据库：InitData 在此时读取到已启用的 DashScope，会以 Enable=true 创建模型
             //    已有数据库：直接更新现有记录

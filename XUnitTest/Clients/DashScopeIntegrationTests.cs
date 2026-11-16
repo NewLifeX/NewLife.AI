@@ -421,10 +421,10 @@ public class DashScopeIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("流式_QwenTurbo_轻量模型流式可用")]
-    public async Task ChatStreamAsync_QwenTurbo_Works()
+    [DisplayName("流式_QwenFlash_轻量模型流式可用")]
+    public async Task ChatStreamAsync_QwenFlash_Works()
     {
-        var request = CreateSimpleRequest("qwen-turbo", "hi");
+        var request = CreateSimpleRequest("qwen-flash", "hi");
         request.Stream = true;
 
         var chunks = new List<IChatResponse>();
@@ -1237,7 +1237,7 @@ public class DashScopeIntegrationTests
     [DisplayName("深度思考_非流式_返回ReasoningContent")]
     public async Task ChatAsync_DeepThinking_ReturnsReasoningContent()
     {
-        var request = CreateSimpleRequest("qwen3-max", "9.11 和 9.8 哪个更大？", 150);
+        var request = CreateSimpleRequest("qwen3.8-max", "9.11 和 9.8 哪个更大？", 150);
         request.EnableThinking = true;
         request["ThinkingBudget"] = 64;
 
@@ -1260,7 +1260,7 @@ public class DashScopeIntegrationTests
     [DisplayName("深度思考_流式_增量输出ReasoningContent")]
     public async Task ChatStreamAsync_DeepThinking_StreamsReasoningContent()
     {
-        var request = CreateSimpleRequest("qwen3-max", "1+1等于几？", 100);
+        var request = CreateSimpleRequest("qwen3.8-max", "1+1等于几？", 100);
         request.EnableThinking = true;
         request["ThinkingBudget"] = 64;
         request.Stream = true;
@@ -1468,13 +1468,13 @@ public class DashScopeIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("视觉_qwen-vl-max_Vision模型基础文本查询")]
-    public async Task ChatAsync_Vision_QwenVlMax_TextQuery()
+    [DisplayName("视觉_qwen3-vl-plus_Vision模型基础文本查询")]
+    public async Task ChatAsync_Vision_Qwen3VlPlus_TextQuery()
     {
-        // qwen-vl-max 是专属视觉模型，测试基本文本查询（同样使用 multimodal 端点）
+        // qwen3-vl-plus 是专属视觉模型，测试基本文本查询（同样使用 multimodal 端点）
         var request = new ChatRequest
         {
-            Model = "qwen-vl-max",
+            Model = "qwen3-vl-plus",
             Messages =
             [
                 new ChatMessage
@@ -1536,13 +1536,13 @@ public class DashScopeIntegrationTests
     #region 音频输入（Audio Input）
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("音频_qwen-omni-turbo_识别公网音频内容")]
-    public async Task ChatAsync_AudioInput_QwenOmniTurbo_ReturnsTranscription()
+    [DisplayName("音频_qwen3-omni-flash_识别公网音频内容")]
+    public async Task ChatAsync_AudioInput_Qwen3OmniFlash_ReturnsTranscription()
     {
         // DashScope 官方示例音频：https://dashscope.oss-cn-beijing.aliyuncs.com/audios/welcome.mp3
         var request = new ChatRequest
         {
-            Model = "qwen-omni-turbo",
+            Model = "qwen3-omni-flash",
             Messages =
             [
                 new ChatMessage
@@ -1568,12 +1568,12 @@ public class DashScopeIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("音频_qwen-omni-turbo_流式音频理解")]
-    public async Task ChatStreamAsync_AudioInput_Qwen2Audio_StreamsResponse()
+    [DisplayName("音频_qwen3-omni-flash_流式音频理解")]
+    public async Task ChatStreamAsync_AudioInput_Qwen3OmniFlash_StreamsResponse()
     {
         var request = new ChatRequest
         {
-            Model = "qwen-omni-turbo",
+            Model = "qwen3-omni-flash",
             Messages =
             [
                 new ChatMessage
@@ -1753,7 +1753,7 @@ public class DashScopeIntegrationTests
     [DisplayName("代码生成_qwen3-coder_生成Python代码")]
     public async Task ChatAsync_CodeGeneration_Qwen3Coder_GeneratesPythonCode()
     {
-        var request = CreateSimpleRequest("qwen3-coder-next", "写一个Python函数，计算斐波那契数列的第n项，只返回代码", 300);
+        var request = CreateSimpleRequest("qwen3-coder-flash", "写一个Python函数，计算斐波那契数列的第n项，只返回代码", 300);
         request.EnableThinking = false;
 
         var response = await ChatAsync(request);
@@ -1806,13 +1806,13 @@ public class DashScopeIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("数学推理_qwq-plus_解方程")]
-    public async Task ChatAsync_Math_QwqPlus_SolvesEquation()
+    [DisplayName("数学推理_qwen3.8-max_解方程")]
+    public async Task ChatAsync_Math_ReasoningModel_SolvesEquation()
     {
-        // qwq-plus 当前仅支持 stream 模式，采用流式拼接验证最终答案
+        // 推理模型长思考需要更大 token 预算，采用流式拼接验证最终答案
         var request = new ChatRequest
         {
-            Model = "qwq-plus",
+            Model = "qwen3.8-max",
             Messages = [new ChatMessage { Role = "user", Content = "解方程：2x + 5 = 13，x等于几？只回答数字" }],
             MaxTokens = 3000,
             Stream = true,
@@ -1886,15 +1886,15 @@ public class DashScopeIntegrationTests
 
     #region 默认模型覆盖（Default Model Coverage）
 
-    // 覆盖 DashScopeChatClient 头部 [AiClientModel] 声明的全部默认模型：
-    // 文本对话模型（Theory）： qwen3-max, qwen3.5-plus, qwen3.5-flash
-    // 专用推理模型： qwq-plus；代码模型： qwen3-coder-next
-    // 集成测试在对应功能区域覆盖： qwen-vl-max（视觉区域）、wan2.6-t2i（文生图区域）
+    // 覆盖 DashScopeChatClient 头部 [AiClientModel] 声明的主力对话模型：
+    // 文本对话模型（Theory）： qwen3.8-max, qwen3.7-plus, qwen3.7-flash
+    // 推理模型： qwen3.8-max；代码模型： qwen3-coder-flash
+    // 集成测试在对应功能区域覆盖： qwen3-vl-plus（视觉区域）、wan2.6-t2i（文生图区域）
 
     [RequiresApiKeyTheory("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [InlineData("qwen3-max", "1+1=？，只回答数字", 100)]
-    [InlineData("qwen3.5-plus", "你好，用一句话介绍自己", 100)]
-    [InlineData("qwen3.5-flash", "2+3=？，只回答数字", 50)]
+    [InlineData("qwen3.8-max", "1+1=？，只回答数字", 100)]
+    [InlineData("qwen3.7-plus", "你好，用一句话介绍自己", 100)]
+    [InlineData("qwen3.7-flash", "2+3=？，只回答数字", 50)]
     [DisplayName("默认模型_文本对话模型全覆盖")]
     public async Task DefaultModel_TextChat_Works(String model, String prompt, Int32 maxTokens)
     {
@@ -1910,13 +1910,12 @@ public class DashScopeIntegrationTests
     }
 
     [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
-    [DisplayName("默认模型_qwq-plus_专用推理模型可用")]
-    public async Task DefaultModel_QwqPlus_Works()
+    [DisplayName("默认模型_qwen3.8-max_推理模型可用")]
+    public async Task DefaultModel_ThinkingModel_Works()
     {
-        // qwq-plus 当前仅支持 stream 模式
         var request = new ChatRequest
         {
-            Model = "qwq-plus",
+            Model = "qwen3.8-max",
             Messages = [new ChatMessage { Role = "user", Content = "9.11 和 9.8 哪个更大？只回答较大的那个数字" }],
             MaxTokens = 3000,
             Stream = true,
@@ -1940,7 +1939,7 @@ public class DashScopeIntegrationTests
     [DisplayName("默认模型_qwen3-coder_代码模型可用")]
     public async Task DefaultModel_Qwen3Coder_Works()
     {
-        var request = CreateSimpleRequest("qwen3-coder-next", "用一行Python打印 Hello World", 100);
+        var request = CreateSimpleRequest("qwen3-coder-flash", "用一行Python打印 Hello World", 100);
         request.EnableThinking = false;
 
         var response = await ChatAsync(request);
