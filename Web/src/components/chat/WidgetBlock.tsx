@@ -212,7 +212,7 @@ function buildHtmlSrcDoc(code: string, widgetId: string, forFullscreen = false):
   //      注意：Object.defineProperty(location, 'origin', ...) 在 Chrome 中会失败（non-configurable），
   //            因此不能通过修改 location.origin 属性来修复，只能拦截 postMessage 调用
   // 截图能力由父页面临时截图 iframe 承担（htmlIframeToPngBlob），此处无需注入
-  const patchScript = `<script>(function(){try{var _o=window.postMessage;window.postMessage=function(m,t,r){if(!t||t==='null'||t===location.origin)t='*';return _o.call(this,m,t,r);};var _p=window.parent;if(_p&&_p!==window){var _x=new Proxy(_p,{get:function(t,p){if(p==='postMessage'){return function(m,t,r){if(!t||t==='null'||t===location.origin)t='*';return _o.call(window,m,t,r);};}try{return t[p];}catch(e){return undefined;}}});Object.defineProperty(window,'parent',{get:function(){return _x;},configurable:true});}}catch(e){}window.addEventListener('error',function(e){if(e.message&&e.message.indexOf('target origin')>=0)e.preventDefault();},true);window.addEventListener('unhandledrejection',function(e){if(e.reason&&e.reason.message&&e.reason.message.indexOf('target origin')>=0)e.preventDefault();});})();<\/script>`
+  const patchScript = `<script>(function(){try{var _o=window.postMessage;window.postMessage=function(m,t,r){if(!t||t==='null'||t===location.origin)t='*';return _o.call(this,m,t,r);};var _p=window.parent;if(_p&&_p!==window){var _x=new Proxy(_p,{get:function(t,p){if(p==='postMessage'){return function(m,t,r){if(!t||t==='null'||t===location.origin)t='*';return _o.call(window,m,t,r);};}try{return t[p];}catch(e){return undefined;}}});Object.defineProperty(window,'parent',{get:function(){return _x;},configurable:true});}}catch(e){}window.addEventListener('error',function(e){if(e.message&&e.message.indexOf('target origin')>=0)e.preventDefault();},true);window.addEventListener('unhandledrejection',function(e){if(e.reason&&e.reason.message&&e.reason.message.indexOf('target origin')>=0)e.preventDefault();});})();</script>`
 
   const resizeScript = forFullscreen
     ? ''
@@ -255,7 +255,7 @@ function buildHtmlSrcDoc(code: string, widgetId: string, forFullscreen = false):
   window.addEventListener('resize', post);
   new MutationObserver(post).observe(document.body, { childList: true, subtree: true, attributes: true });
 })();
-<\/script>`
+</script>`
   if (looksLikeDoc) {
     // patchScript 必须注入在 <head> 开头，确保在 LLM 脚本运行前就设置好 postMessage proxy
     let result = code

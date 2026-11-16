@@ -79,7 +79,7 @@ function fixClassDefInvalidProps(code: string): string {
  * 已有引号的标签（["..."]）不受影响。
  */
 function fixPipesInNodeLabels(code: string): string {
-  return code.replace(/\[([^\[\]"]*\|[^\[\]"]*)\]/g, (_, content) => `["${content}"]`)
+  return code.replace(/\[([^[\]"]*\|[^[\]"]*)\]/g, (_, content) => `["${content}"]`)
 }
 
 /**
@@ -94,7 +94,7 @@ function fixNewlinesInLabels(code: string): string {
     .replace(/\(\(([^()]*)\)\)/g, (_, c) => `((${c.replace(/\\n/g, br)}))`)
     .replace(/\(([^()]*)\)/g, (_, c) => `(${c.replace(/\\n/g, br)})`)
     .replace(/\["([^"]*)"\]/g, (_, c) => `["${c.replace(/\\n/g, br)}"]`)
-    .replace(/\[([^\[\]"]*)\]/g, (_, c) => `[${c.replace(/\\n/g, br)}]`)
+    .replace(/\[([^[\]"]*)\]/g, (_, c) => `[${c.replace(/\\n/g, br)}]`)
     .replace(/\|([^|]*)\|/g, (_, c) => `|${c.replace(/\\n/g, br)}|`)
 }
 
@@ -106,7 +106,7 @@ function fixNewlinesInLabels(code: string): string {
  */
 function fixBrAfterNodeLabel(code: string): string {
   return code.replace(
-    /\[([^\[\]"]+)\](<br\/>)([^:\n\[\]{}|]*)(:::[\w]+)?/g,
+    /\[([^[\]"]+)\](<br\/>)([^:\n[\]{}|]*)(:::[\w]+)?/g,
     (_m, label, br, extra, cls) => `["${label}${br}${extra.trimEnd()}"]${cls ?? ''}`,
   )
 }
@@ -120,7 +120,7 @@ function fixBrAfterNodeLabel(code: string): string {
 function fixQuotesInBracketLabels(code: string): string {
   // 匹配未以 " 开头的方括号标签（已用外层引号包裹的不处理）
   return code.replace(
-    /\[([^"\[\]\n{}<>|][^\[\]\n{}<>]*)\]/g,
+    /\[([^"[\]\n{}<>|][^[\]\n{}<>]*)\]/g,
     (m, label) => (label.includes('"') ? `[${label.replace(/"/g, "'")}]` : m),
   )
 }
