@@ -41,6 +41,10 @@ public class ModelFamilyTests
     [InlineData("qwen-tts*|qwen3-tts*", "qwen-image-plus", false)]
     [InlineData("deepseek-v4-*", "deepseek-v4-pro", true)]
     [InlineData("deepseek-v4-*", "deepseek-r1", false)]
+    // # 匹配一段数字：hy#* 覆盖 hy4/hy5，不误伤 hy-mt2
+    [InlineData("hy#*", "hy4", true)]
+    [InlineData("hy#*", "hy4-flash", true)]
+    [InlineData("hy#*", "hy-mt2", false)]
     public void GlobMatch_Wildcard_Matches(String pattern, String modelId, Boolean expected)
     {
         Assert.Equal(expected, ModelFamily.GlobMatch(pattern, modelId));
@@ -60,6 +64,7 @@ public class ModelFamilyTests
     [InlineData("qwen3.5-plus", true, true)]
     [InlineData("qwen3.7-max", true, false)]
     [InlineData("qwen3.7-plus", true, true)]
+    [InlineData("qwen4-max", true, true)]
     public void Qwen3NewVersion_AutoCovered(String modelId, Boolean expectThinking, Boolean expectVision)
     {
         var caps = ModelFamilyRegistry.Match(modelId);
@@ -84,6 +89,15 @@ public class ModelFamilyTests
         Assert.NotNull(max);
         Assert.Equal(1_048_576, max!.ContextLength);
         Assert.Null(max.Pricing);
+
+        // qwen4-max 新一代旗舰：1M 上下文、思考 + 工具 + 视觉、reasoning_effort low/high/xhigh
+        var qwen4 = ModelFamilyRegistry.Match("qwen4-max");
+        Assert.NotNull(qwen4);
+        Assert.Equal(1_048_576, qwen4!.ContextLength);
+        Assert.True(qwen4.SupportThinking);
+        Assert.True(qwen4.SupportVision);
+        Assert.True(qwen4.SupportFunction);
+        Assert.Equal("low,high,xhigh", qwen4.ReasoningEfforts);
     }
 
     [Fact]
@@ -137,7 +151,7 @@ public class ModelFamilyTests
         Assert.NotNull(caps);
         Assert.True(caps!.SupportThinking);
         Assert.Equal(1_048_576, caps.ContextLength);
-        Assert.Equal("high,max", caps.ReasoningEfforts);
+        Assert.Equal("low,high,max", caps.ReasoningEfforts);
     }
 
     [Fact]
@@ -152,7 +166,7 @@ public class ModelFamilyTests
         Assert.NotNull(info);
         Assert.True(info!.Capabilities.SupportThinking);
         Assert.True(info.Capabilities.SupportFunction);
-        Assert.Equal("high,max", info.Capabilities.ReasoningEfforts);
+        Assert.Equal("low,high,max", info.Capabilities.ReasoningEfforts);
     }
 
     [Fact]
@@ -185,7 +199,7 @@ public class ModelFamilyTests
         Assert.True(caps.SupportFunction);
         Assert.Equal(expectVision, caps.SupportVision);
         Assert.Equal(1_048_576, caps.ContextLength);
-        Assert.Equal("high,max", caps.ReasoningEfforts);
+        Assert.Equal("low,high,max", caps.ReasoningEfforts);
         // 探测价：V4.1 Flash 高峰 2/8、缓存命中 0.04（空闲时段半价由部署侧时段档位处理）
         Assert.NotNull(caps.Pricing);
         Assert.Equal(2m, caps.Pricing!.InputPrice);
@@ -350,13 +364,15 @@ public class ModelFamilyTests
     [DisplayName("注册表_新增12家族已注册")]
     public void Registry_HasNewFamilies()
     {
-        foreach (var name in new[] { "hunyuan", "glm", "gpt", "doubao", "minimax", "kimi", "ernie", "spark", "grok", "mistral", "llama", "gemma" })
+        foreach (var name in new[] { "hunyuan", "glm", "gpt", "doubao", "minimax", "kimi", "ernie", "spark", "grok", "step", "mimo", "mistral", "llama", "gemma" })
             Assert.NotNull(ModelFamilyRegistry.Find(name));
     }
 
     [Theory]
     [DisplayName("Hunyuan家族_能力推断")]
     [InlineData("hy3", true, true, false, 262_144)]
+    [InlineData("hy4", true, true, true, 1_048_576)]
+    [InlineData("hy4-flash", true, true, true, 1_048_576)]
     [InlineData("hunyuan-t1", true, true, true, 262_144)]
     [InlineData("hunyuan-turbo", true, true, true, 131_072)]
     [InlineData("hunyuan-pro", false, true, true, 131_072)]
@@ -384,7 +400,8 @@ public class ModelFamilyTests
     [Theory]
     [DisplayName("GLM家族_能力推断")]
     [InlineData("glm-5.2", true, true, true, 1_048_576)]     // 5.x 主档 1M（2026-Q3 官方）
-    [InlineData("glm-5.3-flash", false, true, true, 1_048_576)]  // flash 快速档不思考
+    [InlineData("glm-5.3-flash", true, true, true, 1_048_576)]   // 5.3 Flash 原生多模态且始终思考
+    [InlineData("glm-5.3-flashx", true, true, true, 1_048_576)]
     [InlineData("glm-4.7", true, true, true, 262_144)]
     [InlineData("glm-4.7-flash", false, true, false, 200_704)]   // flash 快速档 200K 不思考
     [InlineData("glm-4.6", true, true, true, 131_072)]
@@ -414,13 +431,13 @@ public class ModelFamilyTests
         Assert.True(cog!.SupportImage);
         Assert.False(cog.SupportFunction);
         // glm-5.x 家族只提供特性（思考+视觉），不含价格
-        var g5 = ModelFamilyRegistry.Match("glm-5.2");
+        var g5 = ModelFamilyRegistry.Match("glm-5.3");
         Assert.NotNull(g5);
         Assert.True(g5!.SupportThinking);
         Assert.True(g5.SupportVision);
         Assert.Null(g5.Pricing);
         // DashScope 托管价 8/28 由 [AiClientModel] 精确注册承载（描述符层）
-        var info = AiClientRegistry.Default.GetDescriptor("DashScope")!.FindModelInfo("glm-5.2");
+        var info = AiClientRegistry.Default.GetDescriptor("DashScope")!.FindModelInfo("glm-5.3");
         Assert.NotNull(info);
         Assert.Equal(8m, info!.Pricing!.InputPrice);
     }
@@ -428,6 +445,8 @@ public class ModelFamilyTests
     [Theory]
     [DisplayName("GPT家族_对话模型能力推断")]
     [InlineData("gpt-5.6", true, true, true, 922_000)]
+    [InlineData("gpt-6-astra", true, true, true, 1_050_000)]
+    [InlineData("gpt-6.1-sol", true, true, true, 1_050_000)]
     [InlineData("gpt-5.4-mini", true, true, true, 272_000)]
     [InlineData("gpt-5-mini", true, true, true, 400_000)]
     [InlineData("gpt-4.1", false, true, true, 1_048_576)]
@@ -438,6 +457,7 @@ public class ModelFamilyTests
     [InlineData("gpt-3.5-turbo", false, true, false, 16_385)]
     [InlineData("o4-mini", true, true, true, 200_000)]
     [InlineData("o3-mini", true, true, false, 200_000)]
+    [InlineData("gpt-oss-120b", false, true, false, 131_072)]   // 版本阈值规则不得误判开源模型
     public void Gpt_ChatCapabilities(String modelId, Boolean expectThink, Boolean expectFunc, Boolean expectVision, Int32 expectContext)
     {
         var caps = ModelFamilyRegistry.Match(modelId);
@@ -500,12 +520,39 @@ public class ModelFamilyTests
         Assert.True(sora!.SupportVideo);
         Assert.False(sora.SupportFunction);
         Assert.Null(sora.Pricing);
+
+        // 2026-11 新旗舰：GPT-6.1 Sol / Claude Opus 5.5 / Grok 4.7 的家族能力与服务商探测价
+        var gpt6 = client.InferModelCapabilities("gpt-6.1-sol");
+        Assert.NotNull(gpt6);
+        Assert.True(gpt6!.SupportThinking);
+        Assert.True(gpt6.SupportVision);
+        Assert.Equal(1_050_000, gpt6.ContextLength);
+        Assert.Equal("low,medium,high,xhigh,max", gpt6.ReasoningEfforts);
+        Assert.Equal(13.8m, gpt6.Pricing!.InputPrice);
+        Assert.Equal(69m, gpt6.Pricing.OutputPrice);
+
+        var claude55 = client.InferModelCapabilities("claude-opus-5.5");
+        Assert.NotNull(claude55);
+        Assert.Equal(1_000_000, claude55!.ContextLength);
+        Assert.Equal("low,medium,high,xhigh,max", claude55.ReasoningEfforts);
+        Assert.Equal(27.6m, claude55.Pricing!.InputPrice);
+        Assert.Equal(138m, claude55.Pricing.OutputPrice);
+
+        var grok47 = client.InferModelCapabilities("grok-4.7");
+        Assert.NotNull(grok47);
+        Assert.Equal(500_000, grok47!.ContextLength);
+        Assert.Equal("low,medium,high,xhigh", grok47.ReasoningEfforts);
+        Assert.Equal(13.8m, grok47.Pricing!.InputPrice);
+        Assert.Equal(41.4m, grok47.Pricing.OutputPrice);
     }
 
     [Theory]
     [DisplayName("Doubao家族_能力推断")]
     [InlineData("doubao-seed-1.6", true, true, true, 262_144)]
     [InlineData("doubao-seed-1.6-thinking", true, true, true, 262_144)]
+    [InlineData("doubao-seed-evolving", true, true, true, 1_048_576)]
+    [InlineData("doubao-seed-2.1-pro", true, true, true, 1_048_576)]
+    [InlineData("doubao-seed-2.1-turbo", true, true, true, 262_144)]
     [InlineData("doubao-1.5-pro-32k", true, true, true, 32_768)]
     [InlineData("doubao-1.5-vision-pro-32k", true, true, true, 32_768)]
     [InlineData("doubao-1.5-lite-32k", false, false, false, 32_768)]
@@ -523,6 +570,8 @@ public class ModelFamilyTests
     [DisplayName("MiniMax家族_能力推断_含斜杠ID")]
     [InlineData("MiniMax-M2.5", true, true, false, 196_608)]
     [InlineData("MiniMax-M3", true, true, true, 1_048_576)]         // M3 1M（2026 旗舰）
+    [InlineData("MiniMax-M3.1-Flash", true, true, true, 1_048_576)]
+    [InlineData("MiniMax/MiniMax-M3.1-Flash", true, true, true, 1_048_576)]
     [InlineData("MiniMax/MiniMax-M3", true, true, true, 1_048_576)] // DashScope 托管斜杠前缀
     [InlineData("MiniMax-Text-01", false, true, false, 1_048_576)]
     [InlineData("abab6.5s-chat", false, true, false, 32_768)]
@@ -547,6 +596,7 @@ public class ModelFamilyTests
     [Theory]
     [DisplayName("Kimi家族_能力推断")]
     [InlineData("kimi-k3", true, true, true, 1_048_576)]   // K3 1M（2026 旗舰）
+    [InlineData("kimi-k3.1-pro", true, true, true, 1_048_576)]
     [InlineData("kimi-k2.6", true, true, true, 262_144)]   // K2.x 多数支持视觉
     [InlineData("kimi-k2.7-code", true, true, true, 262_144)]
     [InlineData("kimi-k2-0905", true, true, false, 262_144)]  // 历史纯文本版特例
@@ -567,13 +617,17 @@ public class ModelFamilyTests
     [Theory]
     [DisplayName("文心/星火/Grok家族_能力推断")]
     [InlineData("ernie-5.1", true, true, false, 131_072)]      // 5.x 主档无视觉 128K
+    [InlineData("ernie-5.5-flash-preview", true, true, false, 1_024_000)]
     [InlineData("ernie-4.5-turbo", true, true, true, 131_072)]
     [InlineData("ernie-4.5-turbo-vl", false, true, true, 32_768)] // -vl 视觉版不思考
     [InlineData("ernie-speed", false, false, false, 32_768)]
     [InlineData("spark-4.0-ultra", true, true, false, 131_072)]
+    [InlineData("spark-x2.6", true, true, false, 1_048_576)]
     [InlineData("spark-3.5-max", false, false, false, 131_072)]
     [InlineData("grok-3", true, true, true, 131_072)]
     [InlineData("grok-3-mini", true, true, false, 131_072)]
+    [InlineData("grok-4.7", true, true, true, 500_000)]
+    [InlineData("grok-4.3", true, true, true, 1_048_576)]
     [InlineData("grok-2-vision", false, true, true, 32_768)]
     public void ErnieSparkGrok_InferCapabilities(String modelId, Boolean expectThink, Boolean expectFunc, Boolean expectVision, Int32 expectContext)
     {
@@ -583,6 +637,57 @@ public class ModelFamilyTests
         Assert.Equal(expectFunc, caps.SupportFunction);
         Assert.Equal(expectVision, caps.SupportVision);
         Assert.Equal(expectContext, caps.ContextLength);
+    }
+
+    [Theory]
+    [DisplayName("Step与MiMo新家族_能力推断")]
+    [InlineData("step-5-preview", true, true, 1_000_000)]
+    [InlineData("stepfun/step-5-preview", true, true, 1_000_000)]
+    [InlineData("mimo-v2.6-pro", true, true, 1_048_576)]
+    [InlineData("mimo-v2.6-pro-ultraspeed", true, true, 1_048_576)]
+    [InlineData("xiaomi/mimo-v2.6-pro-ultraspeed", true, true, 1_048_576)]
+    public void StepAndMiMo_InferCapabilities(String modelId, Boolean expectThink, Boolean expectVision, Int32 expectContext)
+    {
+        var caps = ModelFamilyRegistry.Match(modelId);
+        Assert.NotNull(caps);
+        Assert.Equal(expectThink, caps!.SupportThinking);
+        Assert.True(caps.SupportFunction);
+        Assert.Equal(expectVision, caps.SupportVision);
+        Assert.Equal(expectContext, caps.ContextLength);
+    }
+
+    [Fact]
+    [DisplayName("版本阈值规则_新主版本自动覆盖_旧版本不误伤")]
+    public void VersionThresholdRules_CoverNewMajorVersions()
+    {
+        // 版本提取：首个数字串（含小数）
+        Assert.Equal(3.8, ModelFamily.GetVersion("qwen3.8-max"));
+        Assert.Equal(6.0, ModelFamily.GetVersion("gpt-6-astra"));
+        Assert.Equal(0, ModelFamily.GetVersion("gpt-oss-120b")); // 120b 是参数量，不是版本
+        Assert.Equal(5.5, ModelFamily.GetVersion("claude-opus-5.5"));
+        Assert.Equal(4.0, ModelFamily.GetVersion("hy4"));
+        Assert.Equal(0, ModelFamily.GetVersion("no-version-here"));
+        Assert.Equal(0, ModelFamily.GetVersion("qwen-plus-2025-12-01")); // 日期后缀不参与版本阈值
+        Assert.Equal(0, ModelFamily.GetVersion("qwen-72b-chat"));        // 参数量后缀不参与版本阈值
+        Assert.Equal(3, ModelFamily.GetVersion("qwen3-235b-a22b"));      // 家族版本 3，参数量 235b/22b 被跳过
+
+        // 未来主版本按阈值规则自动获得新能力：qwen5 → 1M/思考/视觉；gpt-7 → 1.05M/思考/视觉
+        var qwen5 = ModelFamilyRegistry.Match("qwen5-max");
+        Assert.NotNull(qwen5);
+        Assert.Equal(1_048_576, qwen5!.ContextLength);
+        Assert.True(qwen5.SupportThinking);
+        Assert.True(qwen5.SupportVision);
+
+        var gpt7 = ModelFamilyRegistry.Match("gpt-7-astra");
+        Assert.NotNull(gpt7);
+        Assert.Equal(1_050_000, gpt7!.ContextLength);
+        Assert.True(gpt7.SupportThinking);
+        Assert.True(gpt7.SupportVision);
+
+        // 旧模型不误伤：qwen-plus 无版本号，仍走稳定版规则（1M 但思考）
+        var qwenPlus = ModelFamilyRegistry.Match("qwen-plus");
+        Assert.NotNull(qwenPlus);
+        Assert.True(qwenPlus!.SupportThinking);
     }
 
     [Fact]
@@ -616,6 +721,9 @@ public class ModelFamilyTests
         // opus-4-7 旗舰 1M（其余 4-x 保持 200K）
         Assert.Equal(1_000_000, ModelFamilyRegistry.Match("claude-opus-4-7")!.ContextLength);
         Assert.Equal(200_000, ModelFamilyRegistry.Match("claude-opus-4-6")!.ContextLength);
+        // Claude 5.x 全系 1M（Opus/Sonnet/Haiku 5.5、Fable 5.2）
+        foreach (var id in new[] { "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "claude-fable-5.2" })
+            Assert.Equal(1_000_000, ModelFamilyRegistry.Match(id)!.ContextLength);
         // gemini 全系 1M
         var gemini = ModelFamilyRegistry.Match("gemini-2.5-pro");
         Assert.NotNull(gemini);

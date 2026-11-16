@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -7,7 +8,7 @@ namespace NewLife.AI.Clients;
 /// <summary>模型能力规则。按 glob 模式匹配模型标识，将非空能力位合并到推断结果</summary>
 /// <remarks>
 /// 规则按注册顺序应用，后应用的规则覆盖先应用的同名能力位（用于"先整体设置、再局部排除"）。
-/// 模式支持 glob 通配：* 匹配任意序列、? 匹配单个字符、| 分隔多备选；模式两端锚定，须匹配整个模型标识。
+/// 模式支持 glob 通配：* 匹配任意序列、? 匹配单个字符、# 匹配一段数字（如 hy#* 匹配 hy4/hy5）、| 分隔多备选；模式两端锚定，须匹配整个模型标识。
 /// </remarks>
 public sealed record ModelCapabilityRule
 {
@@ -47,6 +48,10 @@ public sealed record ModelCapabilityRule
     /// <summary>推理强度选项。null 表示不修改</summary>
     public String? ReasoningEfforts { get; init; }
 
+    /// <summary>最低主版本号。0 表示不限制；模型标识首个数字串（含小数，如 5.5）达到该值时才应用本规则。
+    /// 用于版本阈值规则（如 gpt-* 从 6 起思考、qwen* 从 4 起 1M），新主版本无需逐版追加规则</summary>
+    public Double MinVersion { get; init; }
+
     /// <summary>将本规则非空能力位合并到指定能力上，返回新能力</summary>
     /// <param name="caps">当前能力</param>
     /// <returns>合并后的能力</returns>
@@ -70,6 +75,7 @@ public sealed record ModelCapabilityRule
 /// 实现"同一模型家族在不同平台（DashScope/腾讯/火山等）能力一致"。
 /// 家族仅承载特性（不含价格）；服务商专属差异（价格、显示名）由 <see cref="AiClientModelAttribute"/> 精确注册
 /// 与服务商层通用价格探测决定。
+/// 规则支持 <c>#</c> 数字通配与 <see cref="ModelCapabilityRule.MinVersion"/> 版本阈值，新主版本可自动覆盖。
 /// </remarks>
 public sealed class ModelFamily(String name, String pattern, Int32 defaultContext = 0)
 {
@@ -103,17 +109,44 @@ public sealed class ModelFamily(String name, String pattern, Int32 defaultContex
 
         // 对话模型默认支持函数调用；具体规则可关闭（如 reasoner、mt 等专用模型）
         var caps = new AiProviderCapabilities(SupportFunction: true, ContextLength: DefaultContext);
+        var version = GetVersion(modelId);
         foreach (var rule in Rules)
         {
+            if (rule.MinVersion > 0 && version < rule.MinVersion) continue;
             if (GlobMatch(rule.Pattern, modelId)) caps = rule.Apply(caps);
         }
         return caps;
     }
 
+    /// <summary>提取模型标识中的首个数字版本（含小数），如 qwen3.8-max → 3.8、gpt-6-astra → 6。无数字返回 0</summary>
+    /// <param name="modelId">模型标识</param>
+    /// <returns>版本号，无数字返回 0</returns>
+    public static Double GetVersion(String? modelId)
+    {
+        if (modelId.IsNullOrEmpty()) return 0;
+
+        foreach (Match match in _versionRx.Matches(modelId!))
+        {
+            if (!Double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var version)) continue;
+
+            // 四位及以上数字多为日期/年份后缀（如 qwen-plus-2025-12-01），不参与版本阈值判断
+            if (version >= 1000) return 0;
+
+            // 跳过参数量后缀（如 qwen-72b、qwen-235b-a22b 中的 72/235/22），继续找真正的版本号
+            var end = match.Index + match.Length;
+            if (end < modelId.Length && (modelId[end] == 'b' || modelId[end] == 'B')) continue;
+
+            return version;
+        }
+        return 0;
+    }
+
+    private static readonly Regex _versionRx = new(@"(\d+(?:\.\d+)?)", RegexOptions.Compiled);
+
     #region glob 匹配
     private static readonly ConcurrentDictionary<String, Regex> _cache = new();
 
-    /// <summary>glob 模式匹配。* 匹配任意序列、? 匹配单个字符、| 分隔多备选；两端锚定（须匹配整个模型标识）</summary>
+    /// <summary>glob 模式匹配。* 匹配任意序列、? 匹配单个字符、# 匹配一段数字、| 分隔多备选；两端锚定（须匹配整个模型标识）</summary>
     /// <param name="pattern">glob 模式</param>
     /// <param name="input">模型标识</param>
     /// <returns>true 表示匹配</returns>
@@ -131,7 +164,7 @@ public sealed class ModelFamily(String name, String pattern, Int32 defaultContex
         return false;
     }
 
-    /// <summary>将 glob 模式编译为正则。* → .*、? → .，其余转义，两端锚定</summary>
+    /// <summary>将 glob 模式编译为正则。* → .*、? → .、# → \d+，其余转义，两端锚定</summary>
     /// <param name="pattern">glob 模式</param>
     /// <returns>编译后的正则</returns>
     private static Regex BuildRegex(String pattern)
@@ -144,6 +177,7 @@ public sealed class ModelFamily(String name, String pattern, Int32 defaultContex
             {
                 case '*': sb.Append(".*"); break;
                 case '?': sb.Append('.'); break;
+                case '#': sb.Append(@"\d+"); break;
                 default: sb.Append(Regex.Escape(ch.ToString())); break;
             }
         }

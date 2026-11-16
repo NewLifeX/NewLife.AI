@@ -1,8 +1,9 @@
 namespace NewLife.AI.Clients;
 
-/// <summary>内置模型家族档案。集中定义主流模型系列的命名规律与能力规律（qwen/deepseek/hunyuan/glm/gpt/doubao/minimax/kimi 等）</summary>
+/// <summary>内置模型家族档案。集中定义主流模型系列的命名规律与能力规律（qwen/deepseek/hunyuan/glm/gpt/doubao/minimax/kimi/step/mimo 等）</summary>
 /// <remarks>
-/// <para>家族能力定义一次、全局共享：任何服务商发现家族内模型时自动按规则推断能力，新版本（如 qwen3.8、glm-5.x、gpt-5.x）零改动自动覆盖。</para>
+/// <para>家族能力定义一次、全局共享：任何服务商发现家族内模型时自动按规则推断能力，新版本（如 qwen3.8、glm-5.x、gpt-5.x）零改动自动覆盖；
+/// 规则支持 <see cref="ModelCapabilityRule.MinVersion"/> 版本阈值与 <c>#</c> 数字通配，新一代主版本（qwen4、gpt-6、claude-5.x、hy4 等）无需逐版追加。</para>
 /// <para>跨平台共享：同一模型家族在 DashScope/腾讯/火山/智谱/Moonshot 等任何 OpenAI 兼容平台托管时能力一致。
 /// 家族只承载模型特性（思考/工具/视觉/音频/上下文/推理强度等），不含价格；价格由服务商层决定——
 /// <see cref="AiClientModelAttribute"/> 精确注册 + 服务商层通用价格探测（<see cref="OpenAIClientBase"/>）+
@@ -29,6 +30,8 @@ public static class ModelFamilies
         ModelFamilyRegistry.Register(CreateErnie());
         ModelFamilyRegistry.Register(CreateSpark());
         ModelFamilyRegistry.Register(CreateGrok());
+        ModelFamilyRegistry.Register(CreateStep());
+        ModelFamilyRegistry.Register(CreateMiMo());
         ModelFamilyRegistry.Register(CreateMistral());
         ModelFamilyRegistry.Register(CreateLlama());
         ModelFamilyRegistry.Register(CreateGemma());
@@ -97,6 +100,13 @@ public static class ModelFamilies
 
             // === 实时翻译（Livetranslate）：音频/图片输入、语音输出，不思考、不支持工具（放最后覆盖前面思考规则） ===
             R("qwen*-livetranslate*", thinking: false, func: false, audio: true, vision: true, context: 1_048_576),
+
+            // === 新一代 qwen4+：1M 上下文、思考 + 工具 + 视觉，推理强度 low/high/xhigh ===
+            // 版本阈值规则：qwen4/5/6... 自动覆盖，新主版本无需逐版追加
+            R("qwen*", thinking: true, func: true, vision: true, context: 1_048_576, efforts: "low,high,xhigh", minVersion: 4),
+
+            // qwen3.8-omni：全模态 1M，支持思考与自定义工具（覆盖 qwen*-omni* 的 32K/不支持工具）
+            R("qwen3.8-omni*", thinking: true, func: true, context: 1_048_576),
         ],
     };
 
@@ -129,34 +139,36 @@ public static class ModelFamilies
             // 兜底（最先）：v4+ 新版本默认思考 + 工具 + 1M，被后续更具体规则覆盖
             R("deepseek*", thinking: true, func: true, context: 1_048_576),
             // reasoner：始终思考，不支持工具调用与采样参数，上下文 1M
-            R("deepseek-reasoner*", thinking: true, func: false, context: 1_048_576, efforts: "high,max"),
+            R("deepseek-reasoner*", thinking: true, func: false, context: 1_048_576, efforts: "low,high,max"),
             // V4 标准版：思考 + 工具调用 + 1M
-            R("deepseek-v4-pro*", thinking: true, func: true, context: 1_048_576, efforts: "high,max"),
+            R("deepseek-v4-pro*", thinking: true, func: true, context: 1_048_576, efforts: "low,high,max"),
             // V4 快速版：思考 + 工具调用 + 1M（v4-flash 旧名已下线，请求由 V4.1 Flash 服务）
-            R("deepseek-v4-flash*", thinking: true, func: true, context: 1_048_576, efforts: "high,max"),
+            R("deepseek-v4-flash*", thinking: true, func: true, context: 1_048_576, efforts: "low,high,max"),
             // V4.1 快速版（百炼托管 ID deepseek-v4.1-flash 点号命名）：思考 + 工具 + 1M，仅文本（托管平台不支持图片输入）
-            R("deepseek-v4.1-flash*", thinking: true, func: true, context: 1_048_576, vision: false, efforts: "high,max"),
+            R("deepseek-v4.1-flash*", thinking: true, func: true, context: 1_048_576, vision: false, efforts: "low,high,max"),
             // 官方新命名 deepseek-flash（DeepSeek V4.1 Flash）：思考 + 工具 + 1M + 图像理解（视觉输入）
-            R("deepseek-flash*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "high,max"),
+            R("deepseek-flash*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "low,high,max"),
             // V4 视觉版：思考 + 工具调用 + 视觉输入（deepseek-v4-flash-vision-exp 等），后规则覆盖先规则
-            R("deepseek*-vision*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "high,max"),
+            R("deepseek*-vision*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "low,high,max"),
             // chat 别名：不思考，支持工具调用
-            R("deepseek-chat*", thinking: false, func: true, context: 1_048_576, efforts: "high,max"),
+            R("deepseek-chat*", thinking: false, func: true, context: 1_048_576, efforts: "low,high,max"),
             // R1：始终思考，不支持工具调用，上下文 65K
             R("deepseek-r1*", thinking: true, func: false, context: 65_536),
         ],
     };
 
-    /// <summary>腾讯混元家族。新版 TokenHub 主力 hy3（295B/21B MoE）与旧 hunyuan-* 兼容；数据源 ModelData/hunyuan.json</summary>
-    private static ModelFamily CreateHunyuan() => new("hunyuan", "hunyuan*|hy3*", 131_072)
+    /// <summary>腾讯混元家族。TokenHub 主力 hy4（1M）与 hy3（256K）、旧 hunyuan-* 兼容；数据源 ModelData/hunyuan.json</summary>
+    private static ModelFamily CreateHunyuan() => new("hunyuan", "hunyuan*|hy*", 131_072)
     {
         Description = "腾讯混元系列",
         Rules =
         [
             // 兜底（最先）：现代混元默认思考+工具，具体型号后覆盖
-            R("hunyuan*|hy3*", thinking: true, func: true),
-            // hy3：TokenHub 主力，256K，思考三档（no_think/think_low/think_high）
+            R("hunyuan*|hy*", thinking: true, func: true),
+            // hy3：TokenHub 上一代主力，256K，思考三档（no_think/think_low/think_high）
             R("hy3*", vision: false, context: 262_144, efforts: "no_think,think_low,think_high"),
+            // hy4：TokenHub 新一代旗舰，1M 上下文、图片理解、保留式思考（版本阈值覆盖未来 hy5+）
+            R("hy#*", vision: true, context: 1_048_576, minVersion: 4),
             // t1：思考推理 + 视觉
             R("hunyuan-t1*", vision: true, context: 262_144),
             // turbo：低成本思考 + 视觉
@@ -165,6 +177,13 @@ public static class ModelFamilies
             R("hunyuan-pro*", thinking: false, vision: true, context: 131_072),
             // lite：轻量，无思考/工具/视觉
             R("hunyuan-lite*", thinking: false, func: false, vision: false, context: 32_768),
+            // hy-mt2：翻译专用，不思考、不支持工具，8K
+            R("hy-mt2*", thinking: false, func: false, context: 8_192),
+            // hy-role / hunyuan-role：角色扮演，不思考，32K
+            R("hy-role*|hunyuan-role*", thinking: false, func: true, context: 32_768),
+            // hy-image / hy-video：生成模型，不支持工具
+            R("hy-image*", thinking: false, func: false, image: true),
+            R("hy-video*", thinking: false, func: false, video: true),
         ],
     };
 
@@ -182,8 +201,10 @@ public static class ModelFamilies
             R("glm-5*", vision: true, context: 1_048_576),
             // 斜杠 ID 的 GLM-5.x 同档
             R("zhipu/glm-5*", vision: true, context: 1_048_576),
-            // glm-5 flash 快速档：不思考（免费/低价档，如 glm-5.3-flash）
+            // glm-5 flash 快速档：上一代不思考（免费/低价档）
             R("glm-5*-flash*", thinking: false),
+            // glm-5.3-flash/flashx：首个原生多模态 Flash，始终思考（版本阈值覆盖后续 5.x flash）
+            R("glm-5.3-flash*", thinking: true, vision: true, context: 1_048_576),
             // glm-4 老档：默认视觉 + 128K（-4v/-flash/-air/-plus 等子型号后续覆盖）
             R("glm-4*", vision: true, context: 131_072),
             // glm-4.7 主档：256K（flash 快速档后覆盖）
@@ -203,6 +224,9 @@ public static class ModelFamilies
             // 文生图 / 文生视频：不支持工具
             R("cogview*", func: false, image: true),
             R("cogvideox*", func: false, video: true),
+            // glm-6+：新一代旗舰保持 1M + 思考 + 视觉（版本阈值规则）
+            R("glm-*", thinking: true, func: true, vision: true, context: 1_048_576, minVersion: 6),
+            R("zhipu/glm-*", thinking: true, func: true, vision: true, context: 1_048_576, minVersion: 6),
         ],
     };
 
@@ -220,8 +244,10 @@ public static class ModelFamilies
             R("o1*|o3*|o4*|o5*", thinking: true, func: true, efforts: "low,medium,high"),
             // GPT-5 系列：思考 + 推理强度
             R("gpt-5*", thinking: true, efforts: "low,medium,high"),
-            // 开源小模型（gpt-oss-*）：不思考
-            R("gpt-oss*", thinking: false, vision: false),
+            // GPT-6+：思考 + 工具 + 视觉 + 1.05M 上下文（版本阈值规则，gpt-6/7/... 自动覆盖）
+            R("gpt-*", thinking: true, vision: true, context: 1_050_000, efforts: "low,medium,high,xhigh,max", minVersion: 6),
+            // 开源小模型（gpt-oss-*）：不思考、不支持视觉（放在版本规则后覆盖 120b 被误判为 GPT-6+）
+            R("gpt-oss*", thinking: false, vision: false, context: 131_072),
 
             // === 视觉（多模态对话档位）===
             R("gpt-5*|gpt-4o*|gpt-4.1*|o4*", vision: true),
@@ -262,6 +288,8 @@ public static class ModelFamilies
             R("claude*", thinking: true, func: true, vision: true, context: 200_000),
             // opus-4-7 旗舰：1M 上下文（opus-4-6 及 sonnet/haiku 4-x 仍 200K，兜底已覆盖）
             R("claude-opus-4-7*", context: 1_000_000),
+            // Claude 5.x+：全系 1M 上下文（Opus/Sonnet/Haiku 5.5、Fable/Mythos 5.x；版本阈值规则）
+            R("claude-*", context: 1_000_000, efforts: "low,medium,high,xhigh,max", minVersion: 5),
         ],
     };
 
@@ -287,6 +315,12 @@ public static class ModelFamilies
             R("doubao-1.5-*", context: 32_768),
             // Seed 系列（1.6/2.x 及 -thinking 变体）：思考 + 视觉，256K
             R("doubao-seed*", thinking: true, vision: true, context: 262_144),
+            // Seed 2.1 Pro/Lite 与 Seed Evolving：1M 上下文（官方输入长度 [0,1024K]）
+            R("doubao-seed-2.1-pro*|doubao-seed-2.1-lite*|doubao-seed-evolving*", context: 1_048_576),
+            // Seed 2.1 Turbo：256K
+            R("doubao-seed-2.1-turbo*", context: 262_144),
+            // Seed 3+：新一代默认 1M（版本阈值规则）
+            R("doubao-seed*", context: 1_048_576, minVersion: 3),
             // seed 快速档（-flash）：不思考（如 doubao-seed-1.6-flash）
             R("doubao-seed-*-flash*", thinking: false),
             // seed 翻译专用：不思考、无工具（doubao-seed-translation）
@@ -312,6 +346,8 @@ public static class ModelFamilies
             R("minimax-m3*|minimax*/minimax-m3*", thinking: true, vision: true, context: 1_048_576),
             // M2.x 推理：思考（无视觉）
             R("minimax-m2*|minimax*/minimax-m2*", thinking: true, vision: false, context: 196_608),
+            // M4+：新一代旗舰默认思考 + 视觉 + 1M（版本阈值规则）
+            R("minimax-m*|minimax*/minimax-m*", thinking: true, vision: true, context: 1_048_576, minVersion: 4),
             // Text-01：长上下文 1M，不思考
             R("minimax-text-01*", thinking: false, context: 1_048_576),
             // 语音合成
@@ -338,6 +374,8 @@ public static class ModelFamilies
             R("kimi-k2-0905*", vision: false),
             // K1.5：思考，128K
             R("kimi-k1.5*", vision: false, context: 131_072),
+            // K4+：新一代旗舰默认思考 + 视觉 + 1M（版本阈值规则）
+            R("kimi-k*|kimi*/kimi-k*", thinking: true, vision: true, context: 1_048_576, minVersion: 4),
             // 旧 moonshot-v1 系列：不思考、支持工具，上下文按 ID 档位
             R("moonshot-v1*", thinking: false, func: true, context: 131_072),
             R("moonshot-v1*-vision*", vision: true),
@@ -363,6 +401,10 @@ public static class ModelFamilies
             R("ernie*-vl*|ernie*-vision*", thinking: false, context: 32_768),
             // 轻量档：无思考/工具/视觉 + 32K
             R("ernie-speed*|ernie-lite*|ernie-tiny*", thinking: false, func: false, vision: false, context: 32_768),
+            // ERNIE 5.5 Flash：1M 上下文、纯文本思考模型（官方预览）
+            R("ernie-5.5*", thinking: true, vision: false, context: 1_024_000),
+            // ERNIE 6+：新一代主档默认思考 + 1M（版本阈值规则）
+            R("ernie-*", thinking: true, vision: false, context: 1_048_576, minVersion: 6),
         ],
     };
 
@@ -378,6 +420,10 @@ public static class ModelFamilies
             R("spark-4*", thinking: true),
             // 3.5-max 轻量：不思考、无工具
             R("spark-3.5-max*", thinking: false, func: false),
+            // Spark-X2.x：新一代旗舰，1M 上下文、思考 + 工具
+            R("spark-x*", thinking: true, func: true, context: 1_048_576),
+            // Spark 5+：主档默认 1M（版本阈值规则）
+            R("spark-*", thinking: true, func: true, context: 1_048_576, minVersion: 5),
         ],
     };
 
@@ -398,6 +444,37 @@ public static class ModelFamilies
             // grok-2 旧档：不思考
             R("grok-2*", thinking: false),
             R("grok-2-vision*", vision: true, context: 32_768),
+            // Grok 4.5-4.7：500K 上下文（官方在售主力）
+            R("grok-4.5*|grok-4.6*|grok-4.7*", thinking: true, vision: true, context: 500_000, efforts: "low,medium,high,xhigh"),
+            // Grok 4.2/4.3：1M 上下文
+            R("grok-4.2*|grok-4.3*", thinking: true, vision: true, context: 1_048_576),
+            // grok-build：编程模型，256K
+            R("grok-build*", thinking: true, func: true, vision: false, context: 262_144),
+            // Grok 5+：新一代默认思考 + 视觉 + 500K（版本阈值规则）
+            R("grok-*", thinking: true, vision: true, context: 500_000, minVersion: 5),
+        ],
+    };
+
+    /// <summary>阶跃星辰 Step 家族。Step 5 起支持思考与多模态，1M 上下文</summary>
+    private static ModelFamily CreateStep() => new("step", "step*")
+    {
+        Description = "阶跃星辰 Step 系列",
+        Rules =
+        [
+            R("step-5*|stepfun/step-5*", thinking: true, vision: true, context: 1_000_000),
+            R("step-*|stepfun/step-*", thinking: true, vision: true, context: 1_000_000, minVersion: 6),
+        ],
+    };
+
+    /// <summary>小米 MiMo 家族。含百炼/腾讯托管斜杠 ID；V2.6 起支持思考与多模态</summary>
+    private static ModelFamily CreateMiMo() => new("mimo", "mimo*|*/mimo*", 1_048_576)
+    {
+        Description = "小米 MiMo 系列",
+        Rules =
+        [
+            R("mimo-v2.6*|*/mimo-v2.6*", thinking: true, vision: true, context: 1_048_576),
+            R("mimo-v2.5*|*/mimo-v2.5*", thinking: false, vision: false, context: 1_048_576),
+            R("mimo-*|*/mimo-*", thinking: true, vision: true, context: 1_048_576, minVersion: 3),
         ],
     };
 
@@ -448,11 +525,12 @@ public static class ModelFamilies
     /// <param name="rerank">是否支持重排序</param>
     /// <param name="context">上下文窗口大小，0 不修改</param>
     /// <param name="efforts">推理强度选项</param>
+    /// <param name="minVersion">最低主版本号，0 不限制；模型标识首个数字版本达到该值时才应用</param>
     /// <returns>能力规则</returns>
     private static ModelCapabilityRule R(String pattern, Boolean? thinking = null, Boolean? func = null,
         Boolean? vision = null, Boolean? audio = null, Boolean? speech = null, Boolean? image = null,
         Boolean? video = null, Boolean? embedding = null, Boolean? rerank = null,
-        Int32 context = 0, String? efforts = null)
+        Int32 context = 0, String? efforts = null, Double minVersion = 0)
         => new()
         {
             Pattern = pattern,
@@ -467,5 +545,6 @@ public static class ModelFamilies
             Rerank = rerank,
             ContextLength = context,
             ReasoningEfforts = efforts,
+            MinVersion = minVersion,
         };
 }

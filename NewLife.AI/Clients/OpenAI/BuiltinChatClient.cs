@@ -3,35 +3,52 @@
 // ── 国内外兼容 OpenAI 协议的服务商 ────────────────────────────────────────────────────
 [AiClient("VolcEngine", "字节豆包", "https://ark.cn-beijing.volces.com/api/v3",
     Description = "字节跳动火山方舟平台，支持豆包等大模型", ChatPath = "/chat/completions", Order = 4)]
+[AiClientModel("doubao-seed-evolving", "豆包 Seed Evolving", Code = "VolcEngine", Thinking = true, Vision = true, ContextLength = 1048576)]
+[AiClientModel("doubao-seed-2.1-pro", "豆包 Seed 2.1 Pro", Code = "VolcEngine", Thinking = true, Vision = true, ContextLength = 1048576)]
 [AiClientModel("doubao-1.5-pro-32k", "豆包 1.5 Pro", Code = "VolcEngine", Thinking = true, Vision = true)]
 [AiClient("Zhipu", "智谱AI", "https://open.bigmodel.cn/api/paas/v4",
-    Description = "智谱 AI，支持 GLM-4/CogView 系列模型", ChatPath = "/chat/completions", Order = 5)]
+    Description = "智谱 AI，支持 GLM-5 系列模型", ChatPath = "/chat/completions", Order = 5)]
+[AiClientModel("glm-5.3", "GLM-5.3", Code = "Zhipu", Thinking = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max")]
+[AiClientModel("glm-5.3-flash", "GLM-5.3 Flash", Code = "Zhipu", Thinking = true, Vision = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max")]
 [AiClientModel("glm-4", "GLM-4", Code = "Zhipu", Thinking = true, Vision = true)]
 [AiClientModel("cogview-3", "CogView-3", Code = "Zhipu", ImageGeneration = true, FunctionCalling = false)]
 [AiClient("Moonshot", "月之暗面Kimi", "https://api.moonshot.cn",
     Description = "月之暗面 Kimi 系列，支持超长上下文和推理思考", Order = 6)]
+[AiClientModel("kimi-k3.1-pro", "Kimi K3.1 Pro", Code = "Moonshot", Thinking = true, Vision = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max")]
+[AiClientModel("kimi-k3", "Kimi K3", Code = "Moonshot", Thinking = true, Vision = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max")]
 [AiClientModel("kimi-k1.5", "Kimi K1.5", Code = "Moonshot", Thinking = true)]
 [AiClient("Hunyuan", "腾讯混元", "https://api.hunyuan.cloud.tencent.com",
     Description = "腾讯混元大模型", Order = 7)]
+[AiClientModel("hy4", "混元 Hy4", Code = "Hunyuan", Thinking = true, Vision = true, ContextLength = 1048576)]
+[AiClientModel("hy3", "混元 Hy3", Code = "Hunyuan", Thinking = true, ContextLength = 262144)]
 [AiClientModel("hunyuan-t1", "混元 T1", Code = "Hunyuan", Thinking = true, Vision = true)]
 [AiClient("Qianfan", "百度文心", "https://qianfan.baidubce.com/v2",
     Description = "百度千帆大模型平台，支持文心一言系列", ChatPath = "/chat/completions", Order = 8)]
+[AiClientModel("ernie-5.5-flash-preview", "ERNIE 5.5 Flash Preview", Code = "Qianfan", Thinking = true, ContextLength = 1024000)]
+[AiClientModel("ernie-5.1", "ERNIE 5.1", Code = "Qianfan", Thinking = true, ContextLength = 131072)]
 [AiClientModel("ernie-4.5-turbo", "ERNIE 4.5 Turbo", Code = "Qianfan", Thinking = true, Vision = true)]
 [AiClient("Spark", "讯飞星火", "https://spark-api-open.xf-yun.com",
     Description = "讯飞星火认知大模型", Order = 9)]
+[AiClientModel("spark-x2.6", "星火 Spark-X2.6", Code = "Spark", Thinking = true, ContextLength = 1048576)]
 [AiClientModel("spark-4.0-ultra", "星火 4.0 Ultra", Code = "Spark", Thinking = true)]
 [AiClient("MiniMax", "MiniMax", "https://api.minimax.chat",
     Description = "MiniMax 大模型", Order = 10)]
+[AiClientModel("MiniMax-M3.1-Flash", "MiniMax M3.1 Flash", Code = "MiniMax", Thinking = true, Vision = true, ContextLength = 1048576)]
+[AiClientModel("MiniMax-M3", "MiniMax M3", Code = "MiniMax", Thinking = true, Vision = true, ContextLength = 1048576)]
 [AiClient("SiliconFlow", "硅基流动", "https://api.siliconflow.cn",
     Description = "硅基流动 AI 模型推理平台", Order = 11)]
 [AiClient("MiMo", "小米MiMo", "https://api.xiaomimimo.com",
     Description = "小米 MiMo 大模型", Order = 12)]
+[AiClientModel("mimo-v2.6-pro", "MiMo V2.6 Pro", Code = "MiMo", Thinking = true, Vision = true, ContextLength = 1050000)]
+[AiClientModel("mimo-v2.6-flash", "MiMo V2.6 Flash", Code = "MiMo", Thinking = true, Vision = true, ContextLength = 1050000)]
 [AiClient("Infini", "无问芯穹", "https://cloud.infini-ai.com/maas",
     Description = "无问芯穹 AI 推理平台", Order = 13)]
 [AiClient("XiaomaPower", "小马算力", "https://openapi.xmpower.cn",
     Description = "小马算力 GPU 算力平台", Order = 14)]
 [AiClient("XAI", "xAI Grok", "https://api.x.ai",
     Description = "xAI Grok 系列大模型", Order = 15)]
+[AiClientModel("grok-4.7", "Grok 4.7", Code = "XAI", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 500000, ReasoningEfforts = "low,medium,high,xhigh")]
+[AiClientModel("grok-4.3", "Grok 4.3", Code = "XAI", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576)]
 [AiClientModel("grok-3", "Grok-3", Code = "XAI", FunctionCalling = true, Vision = true)]
 [AiClient("GitHubModels", "GitHub Models", "https://models.github.ai/inference",
     Description = "GitHub 模型市场，提供商用 AI 模型体验", Order = 16)]
@@ -89,6 +106,7 @@
 // ── 补充国内服务商 ──────────────────────────────────────────────────────────────────
 [AiClient("Stepfun", "阶跃星辰", "https://api.stepfun.com",
     Description = "阶跃星辰 Step 系列大模型", Order = 36)]
+[AiClientModel("step-5-preview", "Step 5 Preview", Code = "Stepfun", Thinking = true, Vision = true, ContextLength = 1000000)]
 [AiClientModel("step-2-16k", "Step-2 16K", Code = "Stepfun", FunctionCalling = true)]
 [AiClient("Baichuan", "百川智能", "https://api.baichuan-ai.com",
     Description = "百川智能 Baichuan 系列大模型", Order = 37)]
