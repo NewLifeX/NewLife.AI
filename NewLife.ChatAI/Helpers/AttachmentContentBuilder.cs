@@ -1,8 +1,6 @@
-using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
 using NewLife.AI.Tools;
 using NewLife.Log;
 using NewLife.Office;
@@ -14,8 +12,8 @@ namespace NewLife.ChatAI.Helpers;
 /// <summary>附件内容构建器。将附件 ID 列表与文本内容组合为多模态 <see cref="AiChatMessage"/>。
 /// 从 MessageService 提取为独立静态工具类，供 BuildHistoryMessage 覆盖点共用</summary>
 /// <remarks>
-/// <para>文档解析按内容而非扩展名识别：ERP 导出常把 HTML/CSV 存成 .xls，Excel/WPS/POI 等生成器也可能把命名空间
-/// 声明在 core.xml 的子元素上（NewLife.Office 直接读取会抛异常），这里做了容器修复与文本兜底。</para>
+/// <para>文档解析按内容而非扩展名识别：ERP 导出常把 HTML/CSV 存成 .xls，Office 生成器的文档属性写法也各不相同，
+/// 因此先内容嗅探再解析，失败时退回纯文本通道。</para>
 /// <para>任何附件读取失败都会注入显式提示交给模型转述，不再静默丢弃——否则表现为"文件上传成功但 AI 看不到内容"。</para>
 /// </remarks>
 public static class AttachmentContentBuilder
@@ -26,19 +24,6 @@ public static class AttachmentContentBuilder
 
     /// <summary>直接注入上下文的字符上限。超过该长度只注入开头，并把完整文本留给 read_file 分页读取</summary>
     public const Int32 MaxInlineDocumentChars = 8_000;
-
-    /// <summary>OOXML 容器修复的体积上限。超过该大小的附件不做容器修复，直接按原样解析</summary>
-    private const Int32 MaxRepairSize = 64 * 1024 * 1024;
-
-    /// <summary>docProps/core.xml 标准命名空间前缀。部分生成器把声明放在子元素上，导致按根元素查找失败</summary>
-    private static readonly (String Prefix, String Uri)[] _coreNamespaces =
-    [
-        ("cp", "http://schemas.openxmlformats.org/package/2006/metadata/core-properties"),
-        ("dc", "http://purl.org/dc/elements/1.1/"),
-        ("dcterms", "http://purl.org/dc/terms/"),
-        ("dcmitype", "http://purl.org/dc/dcmitype/"),
-        ("xsi", "http://www.w3.org/2001/XMLSchema-instance"),
-    ];
 
     /// <summary>按纯文本处理的格式。<see cref="OfficeFactory.Detect"/> 对文本类内容统一返回 md</summary>
     private static readonly String[] _textFormats = ["md", "txt", "csv", "tsv", "json", "xml", "html", "htm", "log", "yml", "yaml"];
@@ -55,6 +40,9 @@ public static class AttachmentContentBuilder
 
     /// <summary>缓存保留天数。超过该天数未更新的缓存文件在每日例行清理时删除</summary>
     public const Int32 CacheRetentionDays = 7;
+
+    /// <summary>缓存总容量上限。超过后按最近写入时间从旧到新删除，避免临时目录无限增长</summary>
+    public const Int64 CacheMaxBytes = 512L * 1024 * 1024;
 
     /// <summary>最近一次缓存清理日期（每进程每天最多清理一次）</summary>
     private static DateTime _lastCleanup;
@@ -206,8 +194,8 @@ public static class AttachmentContentBuilder
         return ExtractMarkdown(() => new MemoryStream(data, false), fileName);
     }
 
-    /// <summary>文档提取主流程：内容嗅探 → Office 解析 → OOXML 容器修复重试 → 纯文本兜底</summary>
-    /// <param name="open">打开内容流的委托，可重复调用（修复重试需要重新读取）</param>
+    /// <summary>文档提取主流程：内容嗅探 → Office 解析 → 纯文本兜底</summary>
+    /// <param name="open">打开内容流的委托，可重复调用</param>
     /// <param name="fileName">原始文件名，仅用于日志</param>
     /// <returns>Markdown 文本；全部通道失败时返回 null</returns>
     private static String? ExtractMarkdown(Func<Stream> open, String? fileName)
@@ -243,21 +231,6 @@ public static class AttachmentContentBuilder
                 if (!text.IsNullOrEmpty()) return TruncateDocument(text);
             }
             catch (Exception ex) { lastError = ex; }
-
-            // OOXML 容器修复：部分生成器把 core.xml 命名空间声明在子元素上，NewLife.Office 读文档属性时会抛异常
-            var repaired = TryRepairOoxml(open, out var repairError);
-            if (repaired != null)
-            {
-                try
-                {
-                    using var ms = new MemoryStream(repaired, false);
-                    var text = OfficeFactory.ReadMarkdown(ms, $".{format}");
-                    if (!text.IsNullOrEmpty()) return TruncateDocument(text);
-                }
-                catch (Exception ex) { lastError = ex; }
-            }
-            else if (repairError != null)
-                lastError ??= repairError;
         }
 
         var plain = TryReadAsText(open);
@@ -267,65 +240,6 @@ public static class AttachmentContentBuilder
             XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：{0} {1}", fileName, lastError.Message);
 
         return null;
-    }
-
-    /// <summary>修复 OOXML 容器的 docProps/core.xml 命名空间声明。部分生成器（openpyxl、Apache POI 等）把
-    /// dc/dcterms 声明在子元素上，NewLife.Office 1.5 及更早版本按根元素查找前缀会得到 null 并抛 ArgumentNullException。
-    /// 该缺陷已在 NewLife.Office 仓库修复（ExcelReader.ReadCoreProperties 改用标准 URI），
-    /// 待升级到包含修复的 Office 版本后本兜底可移除；保留期间对新版本无副作用（首页解析成功即不会走到这里）</summary>
-    /// <param name="open">打开内容流的委托</param>
-    /// <param name="error">修复过程中的异常，供调用方记录</param>
-    /// <returns>修复后的容器字节；不是 OOXML 容器或无 core.xml 时返回 null</returns>
-    private static Byte[]? TryRepairOoxml(Func<Stream> open, out Exception? error)
-    {
-        error = null;
-        try
-        {
-            using var source = open();
-            using var buffer = new MemoryStream();
-            source.CopyTo(buffer);
-            if (buffer.Length == 0 || buffer.Length > MaxRepairSize) return null;
-            buffer.Position = 0;
-
-            using var zip = new ZipArchive(buffer, ZipArchiveMode.Read, true);
-            var core = zip.GetEntry("docProps/core.xml");
-            if (core == null) return null;
-
-            var xml = XDocument.Load(core.Open());
-            var root = xml.Root;
-            if (root == null) return null;
-
-            foreach (var (prefix, uri) in _coreNamespaces)
-            {
-                if (root.Attribute(XNamespace.Xmlns + prefix) == null)
-                    root.SetAttributeValue(XNamespace.Xmlns + prefix, uri);
-            }
-
-            var output = new MemoryStream();
-            using (var dest = new ZipArchive(output, ZipArchiveMode.Create, true))
-            {
-                foreach (var entry in zip.Entries)
-                {
-                    var target = dest.CreateEntry(entry.FullName, CompressionLevel.Fastest);
-                    using var es = target.Open();
-                    if (entry.FullName == "docProps/core.xml")
-                    {
-                        xml.Save(es);
-                        continue;
-                    }
-
-                    using var ss = entry.Open();
-                    ss.CopyTo(es);
-                }
-            }
-
-            return output.ToArray();
-        }
-        catch (Exception ex)
-        {
-            error = ex;
-            return null;
-        }
     }
 
     /// <summary>按文本读取内容。支持 BOM/UTF-8/GB18030 编码识别，HTML 表格转纯文本；二进制内容返回 null</summary>
@@ -484,7 +398,8 @@ public static class AttachmentContentBuilder
     /// <returns>缓存文件完整路径（按附件编号+大小隔离）</returns>
     public static String GetCachePath(Attachment att) => Path.Combine(_cacheDir, $"{att.Id}.{att.Size}.md");
 
-    /// <summary>每日例行清理过期缓存。仅在成功写入缓存后触发，进程内每天最多一次</summary>
+    /// <summary>每日例行清理：删除过期缓存，并在总量超限时按写入时间从旧到新淘汰。
+    /// 仅在成功写入缓存后触发，进程内每天最多一次</summary>
     private static void EnsureCacheCleanup()
     {
         var today = DateTime.Today;
@@ -513,7 +428,26 @@ public static class AttachmentContentBuilder
                     catch { }
                 }
 
-                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理过期附件文本缓存 {0} 个", count);
+                // 容量上限：仍超限时淘汰最久未写入的缓存
+                var files = Directory.GetFiles(_cacheDir, "*.md")
+                    .Select(e => new FileInfo(e))
+                    .OrderBy(e => e.LastWriteTime)
+                    .ToList();
+                var total = files.Sum(e => e.Length);
+                foreach (var file in files)
+                {
+                    if (total <= CacheMaxBytes) break;
+
+                    try
+                    {
+                        total -= file.Length;
+                        file.Delete();
+                        count++;
+                    }
+                    catch { }
+                }
+
+                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理附件文本缓存 {0} 个", count);
             }
             catch (Exception ex) { XTrace.WriteException(ex); }
         }
