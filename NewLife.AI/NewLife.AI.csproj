@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net45;netstandard2.0;netstandard2.1;net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net45;netstandard2.0;netstandard2.1;net8.0;net10.0;net11.0</TargetFrameworks>
     <AssemblyTitle>NewLife.AI - Unified AI Gateway Library</AssemblyTitle>
     <Description>Multi-protocol, multi-model AI infrastructure library with 46 providers, function calling, image generation and MCP tools. NativeAOT-ready, with 31 runtime languages.</Description>
     <Company>新生命开发团队</Company>

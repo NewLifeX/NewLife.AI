@@ -8,7 +8,7 @@
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
 [![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
-[![TFM](https://img.shields.io/badge/TFM-5%20%28net45%20%E2%86%92%20net10.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
+[![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-blue)
@@ -24,7 +24,7 @@
 
 ## مقدمة
 
-**NewLife.AI** مكتبة أساس مفتوحة المصدر للذكاء الاصطناعي في منظومة .NET، توفّر واجهة موحّدة `IChatClient` تغلّف **46 من مزوّدي نماذج اللغة الكبيرة (LLM) السائدين**. وتتضمّن استدعاء الدوال المدمج، وبروتوكول MCP، والإخراج المتدفّق، ودعم الوسائط المتعددة، وقدرات الوكلاء المتعددين، ويمكن تضمينها كحزمة NuGet في أي مشروع .NET (`net45 → net10.0`، وجاهزة لـ NativeAOT).
+**NewLife.AI** مكتبة أساس مفتوحة المصدر للذكاء الاصطناعي في منظومة .NET، توفّر واجهة موحّدة `IChatClient` تغلّف **46 من مزوّدي نماذج اللغة الكبيرة (LLM) السائدين**. وتتضمّن استدعاء الدوال المدمج، وبروتوكول MCP، والإخراج المتدفّق، ودعم الوسائط المتعددة، وقدرات الوكلاء المتعددين، ويمكن تضمينها كحزمة NuGet في أي مشروع .NET (`net45 → net11.0`، وجاهزة لـ NativeAOT).
 
 توفّر المكتبة **31 لغة وقت تشغيل** (المصدر بالإنجليزية مع تراجع تلقائي)، وتستهدف Windows وLinux وmacOS وAndroid وiOS عبر معماريات x64 / x86 / arm64 / arm / loongarch64 / riscv64 / s390x.
 
@@ -34,7 +34,7 @@
 
 ## الميزات الأساسية
 
-- **جاهزية NativeAOT**: تفعيل `IsAotCompatible` على net8.0/net10.0، ومصفوفة فحص دخاني لـ NativeAOT من 38 سيناريو عبر Windows / Linux / macOS وx64 / arm64 / loongarch64
+- **جاهزية NativeAOT**: تفعيل `IsAotCompatible` على net8.0/net10.0/net11.0، ومصفوفة فحص دخاني لـ NativeAOT من 38 سيناريو عبر Windows / Linux / macOS وx64 / arm64 / loongarch64
 - **31 لغة وقت تشغيل**: رسائل المصدر بالإنجليزية مع جداول لغات مُجمّعة؛ وتعود الترجمات المفقودة إلى الإنجليزية، دون الحاجة إلى تغييرات في الشيفرة لإضافة لغات جديدة
 - **46 مزوّد ذكاء اصطناعي، 6 بروتوكولات**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — التبديل بسطر واحد من الشيفرة
 - **واجهة `IChatClient` موحّدة**: متوافقة مع مواصفات MEAI — الدور الواحد والبث المتدفّق واستدعاء الدوال والوسائط المتعددة كلها عبر واجهة برمجية واحدة

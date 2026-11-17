@@ -8,7 +8,7 @@
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
 [![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
-[![TFM](https://img.shields.io/badge/TFM-5%20%28net45%20%E2%86%92%20net10.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
+[![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-blue)
@@ -24,7 +24,7 @@
 
 ## Introdução
 
-**NewLife.AI** é uma **biblioteca de IA de código aberto** para o ecossistema .NET, fornecendo uma interface unificada `IChatClient` que encapsula **46 provedores principais de LLM**. Inclui chamadas de função integradas, protocolo MCP, saída em streaming, suporte multimodal, capacidades multiagente, e pode ser incorporada como pacote NuGet em qualquer projeto .NET (`net45 → net10.0`).
+**NewLife.AI** é uma **biblioteca de IA de código aberto** para o ecossistema .NET, fornecendo uma interface unificada `IChatClient` que encapsula **46 provedores principais de LLM**. Inclui chamadas de função integradas, protocolo MCP, saída em streaming, suporte multimodal, capacidades multiagente, e pode ser incorporada como pacote NuGet em qualquer projeto .NET (`net45 → net11.0`).
 
 **NewLife.ChatAI** é uma **aplicação web de chat completa** construída sobre NewLife.AI (ASP.NET Core), oferecendo um frontend de chat multimodelo pronto para uso, um gateway de IA unificado e evolução automática de memória. Pode ser implantada independentemente ou incorporada em projetos ASP.NET Core existentes.
 
@@ -32,7 +32,7 @@
 
 ## Funcionalidades Principais
 
-- **Pronto para NativeAOT**: `IsAotCompatible` em net8.0/net10.0, matriz de fumaça NativeAOT de 38 cenários em Windows / Linux / macOS e x64 / arm64 / loongarch64
+- **Pronto para NativeAOT**: `IsAotCompatible` em net8.0/net10.0/net11.0, matriz de fumaça NativeAOT de 38 cenários em Windows / Linux / macOS e x64 / arm64 / loongarch64
 - **31 idiomas em tempo de execução**: texto fonte em inglês + tabelas de idioma em tempo de compilação, traduções ausentes recorrem ao inglês e adicionar um idioma não exige código
 - **46 Provedores de IA, 6 Protocolos**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — alterne com uma linha de código
 - **Interface unificada `IChatClient`**: Alinhada com a especificação MEAI — turno único, streaming, chamadas de função, multimodal, tudo com uma única API

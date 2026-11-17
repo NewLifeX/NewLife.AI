@@ -8,7 +8,7 @@
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
 [![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
-[![TFM](https://img.shields.io/badge/TFM-5%20%28net45%20%E2%86%92%20net10.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
+[![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-blue)
@@ -24,7 +24,7 @@
 
 ## プロジェクト概要
 
-**NewLife.AI** は .NET エコシステム向けの**オープンソース AI 基盤ライブラリ**です。統一された `IChatClient` インターフェースを通じて **46 の主要 LLM プロバイダー**をラップし、関数呼び出し、MCP プロトコル、ストリーミング出力、マルチモーダル、マルチエージェント機能を内蔵しています。NuGet パッケージとして任意の .NET プロジェクト（`net45 → net10.0`）に組み込めます。
+**NewLife.AI** は .NET エコシステム向けの**オープンソース AI 基盤ライブラリ**です。統一された `IChatClient` インターフェースを通じて **46 の主要 LLM プロバイダー**をラップし、関数呼び出し、MCP プロトコル、ストリーミング出力、マルチモーダル、マルチエージェント機能を内蔵しています。NuGet パッケージとして任意の .NET プロジェクト（`net45 → net11.0`）に組み込めます。
 
 **NewLife.ChatAI** は NewLife.AI 上に構築された**完全な Web チャットアプリケーション**（ASP.NET Core）で、すぐに使えるマルチモデルチャットフロントエンド、統合 AI ゲートウェイ、自動記憶進化を提供します。単独デプロイも、既存の ASP.NET Core プロジェクトへの NuGet 埋め込みも可能です。
 
@@ -32,7 +32,7 @@
 
 ## 主な機能
 
-- **NativeAOT 対応**：net8.0/net10.0 で `IsAotCompatible` を有効化、Windows / Linux / macOS と x64 / arm64 / loongarch64 を網羅する 38 シナリオの NativeAOT スモークマトリクス
+- **NativeAOT 対応**：net8.0/net10.0/net11.0 で `IsAotCompatible` を有効化、Windows / Linux / macOS と x64 / arm64 / loongarch64 を網羅する 38 シナリオの NativeAOT スモークマトリクス
 - **31 の実行時言語**：英語を原文としコンパイル時に言語テーブルを生成、未訳は英語へフォールバックし、言語追加にコード変更は不要
 - **46 の AI プロバイダー、6 つのプロトコル**：OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — 1 行のコードで切り替え可能
 - **統一 `IChatClient` インターフェース**：MEAI 仕様に準拠 — 単一ターン、ストリーミング、関数呼び出し、マルチモーダルを単一 API で
