@@ -6,6 +6,7 @@ import { Icon } from '@/components/common/Icon'
 import { ScrollArea } from '@/components/common/ScrollArea'
 import { showToast } from '@/stores/toastStore'
 import { fetchSystemSettings, saveSystemSettings, type SystemSettings, type ModelOption } from '@/lib/api'
+import { defaultSettings } from './systemSettingsDefaults'
 import { SiteConfigSettings } from './system/SiteConfigSettings'
 import { DialogDefaultSettings } from './system/DialogDefaultSettings'
 import { UploadShareSettings } from './system/UploadShareSettings'
@@ -20,47 +21,6 @@ type SystemTab = 'siteConfig' | 'dialogDefault' | 'upload' | 'gateway' | 'provid
 interface SystemSettingsModalProps {
   open: boolean
   onClose: () => void
-}
-
-const defaultSettings: SystemSettings = {
-  name: '',
-  siteTitle: '',
-  logoUrl: '',
-  systemInstruction: '',
-  welcomeMessage: '',
-  welcomeSubtitle: '',
-  supportText: '',
-  supportUrl: '',
-  supportPosition: 0,
-  autoGenerateTitle: true,
-  errorGuidance: '',
-  defaultModel: 0,
-  defaultThinkingMode: 0,
-  defaultContextRounds: 20,
-  enableUserIsolation: false,
-  rerankModel: '',
-  maxAttachmentSize: 20,
-  allowedExtensions: '.jpg,.jpeg,.png,.gif,.webp,.pdf,.docx,.doc,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv',
-  defaultImageSize: '1024*1024',
-  shareExpireMinutes: 30,
-  allowAnonymousShare: false,
-  enableGateway: true,
-  gatewayRateLimit: 60,
-  enableGatewayDomainMode: false,
-  enableFunctionCalling: true,
-  enableMcp: true,
-  toolSlotLimit: 50,
-  toolResultMaxChars: 80000,
-  toolMaxIterations: 10,
-  skillBudgetChars: 150000,
-  querySqlAllowedOperations: 'INSERT,UPDATE',
-  enableUsageStats: true,
-  backgroundGeneration: true,
-  maxMessagesPerMinute: 20,
-  enableAutoLearning: true,
-  lightweightModel: '',
-  embedModel: '',
-  minLearningContentLength: 50,
 }
 
 export function SystemSettingsModal({ open, onClose }: SystemSettingsModalProps) {

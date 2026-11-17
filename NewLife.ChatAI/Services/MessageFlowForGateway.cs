@@ -151,7 +151,7 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="userId">当前用户编号</param>
     /// <param name="conversationId">关联会话编号</param>
     /// <param name="request">原始请求</param>
-    private MessageFlowContext CreateGatewayFlowContext(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request)
+    internal MessageFlowContext CreateGatewayFlowContext(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request)
     {
         var flow = new MessageFlowContext
         {

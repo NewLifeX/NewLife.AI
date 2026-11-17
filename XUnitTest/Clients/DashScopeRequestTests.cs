@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using NewLife.AI.Clients;
 using NewLife.AI.Clients.DashScope;
 using NewLife.AI.Models;
 using Xunit;
@@ -133,5 +134,29 @@ public class DashScopeRequestTests
         Assert.Single(result);
         Assert.Equal("assistant", result[0].Role);
         Assert.Equal("推理过程", result[0].ReasoningContent);
+    }
+
+    [Theory]
+    [InlineData("qwen3.8-max", "/services/aigc/multimodal-generation/generation")]
+    [InlineData("qwen3.7-max", "/services/aigc/text-generation/generation")]
+    [InlineData("qwen-plus", "/services/aigc/text-generation/generation")]
+    [InlineData("qwen3.7-flash", "/services/aigc/multimodal-generation/generation")]
+    [InlineData("qwen3-vl-plus", "/services/aigc/multimodal-generation/generation")]
+    [DisplayName("BuildUrl_按模型代次选择原生端点")]
+    public void BuildUrl_PicksNativeEndpointByModelGeneration(String model, String expectedPath)
+    {
+        // qwen3.8 起旗舰 -max 转为多模态，text-generation 端点会返回 url error
+        using var client = new DashScopeChatClient(new AiClientOptions
+        {
+            ApiKey = "test-key",
+            Endpoint = "https://dashscope.aliyuncs.com/api/v1",
+        });
+        var request = new ChatRequest { Model = model };
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "hi" });
+
+        var method = typeof(DashScopeChatClient).GetMethod("BuildUrl", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        var url = (String)method.Invoke(client, [request])!;
+
+        Assert.EndsWith(expectedPath, url);
     }
 }

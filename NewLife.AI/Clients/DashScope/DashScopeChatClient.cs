@@ -558,6 +558,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
     /// <item>qvq- 前缀：视觉推理系列（区别于纯文本推理 qwq-），走多模态端点</item>
     /// <item>qwen3.5/3.6/3.7 -plus/-flash/-turbo：支持文本+视觉，走多模态端点</item>
     /// <item>qwen3.5/3.6/3.7 -max（含 -max-preview）：纯文本旗舰，走 text-generation 端点</item>
+    /// <item>qwen3.8 起的 -max：旗舰转为多模态，走 multimodal-generation 端点（text-generation 端点返回 url error）</item>
     /// <item>音频理解模型（qwen-audio-*、qwen2-audio-*）：走多模态端点</item>
     /// </list>
     /// </remarks>
@@ -571,13 +572,22 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         if (model.IndexOf("-ocr", StringComparison.OrdinalIgnoreCase) >= 0) return true;
         // qvq- 前缀：视觉推理系列
         if (model.StartsWith("qvq-", StringComparison.OrdinalIgnoreCase)) return true;
-        // qwen3.5/3.6/3.7：-plus/-flash/-turbo 含视觉能力，走多模态端点；-max（含 -max-preview）为纯文本
+        // qwen3.5/3.6/3.7：-plus/-flash/-turbo 含视觉能力，走多模态端点；这些版本的 -max（含 -max-preview）为纯文本
         if (Regex.IsMatch(model, @"^qwen\d+\.\d+-", RegexOptions.IgnoreCase))
         {
             if (model.Contains("-plus", StringComparison.OrdinalIgnoreCase) ||
                 model.Contains("-flash", StringComparison.OrdinalIgnoreCase) ||
                 model.Contains("-turbo", StringComparison.OrdinalIgnoreCase))
                 return true;
+
+            // qwen3.8 起旗舰 -max 也支持视觉，改走多模态端点
+            var max = Regex.Match(model, @"^qwen(\d+)\.(\d+)-max", RegexOptions.IgnoreCase);
+            if (max.Success)
+            {
+                var major = max.Groups[1].Value.ToInt();
+                var minor = max.Groups[2].Value.ToInt();
+                return major > 3 || (major == 3 && minor >= 8);
+            }
             return false;
         }
         // 音频理解模型（qwen-audio-chat、qwen2-audio-instruct 等）使用多模态端点

@@ -12,6 +12,11 @@ namespace NewLife.AI.Clients.OpenAI;
 /// <remarks>用连接选项初始化 OpenAI 客户端</remarks>
 // ── OpenAI 原生 ──────────────────────────────────────────────────────────────────────
 [AiClient("OpenAI", "OpenAI", "https://api.openai.com", Description = "OpenAI GPT 系列模型", Order = 1)]
+// GPT-6 系列（2026-11 在售：Astra 旗舰、6.1 Sol/Terra 均衡、Luna 轻量）
+[AiClientModel("gpt-6-astra", "GPT-6 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 69, OutputPrice = 345, CachedInputPrice = 6.9)]
+[AiClientModel("gpt-6.1-sol", "GPT-6.1 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69)]
+[AiClientModel("gpt-6.1-terra", "GPT-6.1 Terra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.345)]
+[AiClientModel("gpt-6-luna", "GPT-6 Luna", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069)]
 [AiClientModel("gpt-5.6", "GPT-5.6", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 2.76, CacheCreationPrice = 34.5)]
 [AiClientModel("gpt-5.5", "GPT-5.5", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 34.5, OutputPrice = 207, CachedInputPrice = 3.45)]
 [AiClientModel("gpt-5.4", "GPT-5.4", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 17.25, OutputPrice = 103.5, CachedInputPrice = 1.725)]

@@ -1,12 +1,9 @@
-﻿using System.Text;
+using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Tools;
-using NewLife.Collections;
 using NewLife.Log;
-using NewLife.Office.Excel;
-using NewLife.Office.Pdf;
-using NewLife.Office.Ppt;
-using NewLife.Office.Word;
+using NewLife.Office;
 using NewLife.Serialization;
 using Attachment = NewLife.Cube.Entity.Attachment;
 
@@ -14,25 +11,64 @@ namespace NewLife.ChatAI.Helpers;
 
 /// <summary>附件内容构建器。将附件 ID 列表与文本内容组合为多模态 <see cref="AiChatMessage"/>。
 /// 从 MessageService 提取为独立静态工具类，供 BuildHistoryMessage 覆盖点共用</summary>
+/// <remarks>
+/// <para>文档解析按内容而非扩展名识别：ERP 导出常把 HTML/CSV 存成 .xls，Office 生成器的文档属性写法也各不相同，
+/// 因此先内容嗅探再解析，失败时退回纯文本通道。</para>
+/// <para>任何附件读取失败都会注入显式提示交给模型转述，不再静默丢弃——否则表现为"文件上传成功但 AI 看不到内容"。</para>
+/// </remarks>
 public static class AttachmentContentBuilder
 {
+    #region 常量与字段
+    /// <summary>单个附件注入上下文的最大字符数。超大表格只保留前段，避免挤占模型上下文窗口</summary>
+    public const Int32 MaxDocumentChars = 200_000;
+
+    /// <summary>直接注入上下文的字符上限。超过该长度只注入开头，并把完整文本留给 read_file 分页读取</summary>
+    public const Int32 MaxInlineDocumentChars = 8_000;
+
+    /// <summary>按纯文本处理的格式。<see cref="OfficeFactory.Detect"/> 对文本类内容统一返回 md</summary>
+    private static readonly String[] _textFormats = ["md", "txt", "csv", "tsv", "json", "xml", "html", "htm", "log", "yml", "yaml"];
+
     private static readonly String[] _imageKeywords = ["图片", "照片"];
     private static readonly Regex _urlRegex = new(@"https?://[^\s<>""]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex _htmlScriptRegex = new(@"<(script|style)\b[^>]*>.*?</\1>", RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
+    private static readonly Regex _htmlCellRegex = new(@"</t[dh]\s*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex _htmlBlockRegex = new(@"<\s*(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex _htmlTagRegex = new(@"<[^>]+>", RegexOptions.Compiled);
+    private static readonly Regex _blankLineRegex = new(@"[ \t]+\r?\n", RegexOptions.Compiled);
+    /// <summary>附件文本缓存目录（系统临时目录下，按天清理）。缓存可随时重建，丢失不影响功能</summary>
+    private static readonly String _cacheDir = Path.Combine(Path.GetTempPath(), "StarChat", "AttachmentCache");
+
+    /// <summary>缓存保留天数。超过该天数未更新的缓存文件在每日例行清理时删除</summary>
+    public const Int32 CacheRetentionDays = 7;
+
+    /// <summary>缓存总容量上限。超过后按最近写入时间从旧到新删除，避免临时目录无限增长</summary>
+    public const Int64 CacheMaxBytes = 512L * 1024 * 1024;
+
+    /// <summary>最近一次缓存清理日期（每进程每天最多清理一次）</summary>
+    private static DateTime _lastCleanup;
+    private static readonly Object _cleanupLock = new();
+
     private static readonly HttpClient _httpClient = ToolHelper.CreateDefaultHttpClient();
+
+    static AttachmentContentBuilder() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    #endregion
 
     /// <summary>将附件 JSON 与文本内容构建为多模态用户消息</summary>
     /// <remarks>
     /// <list type="bullet">
     ///   <item>图片附件 → <see cref="ImageContent"/>（base64 内嵌）</item>
     ///   <item>文档附件 → <see cref="NewLife.Office"/> 提取 Markdown，前置注入文本</item>
+    ///   <item>无法读取的附件 → 注入"该附件未能读取"提示，由模型如实告知用户</item>
     ///   <item>无图片时退化为纯文本 <see cref="AiChatMessage"/></item>
     /// </list>
     /// </remarks>
     /// <param name="attachmentsJson">附件 ID 列表 JSON（Int64 或字符串数组）</param>
     /// <param name="textContent">用户文本内容</param>
     /// <param name="inlineImages">内联图片列表（可选），用于直接传入图片内容而非附件 ID</param>
+    /// <param name="attachmentPathPrefix">附件虚拟路径前缀（可选）。宿主把附件暴露为只读文件时传入，
+    /// 超长文档将引导模型改用 read_file/grep_search；为空时按传统方式截断注入</param>
     /// <returns>多模态或纯文本 AiChatMessage</returns>
-    public static AiChatMessage Build(String attachmentsJson, String? textContent, IList<ImageContent>? inlineImages = null)
+    public static AiChatMessage Build(String attachmentsJson, String? textContent, IList<ImageContent>? inlineImages = null, String? attachmentPathPrefix = null)
     {
         var contents = new List<AIContent>();
         var docParts = new List<String>();
@@ -42,27 +78,53 @@ public static class AttachmentContentBuilder
         {
             foreach (var id in ids)
             {
+                String? name = null;
                 try
                 {
                     var att = Attachment.FindById(id);
-                    if (att == null || !att.Enable) continue;
+                    if (att == null)
+                    {
+                        XTrace.WriteLine("[AttachmentContentBuilder] 附件不存在：Id={0}", id);
+                        docParts.Add(BuildUnreadableNote($"#{id}", "附件不存在或已被删除"));
+                        continue;
+                    }
+                    if (!att.Enable)
+                    {
+                        XTrace.WriteLine("[AttachmentContentBuilder] 附件已停用：Id={0} FileName={1}", att.Id, att.FileName);
+                        docParts.Add(BuildUnreadableNote(att.FileName ?? $"#{id}", "附件已停用"));
+                        continue;
+                    }
 
-                    var filePath = att.GetFilePath();
-                    if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) continue;
-
+                    name = att.FileName;
                     if (!att.ContentType.IsNullOrEmpty() && att.ContentType.StartsWithIgnoreCase("image/"))
-                        contents.Add(new ImageContent { Data = File.ReadAllBytes(filePath), MediaType = att.ContentType });
+                    {
+                        var data = ReadAttachmentBytes(att);
+                        if (data == null || data.Length == 0)
+                        {
+                            XTrace.WriteLine("[AttachmentContentBuilder] 附件读取失败：Id={0} FileName={1} Storage={2}", att.Id, att.FileName, att.Storage);
+                            docParts.Add(BuildUnreadableNote(name, "文件缺失或存储不可访问"));
+                            continue;
+                        }
+
+                        contents.Add(new ImageContent { Data = data, MediaType = att.ContentType });
+                    }
                     else
                     {
-                        // 非图片文件：用 NewLife.Office 提取文本，作为上下文注入消息
-                        var docText = ExtractDocumentAsMarkdown(filePath!, att.FileName);
+                        // 非图片文件：提取文本作为上下文注入消息。扩展名可能与真实内容不一致（ERP 导出常把 HTML/CSV 存成 .xls），按内容识别
+                        var docText = GetDocumentText(att);
                         if (!docText.IsNullOrEmpty())
-                            docParts.Add($"【附件：{att.FileName}】\n{docText}");
+                            docParts.Add(BuildDocumentPart(name, docText, attachmentPathPrefix));
+                        else
+                        {
+                            XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：Id={0} FileName={1} ContentType={2}", att.Id, name, att.ContentType);
+                            docParts.Add(BuildUnreadableNote(name, "文件缺失或格式无法解析"));
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
                     XTrace.WriteException(ex);
+                    docParts.Add(BuildUnreadableNote(name ?? $"#{id}", ex.Message));
                 }
             }
         }
@@ -108,92 +170,345 @@ public static class AttachmentContentBuilder
         return null;
     }
 
-    /// <summary>使用 NewLife.Office 将文档文件提取为 Markdown 文本。支持 docx/doc/pdf/xlsx/xls/pptx/ppt/txt/csv/md</summary>
+    /// <summary>将文档文件提取为 Markdown 文本。支持 docx/doc/xlsx/xls/xlsm/pptx/ppt/pdf/ods/rtf 等 Office 格式与纯文本、CSV。
+    /// 扩展名与实际内容不一致时按内容识别（ERP 导出常把 HTML/CSV 存成 .xls）</summary>
     /// <param name="filePath">文件在磁盘上的完整路径</param>
-    /// <param name="fileName">原始文件名（用于按扩展名路由及错误提示）</param>
-    /// <returns>提取的 Markdown 文本；无法识别格式时返回 null</returns>
+    /// <param name="fileName">原始文件名（用于错误提示）</param>
+    /// <returns>提取的 Markdown 文本；文件缺失或无法识别时返回 null</returns>
     public static String? ExtractDocumentAsMarkdown(String filePath, String? fileName)
     {
-        var ext = Path.GetExtension(fileName ?? filePath).ToLowerInvariant();
+        if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) return null;
+
+        var name = fileName.IsNullOrEmpty() ? Path.GetFileName(filePath) : fileName;
+        return ExtractMarkdown(() => File.OpenRead(filePath), name);
+    }
+
+    /// <summary>将内存中的文档内容提取为 Markdown 文本。用于云存储附件（本地没有文件路径）</summary>
+    /// <param name="data">文件字节内容</param>
+    /// <param name="fileName">原始文件名（用于错误提示）</param>
+    /// <returns>提取的 Markdown 文本；无法识别时返回 null</returns>
+    public static String? ExtractDocumentAsMarkdown(Byte[] data, String? fileName)
+    {
+        if (data == null || data.Length == 0) return null;
+
+        return ExtractMarkdown(() => new MemoryStream(data, false), fileName);
+    }
+
+    /// <summary>文档提取主流程：内容嗅探 → Office 解析 → 纯文本兜底</summary>
+    /// <param name="open">打开内容流的委托，可重复调用</param>
+    /// <param name="fileName">原始文件名，仅用于日志</param>
+    /// <returns>Markdown 文本；全部通道失败时返回 null</returns>
+    private static String? ExtractMarkdown(Func<Stream> open, String? fileName)
+    {
+        String? format = null;
         try
         {
-            switch (ext)
+            using var stream = open();
+            format = OfficeFactory.Detect(stream);
+        }
+        catch (Exception ex)
+        {
+            XTrace.WriteLine("[AttachmentContentBuilder] 附件内容嗅探失败：{0} {1}", fileName, ex.Message);
+        }
+
+        Exception? lastError = null;
+
+        // 内容嗅探失败时退回扩展名，避免因嗅探异常直接判定附件不可用
+        if (format.IsNullOrEmpty() && !fileName.IsNullOrEmpty())
+        {
+            var ext = Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant();
+            if (ext.Length > 0) format = ext;
+        }
+
+        // 文本类内容（含 HTML/CSV 伪装的表格文件）走文本通道，可处理 BOM/GBK 编码与 HTML 标签
+        var isText = format.IsNullOrEmpty() || _textFormats.Contains(format!, StringComparer.OrdinalIgnoreCase);
+        if (!isText)
+        {
+            try
             {
-                case ".docx":
-                case ".doc":
-                    {
-                        using var reader = new WordReader(filePath);
-                        var sb = Pool.StringBuilder.Get();
-                        foreach (var para in reader.ReadParagraphs())
-                        {
-                            sb.AppendLine(para);
-                        }
-                        // 将表格格式化为 markdown
-                        foreach (var table in reader.ReadTables())
-                        {
-                            if (table.Length == 0) continue;
-                            sb.AppendLine();
-                            foreach (var row in table)
-                            {
-                                sb.Append("| ");
-                                sb.Append(String.Join(" | ", row.Select(c => (c ?? String.Empty).Replace("|", "\\|"))));
-                                sb.AppendLine(" |");
-                            }
-                            sb.AppendLine();
-                        }
-                        return sb.Return(true);
-                    }
-                case ".pdf":
-                    {
-                        using var reader = new PdfReader(filePath);
-                        return reader.ExtractText();
-                    }
-                case ".xlsx":
-                case ".xls":
-                    {
-                        using var reader = new ExcelReader(filePath);
-                        var sb = Pool.StringBuilder.Get();
-                        var sheets = reader.Sheets;
-                        if (sheets != null)
-                        {
-                            foreach (var sheet in sheets)
-                            {
-                                sb.AppendLine($"## {sheet}");
-                                sb.AppendLine();
-                                var rows = reader.ReadRows(sheet).ToList();
-                                for (var i = 0; i < rows.Count; i++)
-                                {
-                                    var row = rows[i];
-                                    var cells = row.Select(c => Convert.ToString(c) ?? String.Empty);
-                                    sb.Append("| ");
-                                    sb.Append(String.Join(" | ", cells.Select(c => c.Replace("|", "\\|"))));
-                                    sb.AppendLine(" |");
-                                    // 首行后插入分隔线
-                                    if (i == 0)
-                                    {
-                                        sb.Append("| ");
-                                        sb.Append(String.Join(" | ", row.Select(_ => "---")));
-                                        sb.AppendLine(" |");
-                                    }
-                                }
-                                sb.AppendLine();
-                            }
-                        }
-                        return sb.Return(true);
-                    }
-                case ".pptx":
-                case ".ppt":
-                    {
-                        using var reader = new PptxReader(filePath);
-                        return reader.ReadAllText();
-                    }
-                case ".txt":
-                case ".csv":
-                case ".md":
-                    return File.ReadAllText(filePath, Encoding.UTF8);
-                default:
-                    return null;
+                using var stream = open();
+                var text = OfficeFactory.ReadMarkdown(stream, $".{format}");
+                if (!text.IsNullOrEmpty()) return TruncateDocument(text);
             }
+            catch (Exception ex) { lastError = ex; }
+        }
+
+        var plain = TryReadAsText(open);
+        if (!plain.IsNullOrEmpty()) return TruncateDocument(plain);
+
+        if (lastError != null)
+            XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：{0} {1}", fileName, lastError.Message);
+
+        return null;
+    }
+
+    /// <summary>按文本读取内容。支持 BOM/UTF-8/GB18030 编码识别，HTML 表格转纯文本；二进制内容返回 null</summary>
+    /// <param name="open">打开内容流的委托</param>
+    /// <returns>文本内容；二进制或读取失败时返回 null</returns>
+    private static String? TryReadAsText(Func<Stream> open)
+    {
+        try
+        {
+            using var stream = open();
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var data = ms.ToArray();
+            if (data.Length == 0) return null;
+
+            // 含 0 字节视为二进制，避免把 Office/PDF 的乱码注入上下文
+            var probe = Math.Min(data.Length, 512);
+            for (var i = 0; i < probe; i++)
+                if (data[i] == 0) return null;
+
+            var text = DecodeText(data);
+            if (text.IsNullOrEmpty()) return null;
+
+            return IsHtml(text) ? HtmlToText(text) : text;
+        }
+        catch (Exception ex)
+        {
+            XTrace.WriteException(ex);
+            return null;
+        }
+    }
+
+    /// <summary>按 BOM、UTF-8 严格校验、GB18030 的顺序解码文本。中文系统导出的 CSV 多为 GBK</summary>
+    /// <param name="data">文件字节内容</param>
+    /// <returns>解码后的文本</returns>
+    private static String DecodeText(Byte[] data)
+    {
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+            return Encoding.UTF8.GetString(data, 3, data.Length - 3);
+        if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+            return Encoding.Unicode.GetString(data, 2, data.Length - 2);
+        if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF)
+            return Encoding.BigEndianUnicode.GetString(data, 2, data.Length - 2);
+
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(data);
+        }
+        catch (DecoderFallbackException) { }
+
+        try { return Encoding.GetEncoding("GB18030").GetString(data); }
+        catch { return Encoding.UTF8.GetString(data); }
+    }
+
+    /// <summary>判断文本是否为 HTML 文档或 HTML 表格片段</summary>
+    /// <param name="text">待判断文本</param>
+    /// <returns>是 HTML 时返回 true</returns>
+    private static Boolean IsHtml(String text)
+    {
+        var head = text.Length > 2048 ? text[..2048] : text;
+        return head.IndexOf("<html", StringComparison.OrdinalIgnoreCase) >= 0
+            || head.IndexOf("<table", StringComparison.OrdinalIgnoreCase) >= 0
+            || head.IndexOf("<!doctype html", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>HTML 转纯文本。表格单元格以 " | " 分隔，行以换行分隔，去掉脚本样式与标签</summary>
+    /// <param name="html">HTML 文本</param>
+    /// <returns>纯文本</returns>
+    private static String HtmlToText(String html)
+    {
+        var text = _htmlScriptRegex.Replace(html, String.Empty);
+        text = _htmlCellRegex.Replace(text, " | ");
+        text = _htmlBlockRegex.Replace(text, "\n");
+        text = _htmlTagRegex.Replace(text, String.Empty);
+        text = WebUtility.HtmlDecode(text);
+        text = _blankLineRegex.Replace(text, "\n");
+
+        while (text.Contains("\n\n\n"))
+            text = text.Replace("\n\n\n", "\n\n");
+
+        return text.Trim();
+    }
+
+    /// <summary>截断超长文档，保留前 <see cref="MaxDocumentChars"/> 个字符并注明已截断</summary>
+    /// <param name="text">提取出的全文</param>
+    /// <returns>截断后的文本</returns>
+    private static String TruncateDocument(String text) => text.Length <= MaxDocumentChars
+        ? text
+        : text[..MaxDocumentChars] + $"\n\n（内容过长，已截断，仅保留前 {MaxDocumentChars} 个字符）";
+
+    /// <summary>构建附件无法读取的上下文提示。显式告知模型附件存在但不可用，避免模型凭空编造内容</summary>
+    /// <param name="fileName">附件文件名</param>
+    /// <param name="reason">失败原因</param>
+    /// <returns>注入消息的提示文本</returns>
+    private static String BuildUnreadableNote(String? fileName, String reason)
+        => $"【附件：{fileName}】\n（该附件未能读取：{reason}。请如实告知用户附件无法识别，并建议重新上传或改用其它格式。）";
+
+    /// <summary>构建附件文本注入片段。短文档全量注入；超长文档只注入开头，并给出虚拟路径引导
+    /// 模型改用 read_file 分页读取或 grep_search 定位，避免把几万行表格硬塞进上下文</summary>
+    /// <param name="fileName">附件文件名</param>
+    /// <param name="text">提取出的全文</param>
+    /// <param name="pathPrefix">附件虚拟路径前缀；为空表示宿主不提供文件访问</param>
+    /// <returns>注入消息的文本片段</returns>
+    private static String BuildDocumentPart(String? fileName, String text, String? pathPrefix)
+    {
+        if (text.Length <= MaxInlineDocumentChars || pathPrefix.IsNullOrEmpty())
+            return $"【附件：{fileName}】\n{text}";
+
+        var path = pathPrefix + fileName;
+        var sb = new StringBuilder();
+        sb.AppendLine($"【附件：{fileName}】");
+        sb.AppendLine($"（该文档共 {text.Length:N0} 字符，此处只给出开头 {MaxInlineDocumentChars:N0} 字符。虚拟路径：{path}）");
+        sb.AppendLine($"（需要其它内容时：用 read_file 读取 {path} 并指定 startLine/endLine 分页获取，或用 grep_search 搜索关键词定位行号。）");
+        sb.AppendLine();
+        sb.Append(text[..MaxInlineDocumentChars]);
+
+        return sb.ToString();
+    }
+
+    /// <summary>读取附件的文本内容（Markdown/纯文本）。首次解析后缓存到临时目录，后续读取直接命中；
+    /// 缓存按天清理（保留 <see cref="CacheRetentionDays"/> 天），丢失可随时重建</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>文本内容；文件缺失或无法解析时返回 null</returns>
+    public static String? GetDocumentText(Attachment att)
+    {
+        if (att == null) return null;
+
+        var cacheFile = GetCachePath(att);
+        try
+        {
+            if (File.Exists(cacheFile)) return File.ReadAllText(cacheFile, Encoding.UTF8);
+        }
+        catch (Exception ex) { XTrace.WriteException(ex); }
+
+        var text = att.IsLocalStorage()
+            ? ExtractDocumentAsMarkdown(att.GetFilePath()!, att.FileName)
+            : ExtractDocumentAsMarkdown(ReadAttachmentBytes(att) ?? [], att.FileName);
+
+        // 云存储附件下载失败时不写缓存，避免把空内容固化下来
+        if (!text.IsNullOrEmpty() && cacheFile != null)
+        {
+            try
+            {
+                Directory.CreateDirectory(_cacheDir);
+                File.WriteAllText(cacheFile, text, new UTF8Encoding(false));
+                EnsureCacheCleanup();
+            }
+            catch (Exception ex) { XTrace.WriteException(ex); }
+        }
+
+        return text;
+    }
+
+    /// <summary>获取附件文本缓存文件路径</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>缓存文件完整路径（按附件编号+大小隔离）</returns>
+    public static String GetCachePath(Attachment att) => Path.Combine(_cacheDir, $"{att.Id}.{att.Size}.md");
+
+    /// <summary>每日例行清理：删除过期缓存，并在总量超限时按写入时间从旧到新淘汰。
+    /// 仅在成功写入缓存后触发，进程内每天最多一次</summary>
+    private static void EnsureCacheCleanup()
+    {
+        var today = DateTime.Today;
+        if (_lastCleanup >= today) return;
+
+        lock (_cleanupLock)
+        {
+            if (_lastCleanup >= today) return;
+            _lastCleanup = today;
+
+            try
+            {
+                if (!Directory.Exists(_cacheDir)) return;
+
+                var expired = DateTime.Now.AddDays(-CacheRetentionDays);
+                var count = 0;
+                foreach (var file in Directory.GetFiles(_cacheDir, "*.md"))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTime(file) >= expired) continue;
+
+                        File.Delete(file);
+                        count++;
+                    }
+                    catch { }
+                }
+
+                // 容量上限：仍超限时淘汰最久未写入的缓存
+                var files = Directory.GetFiles(_cacheDir, "*.md")
+                    .Select(e => new FileInfo(e))
+                    .OrderBy(e => e.LastWriteTime)
+                    .ToList();
+                var total = files.Sum(e => e.Length);
+                foreach (var file in files)
+                {
+                    if (total <= CacheMaxBytes) break;
+
+                    try
+                    {
+                        total -= file.Length;
+                        file.Delete();
+                        count++;
+                    }
+                    catch { }
+                }
+
+                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理附件文本缓存 {0} 个", count);
+            }
+            catch (Exception ex) { XTrace.WriteException(ex); }
+        }
+    }
+
+    /// <summary>读取附件文件字节。本地存储直接读磁盘，云存储（OSS/COS/七牛/EasyIO）按 <see cref="Attachment.GetUrl"/> 下载</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>文件字节；文件缺失或存储不可访问时返回 null</returns>
+    public static Byte[]? ReadAttachmentBytes(Attachment att)
+    {
+        if (att == null) return null;
+
+        try
+        {
+            if (att.IsLocalStorage())
+            {
+                var filePath = att.GetFilePath();
+                return filePath.IsNullOrEmpty() || !File.Exists(filePath) ? null : File.ReadAllBytes(filePath!);
+            }
+
+            var url = att.GetUrl();
+            if (url.IsNullOrEmpty()) return null;
+
+            using var response = _httpClient.Send(new HttpRequestMessage(HttpMethod.Get, url), HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode) return null;
+
+            using var stream = response.Content.ReadAsStream();
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            return ms.ToArray();
+        }
+        catch (Exception ex)
+        {
+            XTrace.WriteException(ex);
+            return null;
+        }
+    }
+
+    /// <summary>读取附件文件字节的异步版本，供异步链路（媒体生成等）使用</summary>
+    /// <param name="att">附件实体</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>文件字节；文件缺失或存储不可访问时返回 null</returns>
+    public static async Task<Byte[]?> ReadAttachmentBytesAsync(Attachment att, CancellationToken cancellationToken = default)
+    {
+        if (att == null) return null;
+
+        try
+        {
+            if (att.IsLocalStorage())
+            {
+                var filePath = att.GetFilePath();
+                return filePath.IsNullOrEmpty() || !File.Exists(filePath) ? null : await File.ReadAllBytesAsync(filePath!, cancellationToken).ConfigureAwait(false);
+            }
+
+            var url = att.GetUrl();
+            if (url.IsNullOrEmpty()) return null;
+
+            using var response = await _httpClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+
+            return await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
