@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>Library</OutputType>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
     <AssemblyTitle>AI 网关扩展库</AssemblyTitle>
     <Description>基于 NewLife.AI 基础库的扩展模块，提供中间件、依赖注入、缓存等企业级扩展能力</Description>
     <Company>新生命开发团队</Company>
@@ -25,7 +25,7 @@
     <!--<WarningsAsErrors>CA2007</WarningsAsErrors>-->
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net10.0'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0' Or '$(TargetFramework)' == 'net10.0' Or '$(TargetFramework)' == 'net11.0'">
     <IsAotCompatible>true</IsAotCompatible>
     <!-- MCP 的 JSON-RPC 反序列化已统一走 NewLife JsonHelper；新增 System.Text.Json 反射或泛型 Delegate 路由会直接阻断 -->
     <WarningsAsErrors>$(WarningsAsErrors);IL2026;IL2067;IL2070;IL2072;IL2075;IL2091;IL2098;IL3050</WarningsAsErrors>

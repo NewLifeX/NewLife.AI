@@ -8,7 +8,7 @@
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
 [![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
-[![TFM](https://img.shields.io/badge/TFM-5%20%28net45%20%E2%86%92%20net10.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
+[![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-blue)
@@ -24,7 +24,7 @@
 
 ## Введение
 
-**NewLife.AI** — это **открытая библиотека ИИ** для экосистемы .NET, предоставляющая единый интерфейс `IChatClient`, который объединяет **46 ведущих провайдеров LLM**. Включает встроенные вызовы функций, протокол MCP, потоковый вывод, мультимодальную поддержку, мультиагентные возможности и может быть встроена как NuGet-пакет в любой проект .NET (`net45 → net10.0`).
+**NewLife.AI** — это **открытая библиотека ИИ** для экосистемы .NET, предоставляющая единый интерфейс `IChatClient`, который объединяет **46 ведущих провайдеров LLM**. Включает встроенные вызовы функций, протокол MCP, потоковый вывод, мультимодальную поддержку, мультиагентные возможности и может быть встроена как NuGet-пакет в любой проект .NET (`net45 → net11.0`).
 
 **NewLife.ChatAI** — это **полноценное веб-приложение для чата**, построенное на NewLife.AI (ASP.NET Core), предлагающее готовый к использованию мультимодельный фронтенд чата, единый AI-шлюз и автоматическую эволюцию памяти. Может быть развернуто самостоятельно или встроено в существующие проекты ASP.NET Core.
 
@@ -32,7 +32,7 @@
 
 ## Ключевые возможности
 
-- **Готовность к NativeAOT**: `IsAotCompatible` для net8.0/net10.0, матрица smoke-тестов NativeAOT из 38 сценариев на Windows / Linux / macOS и x64 / arm64 / loongarch64
+- **Готовность к NativeAOT**: `IsAotCompatible` для net8.0/net10.0/net11.0, матрица smoke-тестов NativeAOT из 38 сценариев на Windows / Linux / macOS и x64 / arm64 / loongarch64
 - **31 язык во время выполнения**: английский исходный текст + таблицы языков на этапе компиляции, отсутствующие переводы откатываются на английский, добавление языка не требует изменений кода
 - **46 ИИ-провайдеров, 6 протоколов**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — переключение одной строкой кода
 - **Единый интерфейс `IChatClient`**: Соответствует спецификации MEAI — одиночный раунд, потоковая передача, вызовы функций, мультимодальность — всё через единый API

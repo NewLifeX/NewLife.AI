@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # AOT 防回归：库自身 IL 告警 0 容忍（net8.0 与 net10.0，WarningsAsErrors 已在 csproj 声明）
+  # AOT 防回归：库自身 IL 告警 0 容忍（net8.0 / net10.0 / net11.0，WarningsAsErrors 已在 csproj 声明）
   aot-analyzer:
     name: aot analyzer check
     runs-on: ubuntu-latest
@@ -27,11 +27,14 @@ jobs:
     - name: Setup dotNET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
     - name: AOT Analyzer Check
       run: |
         dotnet build NewLife.AI/NewLife.AI.csproj -f net8.0 -c Release
         dotnet build NewLife.AI/NewLife.AI.csproj -f net10.0 -c Release
+        dotnet build NewLife.AI/NewLife.AI.csproj -f net11.0 -c Release
 
   # NativeAOT 冒烟矩阵：win-x64 / linux-x64 / linux-arm64 为阻断门禁；win-arm64 与 macOS 双架构为观察期
   aot:
@@ -134,7 +137,9 @@ jobs:
     - name: Setup dotNET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
     - name: Install NativeAOT Prerequisites (Linux)
       if: runner.os == 'Linux'
       run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libicu-dev
@@ -189,7 +194,9 @@ jobs:
     - name: Setup dotNET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
     - name: Publish JIT Smoke (win-x86)
       run: dotnet publish AotSmoke\AotSmoke.csproj -c Release -f net10.0 -r win-x86 --self-contained true -p:PublishAot=false -o AotSmoke\bin\win-x86
     - name: Run JIT Smoke (win-x86)
@@ -252,7 +259,9 @@ jobs:
     - name: Setup dotNET (host, for restore)
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
     - name: Set up QEMU (loong64)
       uses: docker/setup-qemu-action@v4
       with:
@@ -320,7 +329,9 @@ jobs:
     - name: Setup dotNET (host, for restore)
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
     - name: Set up QEMU (riscv64)
       uses: docker/setup-qemu-action@v4
       with:

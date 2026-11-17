@@ -8,7 +8,7 @@
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
 [![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
-[![TFM](https://img.shields.io/badge/TFM-5%20%28net45%20%E2%86%92%20net10.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
+[![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-blue)
@@ -24,7 +24,7 @@
 
 ## 프로젝트 소개
 
-**NewLife.AI**는 .NET 생태계를 위한 **오픈소스 AI 기반 라이브러리**입니다. 통합된 `IChatClient` 인터페이스를 통해 **46개 주요 LLM 제공업체**를 래핑하며, 함수 호출, MCP 프로토콜, 스트리밍 출력, 멀티모달, 멀티에이전트 기능을 내장하고 있습니다. NuGet 패키지로 모든 .NET 프로젝트(`net45 → net10.0`)에 포함할 수 있습니다.
+**NewLife.AI**는 .NET 생태계를 위한 **오픈소스 AI 기반 라이브러리**입니다. 통합된 `IChatClient` 인터페이스를 통해 **46개 주요 LLM 제공업체**를 래핑하며, 함수 호출, MCP 프로토콜, 스트리밍 출력, 멀티모달, 멀티에이전트 기능을 내장하고 있습니다. NuGet 패키지로 모든 .NET 프로젝트(`net45 → net11.0`)에 포함할 수 있습니다.
 
 **NewLife.ChatAI**는 NewLife.AI 위에 구축된 **완전한 웹 채팅 애플리케이션**(ASP.NET Core)으로, 즉시 사용 가능한 멀티모델 채팅 프론트엔드, 통합 AI 게이트웨이, 자동 메모리 진화를 제공합니다. 독립 실행형 배포 또는 기존 ASP.NET Core 프로젝트에 NuGet으로 포함할 수 있습니다.
 
@@ -32,7 +32,7 @@
 
 ## 핵심 기능
 
-- **NativeAOT 지원**: net8.0/net10.0에서 `IsAotCompatible` 사용, Windows / Linux / macOS와 x64 / arm64 / loongarch64를 아우르는 38 시나리오 NativeAOT 스모크 매트릭스
+- **NativeAOT 지원**: net8.0/net10.0/net11.0에서 `IsAotCompatible` 사용, Windows / Linux / macOS와 x64 / arm64 / loongarch64를 아우르는 38 시나리오 NativeAOT 스모크 매트릭스
 - **31개 런타임 언어**: 영어 원문 + 컴파일 타임 언어 테이블, 번역이 없으면 영어로 폴백하며 언어 추가에 코드 변경이 필요 없음
 - **46개 AI 제공업체, 6개 프로토콜**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — 한 줄의 코드로 전환
 - **통합 `IChatClient` 인터페이스**: MEAI 사양에 맞춰 단일 턴, 스트리밍, 함수 호출, 멀티모달을 단일 API로 제공

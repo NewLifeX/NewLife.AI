@@ -14,7 +14,7 @@
 # 默认根目录为脚本所在 tools 的上一级（仓库根），临时产物落仓内 .tmp。
 param(
     [String]$Configuration = "Release",
-    [String]$Framework = "net10.0",
+    [String]$Framework = "net11.0",
     [String]$Version,
     [Switch]$Keep,
     [Switch]$SkipTrim
@@ -50,7 +50,7 @@ try {
         "lib/netstandard2.0/NewLife.AI.dll",
         "lib/netstandard2.1/NewLife.AI.dll",
         "lib/net8.0/NewLife.AI.dll",
-        "lib/net10.0/NewLife.AI.dll",
+        "lib/net11.0/NewLife.AI.dll",
         "README.nuget.md",
         "leaf.png",
         "buildTransitive/NewLife.AI.targets"

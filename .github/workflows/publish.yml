@@ -32,7 +32,9 @@ jobs:
     - name: Setup dotNET
       uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: 10.x
+        dotnet-version: |
+          10.x
+          11.x
 
     - name: Resolve version
       # tag 触发时以 tag 为准（v1.7.2026.1024 → 1.7.2026.1024），避免发包日期与 tag 不一致；
