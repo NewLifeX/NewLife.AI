@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using NewLife.ChatAI.Entity;
 using Xunit;
@@ -114,5 +115,51 @@ public class ModelConfigEligibilityTests
 
         Assert.True(model.IsChatModel);
         Assert.True(model.IsMainModel);
+    }
+
+    [Fact]
+    [DisplayName("默认模型选择: 跳过重排/嵌入/语音等非对话模型，选第一个对话模型")]
+    public void SelectDefaultModel_SkipsNonChatModels()
+    {
+        // 模拟按 Sort/Id 降序的启用列表：重排模型排在最前（线上回归：新用户默认模型被选成 qwen3.7-text-rerank）
+        var models = new List<ModelConfig>
+        {
+            new() { Id = 223, Code = "qwen3.7-text-rerank", SupportRerank = true },
+            new() { Id = 222, Code = "qwen3.7-text-embedding", SupportEmbedding = true },
+            new() { Id = 180, Code = "qwen3-tts-flash", SupportSpeech = true },
+            new() { Id = 100, Code = "qwen3.6-flash", SupportThinking = true },
+        };
+
+        var selected = NewLife.ChatAI.Services.ModelService.SelectDefaultModel(models, 0);
+
+        Assert.NotNull(selected);
+        Assert.Equal("qwen3.6-flash", selected!.Code);
+    }
+
+    [Fact]
+    [DisplayName("默认模型选择: 显式配置的模型编号优先")]
+    public void SelectDefaultModel_PrefersConfiguredId()
+    {
+        var models = new List<ModelConfig>
+        {
+            new() { Id = 1, Code = "a", SupportThinking = true },
+            new() { Id = 2, Code = "b", SupportThinking = true },
+        };
+
+        var selected = NewLife.ChatAI.Services.ModelService.SelectDefaultModel(models, 2);
+
+        Assert.Equal("b", selected!.Code);
+    }
+
+    [Fact]
+    [DisplayName("默认模型选择: 没有对话模型时回退到首个模型，避免空引用")]
+    public void SelectDefaultModel_NoChatModel_FallsBack()
+    {
+        var models = new List<ModelConfig> { new() { Id = 9, Code = "embed", SupportEmbedding = true } };
+
+        var selected = NewLife.ChatAI.Services.ModelService.SelectDefaultModel(models, 0);
+
+        Assert.NotNull(selected);
+        Assert.Equal("embed", selected!.Code);
     }
 }

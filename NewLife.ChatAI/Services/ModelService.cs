@@ -185,7 +185,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         }
 
         var models = ModelConfig.FindAllEnabled().OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
-        var lightweight = models.FirstOrDefault(e => !e.SupportEmbedding && IsLightweightCode(e.Code, e.Name));
+        var lightweight = models.FirstOrDefault(e => e.IsChatModel && IsLightweightCode(e.Code, e.Name));
         if (lightweight != null) return lightweight;
 
         if (fallbackModelId > 0)
@@ -227,7 +227,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
     /// <param name="models">已启用的模型列表</param>
     /// <param name="defaultModelId">系统配置的默认模型编号，0 表示不指定</param>
     /// <returns>选出的模型配置，列表为空时返回 null</returns>
-    private static ModelConfig? SelectDefaultModel(IList<ModelConfig> models, Int32 defaultModelId)
+    internal static ModelConfig? SelectDefaultModel(IList<ModelConfig> models, Int32 defaultModelId)
     {
         if (models == null || models.Count == 0) return null;
 
@@ -237,9 +237,8 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
             if (preferred != null) return preferred;
         }
 
-        // 优先选择文本模型（SupportEmbedding=false），按 Sort 降序取优先级最高的
-        //var sorted = models.OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
-        return models.FirstOrDefault(e => !e.SupportEmbedding) ?? models.FirstOrDefault();
+        // 只允许对话模型作为默认模型：嵌入/重排/语音/图像/视频模型无法走文本对话链路
+        return models.FirstOrDefault(e => e.IsChatModel) ?? models.FirstOrDefault();
     }
 
     /// <summary>判断模型编码或名称是否含有轻量模型标识（flash/lite/mini/small）</summary>
