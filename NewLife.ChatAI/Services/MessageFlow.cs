@@ -1719,6 +1719,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var keep = maxRounds * 2;
         var chunk = Math.Max(4, keep / 2);
         var total = DbChatMessage.CountByConversationId(conversationId);
+        if (total <= 0) return [];
+
         var limit = Math.Min(total, keep + chunk);
 
         // 倒序加载最新的一批消息，再重排为升序返回
