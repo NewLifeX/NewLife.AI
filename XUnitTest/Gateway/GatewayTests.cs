@@ -619,4 +619,74 @@ public class GatewayTests
         Assert.Equal("get_weather", choice.Delta.ToolCalls[0].Function?.Name);
     }
     #endregion
+
+    #region 嵌入请求兼容
+    // 网关入站由 GatewayJsonInputFormatter 使用 System.Text.Json 反序列化，Object 属性中数组为 JsonElement
+    private static NewLife.ChatAI.Models.GatewayEmbeddingRequest BindEmbedding(String json)
+        => System.Text.Json.JsonSerializer.Deserialize<NewLife.ChatAI.Models.GatewayEmbeddingRequest>(json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+
+    [Fact]
+    [DisplayName("v1/embeddings input 为单字符串时归一化为一条文本")]
+    public void EmbeddingRequest_StringInput_Normalized()
+    {
+        var req = BindEmbedding("""{"model":"text-embedding-3-small","input":"hello"}""");
+
+        var inputs = req.GetInputs();
+
+        Assert.NotNull(inputs);
+        Assert.Equal(["hello"], inputs!);
+    }
+
+    [Fact]
+    [DisplayName("v1/embeddings input 为字符串数组时逐条转换")]
+    public void EmbeddingRequest_ArrayInput_Normalized()
+    {
+        var req = BindEmbedding("""{"model":"text-embedding-3-small","input":["a","b"]}""");
+
+        var inputs = req.GetInputs();
+
+        Assert.NotNull(inputs);
+        Assert.Equal(2, inputs!.Count);
+        Assert.Equal("b", inputs[1]);
+    }
+
+    [Fact]
+    [DisplayName("v1/embeddings input 为令牌数组时返回 null，由控制器返回 400")]
+    public void EmbeddingRequest_TokenArray_ReturnsNull()
+    {
+        var req = BindEmbedding("""{"input":[1,2,3]}""");
+
+        Assert.Null(req.GetInputs());
+    }
+    #endregion
+
+    #region 语音合成 Content-Type
+    [Fact]
+    [DisplayName("TTS Content-Type 以字节魔数为准：请求 mp3 但返回 WAV 时输出 audio/wav")]
+    public void ResolveAudioContentType_RiffBytes_ReturnsWav()
+    {
+        Byte[] bytes = [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00];
+
+        Assert.Equal("audio/wav", NewLife.ChatAI.Controllers.GatewayController.ResolveAudioContentType(bytes, "mp3"));
+    }
+
+    [Fact]
+    [DisplayName("TTS Content-Type：ID3 头识别为 audio/mpeg")]
+    public void ResolveAudioContentType_Id3Bytes_ReturnsMp3()
+    {
+        Byte[] bytes = [0x49, 0x44, 0x33, 0x04, 0x00];
+
+        Assert.Equal("audio/mpeg", NewLife.ChatAI.Controllers.GatewayController.ResolveAudioContentType(bytes, "wav"));
+    }
+
+    [Fact]
+    [DisplayName("TTS Content-Type：字节无法识别时按请求格式兜底，未指定按 mp3")]
+    public void ResolveAudioContentType_UnknownBytes_FallsBackToRequested()
+    {
+        Byte[] bytes = [0x00, 0x01, 0x02, 0x03];
+
+        Assert.Equal("audio/opus", NewLife.ChatAI.Controllers.GatewayController.ResolveAudioContentType(bytes, "opus"));
+        Assert.Equal("audio/mpeg", NewLife.ChatAI.Controllers.GatewayController.ResolveAudioContentType(bytes, null));
+    }
+    #endregion
 }

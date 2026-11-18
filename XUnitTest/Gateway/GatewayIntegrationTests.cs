@@ -262,6 +262,12 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
         Assert.NotNull(doc["choices"]);
         Assert.True(doc["choices"]!.AsArray().Count > 0);
 
+        // OpenAI 官方 SDK 要求 id 非空，且 created 为 Unix 秒（毫秒会变成远超 1e11 的值）
+        var id = doc["id"]?.GetValue<String>();
+        Assert.False(String.IsNullOrEmpty(id), "非流式响应必须包含非空 id");
+        var created = doc["created"]?.GetValue<Int64>() ?? 0;
+        Assert.True(created > 1_600_000_000 && created < 100_000_000_000, $"created 应为 Unix 秒，实际: {created}");
+
         var content = doc["choices"]![0]!["message"]?["content"]?.GetValue<String>();
         Assert.False(String.IsNullOrEmpty(content));
 
@@ -305,6 +311,7 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
 
         // 验证每个 chunk 是合法 JSON 且 object=chat.completion.chunk
         var chunkCount = 0;
+        String? streamId = null;
         foreach (var line in rawBody.Split('\n'))
         {
             if (!line.StartsWith("data: ")) continue;
@@ -315,6 +322,15 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
             var chunk = JsonNode.Parse(data);
             Assert.NotNull(chunk);
             Assert.Equal("chat.completion.chunk", chunk["object"]?.GetValue<String>());
+
+            // OpenAI 官方 SDK 要求块内 id 非空且同流一致，created 为 Unix 秒
+            var id = chunk["id"]?.GetValue<String>();
+            Assert.False(String.IsNullOrEmpty(id), "流式块必须包含非空 id");
+            streamId ??= id;
+            Assert.Equal(streamId, id);
+
+            var created = chunk["created"]?.GetValue<Int64>() ?? 0;
+            Assert.True(created > 1_600_000_000 && created < 100_000_000_000, $"流式块 created 应为 Unix 秒，实际: {created}");
             chunkCount++;
         }
         Assert.True(chunkCount > 0, "流式响应应至少包含一个数据块");

@@ -193,7 +193,7 @@ public class DashScopeIntegrationTests
         Assert.True(response.Usage.OutputTokens > 0, "Completion Token 应大于 0");
     }
 
-    [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key", Skip = "DashScope API URL 配置错误，需修复端点地址")]
+    [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
     [DisplayName("非流式_Qwen35Flash_轻量模型可用")]
     public async Task ChatAsync_QwenTurbo_Works()
     {
@@ -208,7 +208,7 @@ public class DashScopeIntegrationTests
         Assert.False(String.IsNullOrEmpty(content));
     }
 
-    [Fact(Skip = "DashScope API URL 配置错误，需修复端点地址")]
+    [RequiresApiKeyFact("DASHSCOPE_API_KEY", "config/DashScope.key")]
     [DisplayName("非流式_Qwen35Plus_高级模型可用")]
     public async Task ChatAsync_QwenMax_Works()
     {
@@ -654,7 +654,12 @@ public class DashScopeIntegrationTests
             await ChatAsync(request);
         });
 
-        Assert.Contains("Model not exist", ex.Message);
+        // 原生端点返回 "Model not exist."，OpenAI 兼容端点返回 "does not exist or you do not have access to it."，两种都要接受
+        Assert.Contains("nonexistent-model-xyz-99999", ex.Message);
+        Assert.True(
+            ex.Message.Contains("Model not exist", StringComparison.OrdinalIgnoreCase) ||
+            ex.Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase),
+            $"错误信息应表明模型不存在，实际: {ex.Message}");
     }
 
     [Fact]

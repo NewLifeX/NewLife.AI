@@ -318,5 +318,56 @@ public class ChatCompletionResponseTests
         Assert.NotNull(result.Choices![0].Delta);
         Assert.Null(result.Choices[0].Message);
     }
+
+    [Fact]
+    [DisplayName("From—created 输出 Unix 秒（非毫秒），id 缺失时自动生成")]
+    public void From_CreatedInSeconds_AndGeneratedId()
+    {
+        var response = new ChatResponse
+        {
+            Model = "gpt-4o",
+            Created = DateTimeOffset.FromUnixTimeSeconds(1700000000),
+        };
+        response.Add("hi", null, FinishReason.Stop);
+
+        var result = ChatCompletionResponse.From(response);
+
+        Assert.Equal(1700000000, result.Created);
+        Assert.StartsWith("chatcmpl-", result.Id);
+    }
+
+    [Fact]
+    [DisplayName("From—内部 Created 未赋值时用当前时间兜底，不输出 0")]
+    public void From_DefaultCreated_FallsBackToNow()
+    {
+        var response = new ChatResponse { Id = "resp-default", Model = "gpt-4o" };
+        response.Add("hi", null, FinishReason.Stop);
+
+        var result = ChatCompletionResponse.From(response);
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Assert.InRange(result.Created, now - 60, now + 60);
+    }
+
+    [Fact]
+    [DisplayName("FromChunk—created 输出 Unix 秒，id 缺失时自动生成")]
+    public void FromChunk_CreatedInSeconds_AndGeneratedId()
+    {
+        var chunk = new ChatResponse
+        {
+            Object = "chat.completion.chunk",
+            Model = "gpt-4o",
+            Created = DateTimeOffset.FromUnixTimeSeconds(1700000000),
+            Messages =
+            [
+                new ChatChoice { Index = 0, Delta = new ChatMessage { Role = "assistant", Content = "He" } }
+            ],
+        };
+
+        var result = ChatCompletionResponse.FromChunk(chunk);
+
+        Assert.Equal(1700000000, result.Created);
+        Assert.StartsWith("chatcmpl-", result.Id);
+    }
     #endregion
 }

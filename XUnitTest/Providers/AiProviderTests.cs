@@ -530,6 +530,25 @@ public class AiProviderTests
         Assert.Equal(expectVideoGen, caps.SupportVideo);
     }
 
+    [Theory]
+    [InlineData("text-embedding-v4", true, false)]
+    [InlineData("qwen3.7-text-embedding", true, false)]
+    [InlineData("qwen3-vl-embedding", true, false)]
+    [InlineData("qwen3.7-text-rerank", false, true)]
+    [InlineData("qwen3-rerank", false, true)]
+    [InlineData("qwen3-vl-rerank", false, true)]
+    [DisplayName("DashScope 嵌入/重排模型推断出对应能力位")]
+    public void DashScope_InferCapabilities_EmbeddingAndRerank(String modelId, Boolean expectEmbedding, Boolean expectRerank)
+    {
+        var client = new DashScopeChatClient(new AiClientOptions { Endpoint = "https://dashscope.aliyuncs.com" });
+        var caps = client.InferModelCapabilities(modelId);
+
+        Assert.NotNull(caps);
+        Assert.Equal(expectEmbedding, caps!.SupportEmbedding);
+        Assert.Equal(expectRerank, caps.SupportRerank);
+        Assert.False(caps.SupportFunction);
+    }
+
     #endregion
 
     #region ChatCompletionResponse 模型测试
