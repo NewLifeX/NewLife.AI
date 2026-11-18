@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using NewLife.AI.Models;
+using NewLife.ChatAI.Helpers;
+using Xunit;
+
+namespace XUnitTest.ChatAI;
+
+/// <summary>附件内容构建器单元测试。覆盖附件 ID 解析与文本/内联图片的消息组装</summary>
+/// <remarks>Build 的附件读取路径依赖数据库与文件存储，由 Web 端到端测试覆盖；此处验证纯内存逻辑</remarks>
+public class AttachmentContentBuilderTests
+{
+    #region 附件 ID 解析
+    [Fact]
+    [DisplayName("解析附件编号—整数数组")]
+    public void ParseAttachmentIds_IntArray()
+    {
+        var ids = AttachmentContentBuilder.ParseAttachmentIds("[123,456]");
+
+        Assert.NotNull(ids);
+        Assert.Equal(new Int64[] { 123, 456 }, ids!);
+    }
+
+    [Fact]
+    [DisplayName("解析附件编号—字符串数组（前端 map(String) 产物）")]
+    public void ParseAttachmentIds_StringArray()
+    {
+        var ids = AttachmentContentBuilder.ParseAttachmentIds("""["123","456"]""");
+
+        Assert.NotNull(ids);
+        Assert.Equal(new Int64[] { 123, 456 }, ids!);
+    }
+
+    [Fact]
+    [DisplayName("解析附件编号—空数组返回 null")]
+    public void ParseAttachmentIds_EmptyArray_ReturnsNull()
+        => Assert.Null(AttachmentContentBuilder.ParseAttachmentIds("[]"));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("not-a-json")]
+    [DisplayName("解析附件编号—空值或非法 JSON 返回 null")]
+    public void ParseAttachmentIds_Invalid_ReturnsNull(String? json)
+        => Assert.Null(AttachmentContentBuilder.ParseAttachmentIds(json!));
+
+    [Fact]
+    [DisplayName("解析附件编号—字符串数组中的非数字项被过滤")]
+    public void ParseAttachmentIds_MixedStrings_FiltersInvalid()
+    {
+        var ids = AttachmentContentBuilder.ParseAttachmentIds("""["123","abc","456"]""");
+
+        Assert.NotNull(ids);
+        Assert.Equal(new Int64[] { 123, 456 }, ids!);
+    }
+    #endregion
+
+    #region 消息组装
+    [Fact]
+    [DisplayName("组装消息—纯文本无附件退化为文本消息")]
+    public void Build_TextOnly_ReturnsPlainMessage()
+    {
+        var msg = AttachmentContentBuilder.Build(null, "你好");
+
+        Assert.Equal("user", msg.Role);
+        Assert.Equal("你好", msg.Content);
+        Assert.Null(msg.Contents);
+    }
+
+    [Fact]
+    [DisplayName("组装消息—空附件与空文本不产生内容")]
+    public void Build_EmptyEverything_ReturnsEmptyMessage()
+    {
+        var msg = AttachmentContentBuilder.Build("[]", null);
+
+        Assert.Equal("user", msg.Role);
+        Assert.Null(msg.Content);
+        Assert.Null(msg.Contents);
+    }
+
+    [Fact]
+    [DisplayName("组装消息—仅内联图片时只含图片内容")]
+    public void Build_InlineImageOnly_ReturnsImageContent()
+    {
+        var image = new ImageContent { Data = [1, 2, 3], MediaType = "image/png" };
+
+        var msg = AttachmentContentBuilder.Build(null, null, [image]);
+
+        Assert.NotNull(msg.Contents);
+        Assert.Single(msg.Contents!);
+        Assert.Same(image, msg.Contents![0]);
+    }
+
+    [Fact]
+    [DisplayName("组装消息—文本加内联图片保持图片在前文本在后")]
+    public void Build_TextAndImage_KeepsOrder()
+    {
+        var image = new ImageContent { Uri = "https://example.com/a.png" };
+
+        var msg = AttachmentContentBuilder.Build(null, "这是什么", [image]);
+
+        Assert.NotNull(msg.Contents);
+        Assert.Equal(2, msg.Contents!.Count);
+        Assert.IsType<ImageContent>(msg.Contents[0]);
+        var text = Assert.IsType<TextContent>(msg.Contents[1]);
+        Assert.Equal("这是什么", text.Text);
+    }
+
+    [Fact]
+    [DisplayName("组装消息—多张内联图片全部保留")]
+    public void Build_MultipleImages_AllKept()
+    {
+        var a = new ImageContent { Uri = "https://example.com/a.png" };
+        var b = new ImageContent { Uri = "https://example.com/b.png" };
+
+        var msg = AttachmentContentBuilder.Build(null, "对比两张图", [a, b]);
+
+        Assert.NotNull(msg.Contents);
+        Assert.Equal(3, msg.Contents!.Count);
+        Assert.Equal(2, CountImages(msg.Contents));
+    }
+    #endregion
+
+    private static Int32 CountImages(IList<AIContent> contents)
+    {
+        var count = 0;
+        foreach (var item in contents)
+        {
+            if (item is ImageContent) count++;
+        }
+        return count;
+    }
+}

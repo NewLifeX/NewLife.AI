@@ -158,14 +158,34 @@ public static class AttachmentContentBuilder
     /// <returns>ID 列表；解析失败或为空时返回 null</returns>
     public static IList<Int64>? ParseAttachmentIds(String json)
     {
-        // 优先尝试 Int64 数组
-        var ids = json.ToJsonEntity<List<Int64>>();
-        if (ids != null && ids.Count > 0 && ids[0] != 0) return ids;
+        if (json.IsNullOrWhiteSpace()) return null;
+
+        // 优先尝试 Int64 数组。混合字符串数组会被宽松转换（"abc"→0），需过滤非正数
+        try
+        {
+            var ids = json.ToJsonEntity<List<Int64>>();
+            if (ids != null && ids.Count > 0)
+            {
+                var list = ids.Where(v => v > 0).ToList();
+                if (list.Count > 0) return list;
+            }
+        }
+        catch
+        {
+            // 非法 JSON 交给下一分支，最终返回 null
+        }
 
         // 前端 attachmentIds.map(String) 产生字符串数组 ["123","456"]
-        var strIds = json.ToJsonEntity<List<String>>();
-        if (strIds != null && strIds.Count > 0)
-            return strIds.Select(s => s.ToLong()).Where(v => v > 0).ToList();
+        try
+        {
+            var strIds = json.ToJsonEntity<List<String>>();
+            if (strIds != null && strIds.Count > 0)
+                return strIds.Select(s => s.ToLong()).Where(v => v > 0).ToList();
+        }
+        catch
+        {
+            // 非法 JSON 视为无附件
+        }
 
         return null;
     }
