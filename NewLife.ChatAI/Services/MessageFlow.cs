@@ -1713,16 +1713,47 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>按 Id 升序排列的历史消息列表</returns>
     protected virtual IList<DbChatMessage> LoadHistoryMessages(Int64 conversationId, Int32 maxRounds)
     {
+        // 窗口按块滑动：如果每轮都把最早一条消息挤出窗口，请求开头每轮都在变，
+        // 供应商前缀缓存（按 token 前缀匹配）永远无法命中。这里让窗口起点对齐到固定网格，
+        // 连续多个轮次前缀保持一致，只在跨过一块时才整体前移一次
+        var keep = maxRounds * 2;
+        var chunk = Math.Max(4, keep / 2);
+        var total = DbChatMessage.CountByConversationId(conversationId);
+        var limit = Math.Min(total, keep + chunk);
+
         // 倒序加载最新的一批消息，再重排为升序返回
-        var history = DbChatMessage.FindAllByConversationIdDesc(conversationId, maxRounds * 2);
+        var history = DbChatMessage.FindAllByConversationIdDesc(conversationId, limit);
         //history.Reverse();
         //!!! 不能使用 Reverse ，它未能让列表完全倒置
         history = history.OrderBy(e => e.Id).ToList();
+
+        if (total > keep)
+        {
+            // 窗口起点的绝对下标对齐到 chunk 的整数倍，再跳过非 user 消息，避免切断工具调用轮
+            var start = ResolveWindowStart(total, keep, chunk);
+            var skip = start - (total - limit);
+            if (skip > 0) history = history.Skip(skip).ToList();
+            while (history.Count > 0 && history[0].Role != "user")
+                history.RemoveAt(0);
+        }
 
         // 过滤空内容的 assistant 占位消息（多次重新生成失败留下的残留）
         history = history.Where(e => !ShouldSkipHistoryMessage(e)).ToList();
 
         return history;
+    }
+
+    /// <summary>计算滑动窗口起点的绝对下标（从会话第一条消息数起）。起点对齐到 chunk 整数倍，
+    /// 使窗口内连续多轮请求前缀保持一致，供应商前缀缓存才能命中</summary>
+    /// <param name="total">会话消息总数</param>
+    /// <param name="keep">基础保留条数</param>
+    /// <param name="chunk">窗口推进步长（条）</param>
+    /// <returns>窗口起点下标；会话未超出基础保留量时返回 0</returns>
+    internal static Int32 ResolveWindowStart(Int32 total, Int32 keep, Int32 chunk)
+    {
+        if (total <= keep || chunk <= 0) return 0;
+
+        return (total - keep) / chunk * chunk;
     }
 
     /// <summary>将单条历史消息转换为 AI 请求消息。统一扩展点：派生类覆写此方法即可对<b>所有</b>历史消息统一定制多模态构建逻辑（<see cref="BuildContextMessages"/> 负责统一调用）</summary>
@@ -1751,7 +1782,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <see cref="GatewayService"/> 与 <see cref="MessageFlow"/> 均调用此方法，避免逻辑重复。</remarks>
     /// <param name="userId">当前用户编号</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数，大于 0 时才注入多轮优先级提示</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
     /// <param name="tracer">追踪器（可选）</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
     public static AiChatMessage? BuildSystemMessage(Int32 userId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
@@ -1787,7 +1818,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <remarks>项目密钥由用户在项目内创建，代表项目接入而非个人使用；注入项目级指令 + 时间 + 模型级指令。AppKey.SystemPrompt（业务层）由调用方在合并时置首</remarks>
     /// <param name="projectId">项目编号。0 或不传时跳过项目级信息读取</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数，大于 0 时才注入多轮优先级提示</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
     /// <param name="tracer">追踪器（可选）</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
     public static AiChatMessage? BuildSystemMessageForProject(Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
@@ -1826,7 +1857,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="userId">当前用户编号。项目密钥下可为 0（未匹配到用户）或由网关按 user 字段解析后的真实用户</param>
     /// <param name="projectId">项目编号。0 或未指定时跳过项目级信息读取</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数，大于 0 时才注入多轮优先级提示</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
     /// <param name="tracer">追踪器（可选）</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
     public static AiChatMessage? BuildSystemMessageForGateway(Int32 userId, Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
@@ -1945,10 +1976,12 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             parts.Add(chatSetting.SystemInstruction.Trim());
     }
 
-    /// <summary>添加多轮对话优先级段。仅当历史消息条数大于 1 时注入，强调以最新消息为准</summary>
+    /// <summary>添加多轮对话优先级段。固定注入：若只在第二轮才出现，会让首轮 system prompt 前缀在第二轮整体失效</summary>
+    /// <param name="parts">系统提示词片段列表</param>
+    /// <param name="userHistoryCount">历史用户消息数。只要上下文里已有用户消息就注入，保证同一会话每轮 system 完全一致</param>
     private static void AddMultiTurnPriority(List<String> parts, Int32 userHistoryCount)
     {
-        if (userHistoryCount > 1)
+        if (userHistoryCount > 0)
             parts.Add("请优先回应用户的最新消息。如果最新消息与之前的对话内容存在矛盾或方向变化，以最新消息为准。");
     }
 

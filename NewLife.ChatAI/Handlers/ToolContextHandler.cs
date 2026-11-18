@@ -48,35 +48,43 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         lastUserContent ??= messages.LastOrDefault(m => m.Role == "user")?.Content as String;
         lastAssistantContent ??= messages.LastOrDefault(m => m.Role == "assistant")?.Content as String;
 
-        // @引用激活（最高优先级）：解析用户消息中的 @工具名，直接加入 SelectedTools
+        // 工具集随历史只增不减（粘滞）：工具定义位于请求前缀最前部，
+        // 若随当前轮关键词来回增删，供应商前缀缓存（DeepSeek/OpenAI 上下文缓存）会从工具段开始整体失效
+        var userText = BuildTriggerText(messages, "user");
+        var assistantText = BuildTriggerText(messages, "assistant");
+
+        // @引用激活（最高优先级）：解析历史用户消息中的 @工具名，直接加入 SelectedTools
         var allToolNames = providers.SelectMany(p => p.GetTools(null) ?? [])
             .Select(t => t.Function?.Name)
             .OfType<String>();
-        var atReferenced = ToolDiscoveryProvider.ExtractReferencedTools(lastUserContent, allToolNames);
+        var atReferenced = ToolDiscoveryProvider.ExtractReferencedTools(userText, allToolNames);
         foreach (var n in atReferenced)
             context.SelectedTools.Add(n);
 
-        // 触发词命中（NativeTool — 用户消息）
+        // 触发词命中（NativeTool — 历史用户消息，命中后长期保留）
         if (skillService != null)
         {
-            var matchedNative = skillService.MatchNativeToolNamesByContent(lastUserContent);
+            var matchedNative = skillService.MatchNativeToolNamesByContent(userText);
             foreach (var n in matchedNative)
                 context.SelectedTools.Add(n);
 
-            // 助手输出触发词命中（NativeTool — AI 上一轮回复）
-            var matchedAssistant = skillService.MatchNativeToolNamesByAssistantContent(lastAssistantContent);
+            // 助手输出触发词命中（NativeTool — 历史回复，保留工具但不重复注入提示）
+            var matchedAssistant = skillService.MatchNativeToolNamesByAssistantContent(assistantText);
             foreach (var n in matchedAssistant)
-            {
                 context.SelectedTools.Add(n);
-                // 向 system 注入激活提示，引导模型主动调用已激活的工具
+
+            // 仅上一轮回复命中时注入激活提示，引导模型主动调用已激活的工具
+            var lastMatched = skillService.MatchNativeToolNamesByAssistantContent(lastAssistantContent);
+            foreach (var n in lastMatched)
+            {
                 context.SystemSegments.Add(Localization.Translate("[System] Tool {0} was activated because the previous assistant reply matched its trigger words; call it in this round as needed.", n));
             }
         }
 
-        // 触发词命中（MCP）
+        // 触发词命中（MCP — 历史用户消息）
         foreach (var mcp in providers.OfType<McpClientService>())
         {
-            var matchedMcp = mcp.MatchToolNamesByContent(lastUserContent);
+            var matchedMcp = mcp.MatchToolNamesByContent(userText);
             foreach (var n in matchedMcp)
                 context.SelectedTools.Add(n);
         }
@@ -157,6 +165,30 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
     }
 
     #region 辅助
+    /// <summary>触发词粘滞匹配的最大文本长度。从最新消息往前累积，超过即停止，控制正则匹配开销</summary>
+    const Int32 MaxTriggerChars = 32 * 1024;
+
+    /// <summary>按角色拼接历史消息文本，用于触发词粘滞匹配</summary>
+    /// <param name="messages">上下文消息</param>
+    /// <param name="role">消息角色</param>
+    /// <returns>拼接文本</returns>
+    private static String BuildTriggerText(IList<NewLife.AI.Models.ChatMessage> messages, String role)
+    {
+        var parts = new List<String>();
+        var total = 0;
+        for (var i = messages.Count - 1; i >= 0 && total < MaxTriggerChars; i--)
+        {
+            var m = messages[i];
+            if (!m.Role.EqualIgnoreCase(role)) continue;
+            if (m.Content is not String text || text.Length == 0) continue;
+
+            parts.Add(text);
+            total += text.Length;
+        }
+        parts.Reverse();
+
+        return String.Join("\n", parts);
+    }
 
     /// <summary>计算两个向量的余弦相似度（-1 ~ 1，归一化向量返回 0 ~ 1）</summary>
     /// <param name="a">向量 a</param>
