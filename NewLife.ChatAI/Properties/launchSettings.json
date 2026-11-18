@@ -2,7 +2,7 @@
   "profiles": {
     "NewLife.ChatAI": {
       "commandName": "Project",
-      "dotnetRunMessages": "true",
+      "dotnetRunMessages": true,
       "launchBrowser": true,
       "applicationUrl": "http://localhost:5080",
       "environmentVariables": {
