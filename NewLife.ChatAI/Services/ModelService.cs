@@ -1,8 +1,11 @@
-﻿using NewLife.AI.Clients;
+using System.Security.Cryptography;
+using System.Text;
+using NewLife.AI.Clients;
 using NewLife.AI.Clients.Ollama;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Embedding;
 using NewLife.AI.Interfaces;
+using NewLife.Collections;
 using NewLife.Log;
 using NewLife.Serialization;
 using XCode.Membership;
@@ -581,6 +584,15 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
             ?? _registry.GetDescriptor(providerConfig.Code);
         if (descriptor == null) return $"未找到服务商 '{providerConfig.Provider}' 的描述符";
 
+        // LiteLLM 的 /model/info 是网关侧真值，优先它，避免用别名做本地元数据推断
+        if (String.Equals(providerConfig.Provider, "LiteLLM", StringComparison.OrdinalIgnoreCase))
+        {
+            var found = await DiscoverByProviderAsync(providerConfig).ConfigureAwait(false);
+            return found.Length == 0
+                ? $"{providerConfig.Name} 未发现任何模型"
+                : $"已从 LiteLLM 同步 {found.Length} 个模型：{found.Join("、")}";
+        }
+
         var models = ModelConfig.FindAllByProviderId(providerConfig.Id);
         if (models == null || models.Count == 0) return $"提供商 '{providerConfig.Name}' 下没有模型";
 
@@ -667,9 +679,10 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
             // Ollama 单独处理
             if (providerConfig.Code == "Ollama" || providerConfig.Code == "OllamaCloud") continue;
 
-            // 只处理 OpenAI 兼容协议（其余协议不支持 /v1/models）
+            // 只处理 OpenAI 兼容协议；LiteLLM 的多个协议接入点都通过同一个 OpenAI 兼容面发现模型
             var protocol = providerConfig.ApiProtocol;
-            if (!protocol.IsNullOrEmpty() && protocol != "OpenAI" && protocol != "ChatCompletions") continue;
+            var isLiteLLM = String.Equals(providerConfig.Provider, "LiteLLM", StringComparison.OrdinalIgnoreCase);
+            if (!isLiteLLM && !protocol.IsNullOrEmpty() && protocol != "OpenAI" && protocol != "ChatCompletions") continue;
 
             if (!providerConfig.Enable || providerConfig.ApiKey.IsNullOrEmpty()) continue;
 
@@ -869,9 +882,30 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         {
             Endpoint = providerConfig.Endpoint.IsNullOrEmpty() ? descriptor?.DefaultEndpoint : providerConfig.Endpoint,
             ApiKey = providerConfig.ApiKey,
+            // LiteLLM 的 /model/info 与 /v1/models 不依赖聊天协议，发现时固定走 OpenAI 兼容面；
+            // 其他客户端保持 Protocol 为空，避免覆盖 Bedrock region 等特殊语义
+            Protocol = String.Equals(providerConfig.Provider, "LiteLLM", StringComparison.OrdinalIgnoreCase) ? "OpenAI" : null,
         };
 
         using var client = descriptor?.Factory(opts) ?? new OpenAIChatClient(opts);
+
+        // LiteLLM 优先读取 /model/info 明细，拿能力、上下文、价格与上游模型名
+        if (client is IModelDetailClient detailClient)
+        {
+            var details = await detailClient.ListModelDetailsAsync().ConfigureAwait(false);
+            if (details?.Data is { Length: > 0 })
+            {
+                if (!providerConfig.Enable)
+                {
+                    providerConfig.Enable = true;
+                    providerConfig.Save();
+                    log?.Info("{0} provider has been enabled automatically, {1} model details available", providerConfig.Name, details.Data.Length);
+                }
+
+                return SyncModelsFromDetails(providerConfig, details);
+            }
+        }
+
         if (client is not IModelListClient listClient) return [];
 
         var modelList = await listClient.ListModelsAsync().ConfigureAwait(false);
@@ -888,6 +922,454 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         return SyncModelsFromList(providerConfig, modelList, listClient);
     }
 
+    /// <summary>将 LiteLLM /model/info 明细同步到模型配置表</summary>
+    /// <param name="providerConfig">提供商配置</param>
+    /// <param name="details">模型明细响应</param>
+    /// <returns>已处理的模型编码列表</returns>
+    private String[] SyncModelsFromDetails(ProviderConfig providerConfig, ModelDetailResponse details)
+    {
+        if (details.Data == null) return [];
+
+        var summaries = MergeModelDetails(details.Data)
+            .Where(e => MatchesModelFilter(providerConfig.ModelFilter, e.ModelName, e.DisplayName))
+            .ToList();
+        if (providerConfig.ModelLimit > 0) summaries = summaries.Take(providerConfig.ModelLimit).ToList();
+
+        var codes = new List<String>();
+        foreach (var detail in summaries)
+        {
+            codes.Add(detail.ModelName);
+
+            // 上游模型优先回连既有记录：自定义内部编码 + 上游映射的模型，避免按上游名重复建档
+            var config = ModelConfig.FindByProviderIdAndUpstreamOrCode(providerConfig.Id, detail.ModelName);
+            config ??= new ModelConfig
+            {
+                ProviderId = providerConfig.Id,
+                Code = BuildModelCode(providerConfig, detail.ModelName),
+                Enable = providerConfig.Enable,
+            };
+
+            ApplyModelDetail(config, providerConfig, detail);
+            if (config.Save() > 0)
+                log?.Info("Syncing {0} model: {1}", providerConfig.Name, detail.ModelName);
+        }
+
+        return [.. codes];
+    }
+
+    /// <summary>按 model_name 合并多个 deployment 的明细</summary>
+    /// <param name="entries">模型明细条目</param>
+    /// <returns>去重合并后的明细</returns>
+    internal static IList<ModelDetailSummary> MergeModelDetails(ModelDetailEntry[] entries)
+    {
+        var list = new List<ModelDetailSummary>();
+        foreach (var group in entries.Where(e => !e.ModelName.IsNullOrEmpty()).GroupBy(e => e.ModelName!, StringComparer.OrdinalIgnoreCase))
+        {
+            var first = group.First();
+            var info = group.Select(e => e.ModelInfo).Where(e => e != null).ToArray();
+            var summary = new ModelDetailSummary
+            {
+                ModelName = first.ModelName!,
+                DisplayName = group.Select(e => e.TeamPublicModelName).FirstOrDefault(e => !e.IsNullOrEmpty()) ?? first.ModelName!,
+                UpstreamModel = group.Select(e => e.LitellmParams?.Model).FirstOrDefault(e => !e.IsNullOrEmpty()),
+                BaseModel = info.Select(e => e!.BaseModel).FirstOrDefault(e => !e.IsNullOrEmpty()),
+                Mode = info.Select(e => e!.Mode).FirstOrDefault(e => !e.IsNullOrEmpty()),
+                MaxInputTokens = info.Length == 0 ? 0 : info.Max(e => e!.MaxInputTokens ?? 0),
+                MaxOutputTokens = info.Length == 0 ? 0 : info.Max(e => e!.MaxOutputTokens ?? 0),
+                SupportsFunctionCalling = Or(info.Select(e => e!.SupportsFunctionCalling)),
+                SupportsVision = Or(info.Select(e => e!.SupportsVision)),
+                SupportsReasoning = Or(info.Select(e => e!.SupportsReasoning)),
+                SupportsAudioInput = Or(info.Select(e => e!.SupportsAudioInput)),
+                SupportsAudioOutput = Or(info.Select(e => e!.SupportsAudioOutput)),
+                SupportsPromptCaching = Or(info.Select(e => e!.SupportsPromptCaching)),
+                SupportedEndpoints = info.SelectMany(e => e!.SupportedEndpoints ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                InputCostPerToken = FirstNonZero(info.Select(e => e!.InputCostPerToken)),
+                OutputCostPerToken = FirstNonZero(info.Select(e => e!.OutputCostPerToken)),
+                CacheReadInputTokenCost = FirstNonZero(info.Select(e => e!.CacheReadInputTokenCost)),
+                CacheCreationInputTokenCost = FirstNonZero(info.Select(e => e!.CacheCreationInputTokenCost)),
+                InputCostPerCharacter = FirstNonZero(info.Select(e => e!.InputCostPerCharacter)),
+                InputCostPerImage = FirstNonZero(info.Select(e => e!.InputCostPerImage)),
+                OutputCostPerImage = FirstNonZero(info.Select(e => e!.OutputCostPerImage)),
+                InputCostPerSecond = FirstNonZero(info.Select(e => e!.InputCostPerSecond)),
+                OutputCostPerSecond = FirstNonZero(info.Select(e => e!.OutputCostPerSecond)),
+                OutputCostPerSecond720p = FirstNonZero(info.Select(e => e!.OutputCostPerSecond720p)),
+                OutputCostPerSecond1080p = FirstNonZero(info.Select(e => e!.OutputCostPerSecond1080p)),
+                OutputCostPerSecond4k = FirstNonZero(info.Select(e => e!.OutputCostPerSecond4k)),
+            };
+            list.Add(summary);
+        }
+        return list;
+    }
+
+    /// <summary>把单条模型明细写入模型配置。Locked 记录不覆盖</summary>
+    /// <param name="config">模型配置</param>
+    /// <param name="providerConfig">提供商配置</param>
+    /// <param name="detail">模型明细</param>
+    internal static void ApplyModelDetail(ModelConfig config, ProviderConfig providerConfig, ModelDetailSummary detail)
+    {
+        if (config.Locked) return;
+
+        config.Name = detail.DisplayName;
+        // 保留管理员手工配置的上游映射；仅在为空或与网关别名一致时刷新
+        if (config.UpstreamModel.IsNullOrEmpty() || config.UpstreamModel.EqualIgnoreCase(detail.ModelName))
+            config.UpstreamModel = detail.ModelName;
+
+        var (mdProvider, mdModel) = ResolveMetadataKeys(providerConfig, detail);
+        var md = ModelMetadataResolverChain.Resolve(mdProvider, mdModel)
+            ?? ModelMetadataResolverChain.Resolve(providerConfig.Code ?? providerConfig.Provider, detail.ModelName);
+
+        if (detail.MaxInputTokens > 0) config.ContextLength = detail.MaxInputTokens;
+        else if (md?.ContextLength is > 0) config.ContextLength = md.ContextLength.Value;
+#if STARCHAT
+        if (detail.MaxOutputTokens > 0) config.MaxOutputTokens = detail.MaxOutputTokens;
+#endif
+
+        if (detail.SupportsFunctionCalling != null) config.SupportFunction = detail.SupportsFunctionCalling.Value;
+        else if (md?.SupportFunction != null) config.SupportFunction = md.SupportFunction.Value;
+
+        if (detail.SupportsVision != null) config.SupportVision = detail.SupportsVision.Value;
+        else if (md?.SupportVision != null) config.SupportVision = md.SupportVision.Value;
+
+        if (detail.SupportsReasoning != null) config.SupportThinking = detail.SupportsReasoning.Value;
+        else if (md?.SupportThinking != null) config.SupportThinking = md.SupportThinking.Value;
+
+        if (detail.SupportsAudioInput != null) config.SupportAudio = detail.SupportsAudioInput.Value;
+        else if (md?.SupportAudio != null) config.SupportAudio = md.SupportAudio.Value;
+
+        if (detail.SupportsAudioOutput != null) config.SupportSpeech = detail.SupportsAudioOutput.Value;
+        else if (md?.SupportSpeech != null) config.SupportSpeech = md.SupportSpeech.Value;
+
+        if (detail.SupportsPromptCaching != null) config.EnablePromptCache = detail.SupportsPromptCaching.Value;
+
+        ApplyMode(config, detail.Mode, md);
+
+        if (config.ReasoningEfforts.IsNullOrEmpty() && md != null && !md.ReasoningEfforts.IsNullOrEmpty())
+            config.ReasoningEfforts = md.ReasoningEfforts;
+
+        if (config.Remark.IsNullOrEmpty() && md != null && !md.Description.IsNullOrEmpty())
+            config.Remark = md.Description;
+
+#if STARCHAT
+        ApplyPricing(config, providerConfig, detail, md);
+#endif
+
+        if (config.SupportEmbedding && config.Settings.IsNullOrEmpty())
+        {
+            var defaultSettings = new EmbeddingModelSetting();
+            config.Settings = defaultSettings.ToJson(false, false, false);
+        }
+    }
+
+    /// <summary>按 mode 补充能力位与计费模式</summary>
+    /// <param name="config">模型配置</param>
+    /// <param name="mode">LiteLLM 计费模式</param>
+    /// <param name="md">本地模型元数据兜底</param>
+    private static void ApplyMode(ModelConfig config, String? mode, AiModelMetadata? md)
+    {
+        if (mode.IsNullOrEmpty())
+        {
+            if (md?.SupportEmbedding == true) config.SupportEmbedding = true;
+            if (md?.SupportImage == true) config.SupportImage = true;
+            if (md?.SupportVideo == true) config.SupportVideo = true;
+            if (md?.SupportRerank == true) config.SupportRerank = true;
+            return;
+        }
+
+        switch (mode.ToLowerInvariant())
+        {
+            case "embedding":
+                config.SupportEmbedding = true;
+#if STARCHAT
+                config.PricingMode = PricingMode.Embedding;
+#endif
+                break;
+            case "image_generation":
+                config.SupportImage = true;
+#if STARCHAT
+                config.PricingMode = PricingMode.Image;
+#endif
+                break;
+            case "audio_speech":
+                config.SupportSpeech = true;
+#if STARCHAT
+                config.PricingMode = PricingMode.Speech;
+#endif
+                break;
+            case "audio_transcription":
+                config.SupportAudio = true;
+#if STARCHAT
+                config.PricingMode = PricingMode.Token;
+#endif
+                break;
+            case "rerank":
+                config.SupportRerank = true;
+                break;
+            case "video_generation":
+                config.SupportVideo = true;
+#if STARCHAT
+                config.PricingMode = PricingMode.Video;
+#endif
+                break;
+        }
+    }
+
+#if STARCHAT
+    /// <summary>应用 LiteLLM 价格。PriceFactor=0 时不同步价格，保留管理员手工价格</summary>
+    /// <param name="config">模型配置</param>
+    /// <param name="providerConfig">提供商配置</param>
+    /// <param name="detail">模型明细</param>
+    /// <param name="md">本地模型元数据兜底</param>
+    private static void ApplyPricing(ModelConfig config, ProviderConfig providerConfig, ModelDetailSummary detail, AiModelMetadata? md)
+    {
+        var factor = providerConfig.PriceFactor;
+        if (factor <= 0) return;
+        if (config.SupportEmbedding && detail.InputCostPerToken is > 0)
+        {
+            config.PricingMode = PricingMode.Embedding;
+            config.UnitPrice = ToCnyPerMillion(detail.InputCostPerToken.Value, factor);
+            config.Unit = "百万Token";
+            config.InputPrice = 0;
+            config.OutputPrice = 0;
+            config.CachedInputPrice = 0;
+            config.CacheCreationPrice = 0;
+            return;
+        }
+
+        if (detail.InputCostPerImage is > 0 || detail.OutputCostPerImage is > 0)
+        {
+            config.PricingMode = PricingMode.Image;
+            config.UnitPrice = ToCnyUnit(detail.InputCostPerImage ?? detail.OutputCostPerImage!.Value, factor);
+            config.Unit = "张";
+            config.InputPrice = 0;
+            config.OutputPrice = 0;
+            config.CachedInputPrice = 0;
+            config.CacheCreationPrice = 0;
+            return;
+        }
+
+        if (detail.InputCostPerSecond is > 0 || detail.OutputCostPerSecond is > 0 || detail.OutputCostPerSecond720p is > 0)
+        {
+            config.PricingMode = PricingMode.Video;
+            config.UnitPrice = ToCnyUnit(detail.InputCostPerSecond ?? detail.OutputCostPerSecond ?? detail.OutputCostPerSecond720p!.Value, factor);
+            config.Unit = "秒";
+            config.InputPrice = 0;
+            config.OutputPrice = 0;
+            config.CachedInputPrice = 0;
+            config.CacheCreationPrice = 0;
+            config.PriceTiers = BuildVideoPriceTiers(detail, factor);
+            return;
+        }
+
+        if (detail.InputCostPerCharacter is > 0)
+        {
+            config.PricingMode = PricingMode.Speech;
+            config.UnitPrice = ToCnyUnit(detail.InputCostPerCharacter.Value * 1000, factor);
+            config.Unit = "千字符";
+            config.InputPrice = 0;
+            config.OutputPrice = 0;
+            config.CachedInputPrice = 0;
+            config.CacheCreationPrice = 0;
+            return;
+        }
+
+        if (detail.InputCostPerToken is > 0)
+        {
+            config.PricingMode = PricingMode.Token;
+            config.InputPrice = ToCnyPerMillion(detail.InputCostPerToken.Value, factor);
+            config.OutputPrice = detail.OutputCostPerToken is > 0 ? ToCnyPerMillion(detail.OutputCostPerToken.Value, factor) : 0;
+            config.CachedInputPrice = detail.CacheReadInputTokenCost is > 0 ? ToCnyPerMillion(detail.CacheReadInputTokenCost.Value, factor) : 0;
+            config.CacheCreationPrice = detail.CacheCreationInputTokenCost is > 0 ? ToCnyPerMillion(detail.CacheCreationInputTokenCost.Value, factor) : 0;
+            config.Unit = "";
+            return;
+            }
+
+        // 网关没有价格或未配置 PriceFactor 时，使用本地模型元数据兜底
+        if (md?.Pricing != null && config.PricingMode == PricingMode.Token)
+        {
+            config.InputPrice = md.Pricing.InputPrice;
+            config.OutputPrice = md.Pricing.OutputPrice;
+            config.CachedInputPrice = md.Pricing.CachedInputPrice;
+            config.CacheCreationPrice = md.Pricing.CacheCreationPrice;
+            config.Unit = "";
+        }
+        else if (md?.UnitPrice is { } unit)
+        {
+            config.PricingMode = md.PricingMode ?? config.PricingMode;
+            config.UnitPrice = unit;
+            config.Unit = md.UnitName ?? "";
+        }
+    }
+
+    /// <summary>把 USD/Token 换算为元/百万Token</summary>
+    private static Decimal ToCnyPerMillion(Double usdPerToken, Decimal factor) => Math.Round((Decimal)usdPerToken * 1_000_000m * factor, 2);
+
+    /// <summary>把 USD 单价换算为元单价，保留 6 位小数</summary>
+    private static Decimal ToCnyUnit(Double usd, Decimal factor) => Math.Round((Decimal)usd * factor, 6);
+
+    /// <summary>构建视频分辨率分档价格</summary>
+    private static String? BuildVideoPriceTiers(ModelDetailSummary detail, Decimal factor)
+    {
+        var tiers = new Dictionary<String, Decimal>();
+        if (detail.OutputCostPerSecond720p is > 0) tiers["720P"] = ToCnyUnit(detail.OutputCostPerSecond720p.Value, factor);
+        if (detail.OutputCostPerSecond1080p is > 0) tiers["1080P"] = ToCnyUnit(detail.OutputCostPerSecond1080p.Value, factor);
+        if (detail.OutputCostPerSecond4k is > 0) tiers["4K"] = ToCnyUnit(detail.OutputCostPerSecond4k.Value, factor);
+        return tiers.Count > 0 ? tiers.ToJson(false, false, false) : null;
+    }
+#endif
+
+    /// <summary>解析上游模型名，映射到本地模型元数据表的提供商/模型键</summary>
+    internal static (String provider, String model) ResolveMetadataKeys(ProviderConfig providerConfig, ModelDetailSummary detail)
+    {
+        var upstream = !detail.UpstreamModel.IsNullOrEmpty() ? detail.UpstreamModel : detail.BaseModel;
+        if (!upstream.IsNullOrEmpty())
+        {
+            var index = upstream.IndexOf('/');
+            if (index > 0)
+            {
+                var provider = MapUpstreamProvider(upstream[..index]);
+                var model = upstream[(index + 1)..];
+                if (!provider.IsNullOrEmpty() && !model.IsNullOrEmpty()) return (provider, model);
+            }
+            return (providerConfig.Code ?? providerConfig.Provider ?? "", upstream);
+        }
+
+        return (providerConfig.Code ?? providerConfig.Provider ?? "", detail.ModelName);
+    }
+
+    /// <summary>把 LiteLLM 上游厂商前缀映射到本地模型元数据表编码</summary>
+    private static String MapUpstreamProvider(String provider) => provider.ToLowerInvariant() switch
+    {
+        "dashscope" or "qwencloud" or "qwen_ai_platform" => "DashScope",
+        "anthropic" => "Anthropic",
+        "openai" or "azure" or "azure_ai" => "OpenAI",
+        "gemini" or "vertex_ai" or "google" => "Gemini",
+        "bedrock" => "Bedrock",
+        "deepseek" => "DeepSeek",
+        "moonshot" => "Moonshot",
+        "zhipu" or "zhipuai" => "Zhipu",
+        "minimax" => "MiniMax",
+        "hunyuan" or "tencent" or "tx" => "Hunyuan",
+        "volcengine" or "doubao" => "VolcEngine",
+        "qianfan" or "baidu" => "Qianfan",
+        "spark" or "xfyun" => "Spark",
+        "stepfun" => "Stepfun",
+        "mimo" => "MiMo",
+        "xai" => "XAI",
+        _ => provider,
+    };
+
+    /// <summary>模型过滤匹配。支持包含、=精确、!排除，先排除后包含</summary>
+    /// <param name="filter">逗号分隔的过滤表达式</param>
+    /// <param name="names">用于匹配的模型名（请求名、显示名）</param>
+    /// <returns>是否保留</returns>
+    internal static Boolean MatchesModelFilter(String? filter, params String?[] names)
+    {
+        if (filter.IsNullOrEmpty()) return true;
+
+        var items = filter!.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim()).Where(e => e.Length > 0).ToArray();
+        if (items.Length == 0) return true;
+
+        var values = names.Where(e => !e.IsNullOrEmpty()).Select(e => e!).ToArray();
+        if (values.Length == 0) return true;
+
+        // 先处理排除项，命中即拒绝
+        foreach (var item in items.Where(e => e.StartsWith("!", StringComparison.Ordinal)))
+        {
+            var pattern = item[1..];
+            if (pattern.Length > 0 && values.Any(e => e.Contains(pattern, StringComparison.OrdinalIgnoreCase))) return false;
+        }
+
+        var includes = items.Where(e => !e.StartsWith("!", StringComparison.Ordinal)).ToArray();
+        if (includes.Length == 0) return true;
+
+        foreach (var item in includes)
+        {
+            var exact = item.StartsWith("=", StringComparison.Ordinal);
+            var pattern = exact ? item[1..] : item;
+            if (pattern.Length == 0) continue;
+            if (values.Any(e => exact ? e.Equals(pattern, StringComparison.OrdinalIgnoreCase) : e.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>生成安全的模型编码。非字母数字转连字符；中文等无法转写时用稳定哈希</summary>
+    private static String BuildModelCode(ProviderConfig providerConfig, String name)
+    {
+        var code = SlugifyModelCode(name);
+        if (code.IsNullOrEmpty()) code = "model-" + ShortHash(name);
+
+        var existing = ModelConfig.FindAllByProviderId(providerConfig.Id) ?? [];
+        var baseCode = code;
+        var index = 2;
+        while (existing.Any(e => e.Code.EqualIgnoreCase(code) && !String.Equals(e.UpstreamModel, name, StringComparison.OrdinalIgnoreCase)))
+            code = $"{baseCode}-{index++}";
+
+        return code;
+    }
+
+    /// <summary>模型名转 URL 安全编码</summary>
+    internal static String SlugifyModelCode(String name)
+    {
+        var sb = Pool.StringBuilder.Get();
+        foreach (var ch in name.ToLowerInvariant())
+        {
+            if (ch is >= 'a' and <= 'z' or >= '0' and <= '9')
+                sb.Append(ch);
+            else if (sb.Length > 0 && sb[sb.Length - 1] != '-')
+                sb.Append('-');
+        }
+        return sb.Return(true).Trim('-');
+    }
+
+    /// <summary>稳定短哈希，用于无法 slug 的模型名</summary>
+    private static String ShortHash(String text)
+    {
+        using var sha = SHA256.Create();
+        var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(text));
+        return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant()[..8];
+    }
+
+    private static Boolean? Or(IEnumerable<Boolean?> values)
+    {
+        var array = values.Where(e => e.HasValue).Select(e => e.Value).ToArray();
+        return array.Length == 0 ? null : array.Any(e => e);
+    }
+
+    private static Double? FirstNonZero(IEnumerable<Double?> values) => values.FirstOrDefault(e => e is > 0);
+
+    /// <summary>LiteLLM /model/info 合并后的模型明细</summary>
+    internal sealed class ModelDetailSummary
+    {
+        public String ModelName { get; set; } = "";
+        public String DisplayName { get; set; } = "";
+        public String? UpstreamModel { get; set; }
+        public String? BaseModel { get; set; }
+        public String? Mode { get; set; }
+        public Int32 MaxInputTokens { get; set; }
+        public Int32 MaxOutputTokens { get; set; }
+        public Boolean? SupportsFunctionCalling { get; set; }
+        public Boolean? SupportsVision { get; set; }
+        public Boolean? SupportsReasoning { get; set; }
+        public Boolean? SupportsAudioInput { get; set; }
+        public Boolean? SupportsAudioOutput { get; set; }
+        public Boolean? SupportsPromptCaching { get; set; }
+        public String[] SupportedEndpoints { get; set; } = [];
+        public Double? InputCostPerToken { get; set; }
+        public Double? OutputCostPerToken { get; set; }
+        public Double? CacheReadInputTokenCost { get; set; }
+        public Double? CacheCreationInputTokenCost { get; set; }
+        public Double? InputCostPerCharacter { get; set; }
+        public Double? InputCostPerImage { get; set; }
+        public Double? OutputCostPerImage { get; set; }
+        public Double? InputCostPerSecond { get; set; }
+        public Double? OutputCostPerSecond { get; set; }
+        public Double? OutputCostPerSecond720p { get; set; }
+        public Double? OutputCostPerSecond1080p { get; set; }
+        public Double? OutputCostPerSecond4k { get; set; }
+    }
+
     /// <summary>将 OpenAI 兼容模型列表同步到模型配置表</summary>
     /// <param name="providerConfig">提供商配置</param>
     /// <param name="modelList">远端模型列表</param>
@@ -900,16 +1382,9 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         var models = modelList.Data.AsEnumerable();
         var codes = new List<String>();
 
-        // 按 ModelFilter 过滤：逗号分隔的关键词，任一匹配则保留（大小写不敏感）
+        // 按 ModelFilter 过滤：支持包含、=精确、!排除，先排除后包含
         if (!providerConfig.ModelFilter.IsNullOrEmpty())
-        {
-            var filters = providerConfig.ModelFilter!
-                .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(f => f.Trim())
-                .Where(f => f.Length > 0)
-                .ToArray();
-            models = models.Where(m => m.Id != null && filters.Any(f => m.Id!.Contains(f, StringComparison.OrdinalIgnoreCase)));
-        }
+            models = models.Where(m => MatchesModelFilter(providerConfig.ModelFilter, m.Id, m.Name));
 
         // 按 ModelLimit 限制最大发现数量
         var limit = providerConfig.ModelLimit;
