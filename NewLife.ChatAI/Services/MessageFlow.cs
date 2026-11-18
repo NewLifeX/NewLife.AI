@@ -50,6 +50,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     /// <summary>聊天过滤器链（日志、学习、Agent 触发等），由 DI 解析。供 <see cref="InvokeLlmAsync"/> 使用</summary>
     protected IReadOnlyList<IChatFilter> ChatFilters = services?.GetServices<IChatFilter>().ToArray() ?? [];
+
+    /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
+    protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
 
     #region 生成入口
@@ -293,8 +296,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 if (bgTask is { Status: BackgroundTaskStatus.Failed, Error: not null })
                 {
                     hasError = true;
-                    var bgInfo = ChatErrorHelper.Classify(bgTask.Error);
-                    yield return ChatStreamEvent.ErrorEvent(bgInfo.Code, bgInfo.Message);
+                    yield return await BuildErrorEventAsync(flow, "STREAM_ERROR", bgTask.Error, null, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -369,9 +371,16 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 msg.TotalTokens = task.Usage.TotalTokens;
             }
 
-            // 错误状态
+            // 错误状态：优先使用错误事件携带的可见错误块（已本地化/含建议），避免整段覆盖已生成正文
             if (task.Status == BackgroundTaskStatus.Failed && !task.Error.IsNullOrEmpty())
-                msg.Content = task.Error;
+            {
+                if (msg.Content?.Contains(ChatErrorExplainService.ErrorBlockMarker, StringComparison.Ordinal) != true)
+                {
+                    var err = ChatErrorHelper.ParseProviderError(task.Error);
+                    var explanation = ChatErrorExplainService.BuildRuleExplanation(ChatErrorHelper.ClassifyCategory(err), err, "STREAM_ERROR");
+                    msg.Content = ChatErrorExplainService.AppendErrorBlock(msg.Content, ChatErrorExplainService.BuildMarkdown(explanation));
+                }
+            }
 
 #if STARCHAT
             // 工具调用剥离兜底：若消息仍持有完整调用链（PersistMessageHandler.OnAfter 未执行），拆分为独立表并回写摘要；
@@ -593,7 +602,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                         });
                     }
                     if (!String.IsNullOrEmpty(msg.Content))
-                        messages.Add(new AiChatMessage { Role = "assistant", Content = msg.Content });
+                    {
+                        var partial = ChatErrorExplainService.StripErrorBlock(msg.Content);
+                        if (!String.IsNullOrEmpty(partial))
+                            messages.Add(new AiChatMessage { Role = "assistant", Content = partial });
+                    }
                     continue;
                 }
             }
@@ -648,6 +661,66 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>本次请求实际使用的处理器链</returns>
     protected virtual ChatHandlerChain ResolveChain(IChatContext context) => Chain;
 
+    /// <summary>构建错误事件。Web/渠道来源把服务商原始报错转换为用户可读的原因与建议，网关来源保持原始错误透传</summary>
+    /// <remarks>
+    /// 转换成功后把事件写入 <see cref="MessageFlowContext.DeferredError"/>，供持久化阶段把错误块追加到消息正文；
+    /// 同时设置 <see cref="IChatContext.HasError"/> 与 FinishReason=error，刷新后仍可回显错误状态。
+    /// </remarks>
+    /// <param name="context">对话上下文</param>
+    /// <param name="code">默认错误码。解释器识别出具体类别时会被替换</param>
+    /// <param name="rawMessage">原始错误文本</param>
+    /// <param name="ex">异常。可为 null，仅记录消息文本</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="knownCategory">已知错误类别。非空时跳过分类与模型分析，直接使用规则文案</param>
+    /// <returns>错误事件</returns>
+    protected virtual async Task<ChatStreamEvent> BuildErrorEventAsync(IChatContext context, String code, String? rawMessage, Exception? ex, CancellationToken cancellationToken, ChatErrorCategory? knownCategory = null)
+    {
+        // 网关场景保持原始错误：API 消费者按协议解析错误，不应收到本地化的界面文案
+        if (context.Source.HasFlag(ChatFlowSource.Gateway))
+            return ChatStreamEvent.ErrorEvent(code, rawMessage ?? String.Empty, ex);
+
+        ChatErrorExplanation explanation;
+        try
+        {
+            if (knownCategory != null)
+            {
+                var error = ChatErrorHelper.ParseProviderError(rawMessage);
+                explanation = ChatErrorExplainService.BuildRuleExplanation(knownCategory.Value, error, code);
+            }
+            else if (ErrorExplainer != null)
+            {
+                var conversation = context.Conversation?.Id > 0 ? context.Conversation : null;
+                explanation = await ErrorExplainer.ExplainAsync(rawMessage, code, conversation, context.ModelConfig?.Id ?? 0, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var error = ChatErrorHelper.ParseProviderError(rawMessage);
+                explanation = ChatErrorExplainService.BuildRuleExplanation(ChatErrorHelper.ClassifyCategory(error), error, code);
+            }
+        }
+        catch (Exception explainEx)
+        {
+            // 错误解释本身失败不能吞掉原始错误：降级为通用规则文案
+            log?.Warn("Failed to build the friendly error message; falling back to the raw error: {0}", explainEx.Message);
+            var error = ChatErrorHelper.ParseProviderError(rawMessage);
+            explanation = ChatErrorExplainService.BuildRuleExplanation(ChatErrorCategory.Unknown, error, code);
+        }
+
+        // 渠道（IM）使用纯文本，避免 HTML 折叠块出现在聊天窗口
+        var text = context.Source.HasFlag(ChatFlowSource.Channel)
+            ? ChatErrorExplainService.BuildPlainText(explanation)
+            : ChatErrorExplainService.BuildMarkdown(explanation);
+
+        var ev = ChatStreamEvent.ErrorEvent(explanation.Code, text, ex);
+        ev.Error = rawMessage;
+
+        context.HasError = true;
+        context.FinishReason = "error";
+        if (context is MessageFlowContext flow) flow.DeferredError = ev;
+
+        return ev;
+    }
+
     /// <summary>执行 <see cref="IChatHandler"/> 三段式调用链：OnBefore（BeforeOrder 升序） → 核心阶段（含 LLM 调用与可选拦截器洋葱） → OnAfter（AfterOrder 升序）。
     /// 任一 OnBefore 将 <see cref="IChatContext.FlowControl"/> 设为 <see cref="ChatFlowControl.SkipRemaining"/> 即跳过后续 OnBefore，但仍执行 LLM 核心阶段；
     /// 设为 <see cref="ChatFlowControl.Cancel"/> 则同时跳过后续 OnBefore 与整个核心阶段。已经过的 OnAfter 仍会按序执行。
@@ -700,7 +773,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // OnBefore 阶段有 Handler 失败时，推送错误事件
         if (beforeFailed)
         {
-            yield return ChatStreamEvent.ErrorEvent("HANDLER_ERROR", beforeErrorMsg!, beforeErrorEx);
+            yield return await BuildErrorEventAsync(context, "HANDLER_ERROR", beforeErrorMsg, beforeErrorEx, cancellationToken).ConfigureAwait(false);
         }
 
         // 所有 OnBefore 完成后，将 SystemSegments 结果统一写入 system 消息
@@ -805,9 +878,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 {
                     log?.Error("Streaming generation failed: {0}", ex.Message);
                     context.HasError = true;
-                    // 上下文超限等已知错误映射为友好文案，其余保持原始信息
-                    var info = ChatErrorHelper.Classify(ex.Message);
-                    errorEvent = ChatStreamEvent.ErrorEvent(info.Code, info.Message);
+                    // 上下文超限等已知错误映射为友好文案；未知错误交由解释器翻译并给出建议
+                    errorEvent = await BuildErrorEventAsync(context, "STREAM_ERROR", ex.Message, ex, cancellationToken).ConfigureAwait(false);
                     moved = false;
                 }
                 if (errorEvent != null) { yield return errorEvent; break; }
@@ -832,6 +904,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                         break;
                     case "error":
                         context.HasError = true;
+                        context.FinishReason = "error";
+                        // 内核/拦截器直接推送的错误事件：记录到上下文，持久化阶段据此把错误块追加到正文
+                        if (context is MessageFlowContext mf && mf.DeferredError == null) mf.DeferredError = ev;
                         yield return ev;
                         break;
                     case "tool_call_start":
@@ -887,7 +962,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         using var rawClient = modelService.CreateClient(model);
         if (rawClient == null)
         {
-            yield return ChatStreamEvent.ErrorEvent("MODEL_UNAVAILABLE", $"未找到服务商 '{model.GetEffectiveProvider()}'");
+            yield return await BuildErrorEventAsync(context, "MODEL_UNAVAILABLE", $"未找到服务商 '{model.GetEffectiveProvider()}'", null, cancellationToken).ConfigureAwait(false);
             yield break;
         }
 
@@ -898,7 +973,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (!hasUserMessage)
         {
             log?.Warn("LLM context is missing the user message; skipping the call. ContextMessages.Count={0}", contextMessages.Count);
-            yield return ChatStreamEvent.ErrorEvent("EMPTY_CONTEXT", "对话上下文异常：缺少用户问题，请刷新页面后重试");
+            yield return await BuildErrorEventAsync(context, "EMPTY_CONTEXT", "对话上下文异常：缺少用户问题，请刷新页面后重试", null, cancellationToken).ConfigureAwait(false);
             yield break;
         }
 
@@ -1024,7 +1099,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         {
             log?.Warn("Context window budget exceeded; interrupting the tool call loop");
             var limit = model.ContextLength > 0 ? (Int64?)model.ContextLength : null;
-            yield return ChatStreamEvent.ErrorEvent(ChatErrorHelper.ContextTooLongCode, ChatErrorHelper.BuildContextLimitMessage(limit));
+            yield return await BuildErrorEventAsync(context, ChatErrorHelper.ContextTooLongCode, ChatErrorHelper.BuildContextLimitMessage(limit), null, cancellationToken, ChatErrorCategory.ContextTooLong).ConfigureAwait(false);
+            yield break;
         }
 
         // 仅当 LLM 返回有效 usage 时才发送 MessageDone（含 Token 统计），
@@ -1352,10 +1428,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>AI 请求消息；返回 null 表示跳过该条消息</returns>
     protected virtual AiChatMessage? BuildHistoryMessage(DbChatMessage msg)
     {
+        // 出错消息的正文可能追加了错误块（含管理员可见的排查信息），进入上下文前剥离，避免污染多轮对话
+        var content = ChatErrorExplainService.StripErrorBlock(msg.Content);
+
         if (msg.Role.EqualIgnoreCase("user") && !msg.Attachments.IsNullOrEmpty())
             // 基类降级：仅保留文本，附件内容被丢弃；派生类（如 MessageService）覆写以支持完整多模态
-            return new AiChatMessage { Role = "user", Content = msg.Content };
-        var aiMsg = new AiChatMessage { Role = msg.Role ?? "user", Content = msg.Content };
+            return new AiChatMessage { Role = "user", Content = content };
+        var aiMsg = new AiChatMessage { Role = msg.Role ?? "user", Content = content };
         // DeepSeek 思考模式要求：历史 assistant 消息有 reasoning_content 时必须原样回传，否则 API 返回 400
         if (msg.Role.EqualIgnoreCase("assistant") && !msg.ThinkingContent.IsNullOrEmpty())
             // STARCHAT：压缩存储由实体 OnLoad 自动还原明文，此处直接读属性
@@ -1571,14 +1650,16 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     #endregion
 
-    /// <summary>判断是否应跳过历史消息。用于过滤预分配但尚未写入正文的 assistant 占位消息，避免发送非法上下文给上游模型</summary>
+    /// <summary>判断是否应跳过历史消息。用于过滤预分配但尚未写入正文的 assistant 占位消息，避免发送非法上下文给上游模型。
+    /// 出错消息的正文只保留错误块之前的部分，错误块本身不进入上下文</summary>
     /// <param name="message">历史消息实体</param>
     /// <returns>应跳过返回 true，否则返回 false</returns>
     protected static Boolean ShouldSkipHistoryMessage(DbChatMessage message)
     {
         if (!message.Role.EqualIgnoreCase("assistant")) return false;
 
-        return message.Content.IsNullOrEmpty() && message.ToolCalls.IsNullOrEmpty();
+        var content = ChatErrorExplainService.StripErrorBlock(message.Content);
+        return content.IsNullOrEmpty() && message.ToolCalls.IsNullOrEmpty();
     }
 
     #endregion

@@ -23,6 +23,7 @@ import {
 import { useSettingsStore } from '@/stores/settingsStore'
 import { showToast } from '@/stores/toastStore'
 import { isExtensionAllowed } from '@/lib/systemSettings'
+import { appendErrorBlock, getErrorMessage } from '@/lib/chatError'
 import i18n from '@/i18n'
 import type { Attachment, ModelInfo } from '@/types'
 
@@ -406,7 +407,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 set((s) => ({
                   messages: s.messages.map((m) =>
                     m.id === assistantMsgId
-                      ? { ...m, content: gateMsg, status: 'done' as const }
+                      ? { ...m, content: appendErrorBlock(m.content, gateMsg), status: 'done' as const }
                       : m,
                   ),
                   isGenerating: false,
@@ -417,12 +418,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
               break
             }
 
-            const errorMsg = event.message || event.error || i18n.t('errors.generic')
+            const errorMsg = getErrorMessage(event, i18n.t('errors.generic'))
             if (assistantMsgId != null) {
               set((s) => ({
                 messages: s.messages.map((m) =>
                   m.id === assistantMsgId
-                    ? { ...m, content: errorMsg, status: 'error' }
+                    ? { ...m, content: appendErrorBlock(m.content, errorMsg), status: 'error' }
                     : m,
                 ),
                 isGenerating: false,
@@ -563,7 +564,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
               _abortController: null,
               _generatingMsgId: null,
               messages: s.messages.map((m) =>
-                m.id === currentId ? { ...m, content: event.error ?? event.message ?? '[error]', status: 'error' as const } : m,
+                m.id === currentId ? { ...m, content: appendErrorBlock(m.content, getErrorMessage(event, i18n.t('errors.generic'))), status: 'error' as const } : m,
               ),
             }))
             break
@@ -655,7 +656,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
               if (assistantMsgId != null) {
                 set((s) => ({
                   messages: s.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, content: event.error ?? i18n.t('errors.completionFailed'), status: 'error' as const } : m,
+                    m.id === assistantMsgId ? { ...m, content: appendErrorBlock(m.content, getErrorMessage(event, i18n.t('errors.completionFailed'))), status: 'error' as const } : m,
                   ),
                   isGenerating: false,
                   _abortController: null,

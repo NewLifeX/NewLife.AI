@@ -648,8 +648,10 @@ public class ChatApplicationService
             catch { }
         }
 
-        return new MessageDto(entity.Id, entity.ConversationId, entity.Role ?? String.Empty, entity.Content ?? String.Empty, entity.ThinkingContent, entity.ThinkingMode, entity.Attachments, entity.CreateTime)
+        return new MessageDto(entity.Id, entity.ConversationId, entity.Role ?? String.Empty, ChatErrorExplainService.CleanErrorMarker(entity.Content), entity.ThinkingContent, entity.ThinkingMode, entity.Attachments, entity.CreateTime)
         {
+            // 出错消息回传 Error 状态，前端刷新后保持红色错误样式
+            Status = entity.FinishReason.EqualIgnoreCase("error") ? MessageStatus.Error : MessageStatus.Done,
             ToolCalls = toolCalls,
             InputTokens = entity.InputTokens,
             OutputTokens = entity.OutputTokens,

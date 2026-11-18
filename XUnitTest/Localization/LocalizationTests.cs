@@ -77,6 +77,18 @@ public class LocalizationTests
     }
 
     [Fact]
+    [DisplayName("错误友好化文案随程序集生效，简体与繁体各自命中")]
+    public void ChatErrorLocale_Translate()
+    {
+        // 词表由 ModuleInitializer 在程序集首次加载时注册，断言前先触碰 ChatAI 的类型触发加载
+        _ = typeof(NewLife.ChatAI.ChatAIExtensions).Assembly;
+
+        const String key = "The provider account or model is not activated.";
+        Assert.Equal("服务商账号或模型尚未开通（产品未激活）。", WithCulture("zh-CN", () => L10n.Translate(key)));
+        Assert.Equal("服務商帳號或模型尚未開通（產品未啟用）。", WithCulture("zh-TW", () => L10n.Translate(key)));
+    }
+
+    [Fact]
     [DisplayName("31 种语言词表均已注册")]
     public void AllLocales_Registered()
     {

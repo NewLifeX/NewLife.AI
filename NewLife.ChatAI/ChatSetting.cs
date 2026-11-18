@@ -72,6 +72,12 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
     [Description("自动生成标题。首条消息后是否自动生成会话标题")]
     public Boolean AutoGenerateTitle { get; set; } = true;
 
+    /// <summary>启用错误智能分析。规则无法识别服务商报错时，调用轻量模型翻译并给出建议</summary>
+    /// <remarks>规则命中的常见错误（鉴权/额度/未开通/限流/审核/超时等）不消耗模型调用；关闭后仅使用内置规则。</remarks>
+    [Category("对话行为")]
+    [Description("启用错误智能分析。规则无法识别服务商报错时，调用轻量模型翻译成当前界面语言并给出处理建议；关闭后仅使用内置规则文案")]
+    public Boolean EnableErrorAnalysis { get; set; } = true;
+
     /// <summary>默认模型。新用户的默认模型配置Id，0表示自动选择优先级最高的可用文本模型</summary>
     [Category("对话行为")]
     [Description("默认模型。新用户的默认模型配置Id，0表示自动选择优先级最高的可用文本模型")]

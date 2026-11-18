@@ -117,7 +117,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                     assistantMsg.SkillNames = String.Join(",", activatedSkills);
 
                 // 用量与请求参数（不记录到 UsageService，仅写入消息字段）
-                ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, (context as MessageFlowContext)?.DeferredError?.Error);
+                ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, (context as MessageFlowContext)?.DeferredError?.Message);
                 ApplyRequestParams(assistantMsg, context.ModelConfig, context);
 
 #if STARCHAT
@@ -164,7 +164,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
     /// <param name="msg">消息实体</param>
     /// <param name="usage">用量统计</param>
     /// <param name="hasError">是否有错误</param>
-    /// <param name="errorDetail">错误详情</param>
+    /// <param name="errorDetail">错误详情。已本地化的可见错误块（原因+建议+折叠的原始报错）</param>
     private static void ApplyUsageToMessage(DbChatMessage msg, UsageDetails? usage, Boolean hasError, String? errorDetail = null)
     {
         if (msg.Content.IsNullOrEmpty())
@@ -173,14 +173,18 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             // 思考内容已在上方从 ThinkingBuilder 写入 ThinkingContent，此处不覆盖；
             // 历史缺陷：Content 为空 + 无错误 + ThinkingContent 非空时 Content 保持空，导致消息落库为空白
             if (hasError)
-                msg.Content = errorDetail.IsNullOrEmpty() ? "[生成失败]" : $"[生成失败] {errorDetail}";
+                msg.Content = errorDetail.IsNullOrEmpty() ? "[生成失败]" : ChatErrorExplainService.AppendErrorBlock(null, errorDetail);
             else
                 msg.Content = "[已中断]";
         }
         else if (hasError && !errorDetail.IsNullOrEmpty())
         {
-            msg.Content += $"\n\n[错误] {errorDetail}";
+            // 保留已生成的半截正文，把错误块追加到末尾；隐藏标记用于刷新去重与上下文字段剥离
+            msg.Content = ChatErrorExplainService.AppendErrorBlock(msg.Content, errorDetail);
         }
+
+        // 出错时标记完成原因，DTO 据此回传 Error 状态，刷新后仍显示错误样式
+        if (hasError) msg.FinishReason = "error";
 
         // 仅当 LLM 返回有效 Token 数据时才写入，避免用全零 UsageDetails 覆盖消息已有数据
         // （全零 UsageDetails 通常来自异常路径中 lastUsage ??= new UsageDetails() 创建的虚假对象）

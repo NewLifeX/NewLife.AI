@@ -5,10 +5,12 @@ using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using NewLife.AI.Tools;
+using NewLife.Caching;
 using NewLife.ChatAI.Filters;
 using NewLife.ChatAI.Handlers;
 using NewLife.ChatAI.Tools;
 using NewLife.Cube.Extensions;
+using NewLife.Log;
 using NewLife.Serialization;
 
 namespace NewLife.ChatAI;
@@ -55,6 +57,11 @@ public static class ChatAIExtensions
         services.AddSingleton<SkillService>();
         services.AddSingleton<UsageService>();
         services.AddSingleton<ModelService>();
+        services.AddSingleton<IChatErrorExplainer>(sp => new ChatErrorExplainService(
+            sp.GetRequiredService<ModelService>(),
+            sp.GetService<ICacheProvider>(),
+            sp.GetService<ILog>())
+        { Enabled = () => ChatSetting.Current.EnableErrorAnalysis });
         services.AddSingleton<GatewayService>();
         services.AddSingleton<MessageFlowForGateway>();
 

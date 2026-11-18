@@ -109,14 +109,35 @@ public class PersistMessageHandlerTests
         var flow = BuildFlow(withAssistantMessage: true);
         flow.HasError = true;
         flow.ContentBuilder.Append("部分回复");
-        flow.DeferredError = new ChatStreamEvent { Type = "error", Error = "Rate limit exceeded" };
+        flow.DeferredError = new ChatStreamEvent { Type = "error", Message = "⚠️ 生成已中断：额度不足" };
 
         try { await handler.OnAfter(flow, CancellationToken.None); }
         catch { /* 忽略 DB 异常 */ }
 
         var content = flow.AssistantMessage.Content;
         Assert.Contains("部分回复", content);
-        Assert.Contains("Rate limit exceeded", content);
+        Assert.Contains("额度不足", content);
+        Assert.Contains(ChatErrorExplainService.ErrorBlockMarker, content);
+        Assert.Equal("error", flow.AssistantMessage.FinishReason);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—HasError=true 且内容为空时写入错误块而非失败占位")]
+    public async Task OnAfter_HasErrorWithDetailAndEmptyContent_WritesErrorBlock()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow(withAssistantMessage: true);
+        flow.HasError = true;
+        flow.DeferredError = new ChatStreamEvent { Type = "error", Message = "⚠️ 生成已中断：未开通" };
+
+        try { await handler.OnAfter(flow, CancellationToken.None); }
+        catch { /* 忽略 DB 异常 */ }
+
+        var content = flow.AssistantMessage.Content;
+        Assert.Contains("未开通", content);
+        Assert.DoesNotContain("[生成失败]", content);
+        Assert.StartsWith(ChatErrorExplainService.ErrorBlockMarker, content);
+        Assert.Equal("error", flow.AssistantMessage.FinishReason);
     }
 
     [Fact]
