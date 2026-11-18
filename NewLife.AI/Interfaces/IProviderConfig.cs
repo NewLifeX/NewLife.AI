@@ -29,14 +29,17 @@ public partial interface IProviderConfig
     /// <summary>密钥。API访问密钥</summary>
     String? ApiKey { get; set; }
 
-    /// <summary>API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini</summary>
+    /// <summary>API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端</summary>
     String? ApiProtocol { get; set; }
 
-    /// <summary>模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek</summary>
+    /// <summary>模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding</summary>
     String? ModelFilter { get; set; }
 
     /// <summary>发现上限。单次模型发现的最大数量，0表示不限制，默认10</summary>
     Int32 ModelLimit { get; set; }
+
+    /// <summary>价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格</summary>
+    Decimal PriceFactor { get; set; }
 
     /// <summary>角色组。逗号分隔的角色ID列表，为空时不限制</summary>
     String? RoleIds { get; set; }

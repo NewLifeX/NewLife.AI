@@ -172,10 +172,11 @@
         <Column Name="Provider" DataType="String" Description="实现类。IAiProvider实现类完整类名，如NewLife.AI.Providers.OpenAiProvider" />
         <Column Name="Endpoint" DataType="String" ItemType="url" Length="200" Description="接口地址。API地址" />
         <Column Name="ApiKey" DataType="String" ShowIn="Auto,-List,-Search" Length="200" Description="密钥。API访问密钥" />
-        <Column Name="ApiProtocol" DataType="String" Description="API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini" />
+        <Column Name="ApiProtocol" DataType="String" Description="API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端" />
         <Column Name="Organization" DataType="String" Length="200" Description="组织。提供商组织或业务空间标识，如阿里百炼业务空间(llm-xxx)、OpenAI组织。用于语音合成等场景的多端点派生" />
-        <Column Name="ModelFilter" DataType="String" ShowIn="Auto,-List" Length="500" Description="模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek" />
+        <Column Name="ModelFilter" DataType="String" ShowIn="Auto,-List" Length="500" Description="模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding" />
         <Column Name="ModelLimit" DataType="Int32" DefaultValue="10" Description="发现上限。单次模型发现的最大数量，0表示不限制，默认10" />
+        <Column Name="PriceFactor" DataType="Decimal" Precision="10" Scale="4" Description="价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格" Category="计费" />
         <Column Name="RoleIds" DataType="String" Description="角色组。逗号分隔的角色ID列表，为空时不限制" />
         <Column Name="DepartmentIds" DataType="String" Description="部门组。逗号分隔的部门ID列表，为空时不限制" />
         <Column Name="Enable" DataType="Boolean" Description="启用" />

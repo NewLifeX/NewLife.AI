@@ -38,7 +38,10 @@ public partial class ProviderConfig : Entity<ProviderConfig>
         // 如果没有脏数据，则不需要进行任何处理
         if (!HasDirty) return true;
 
-        if (ModelLimit == 0) ModelLimit = 10;
+        // LiteLLM 网关通常有大量模型，默认不限制；其他提供商新建时保持 10 的默认值
+        if (ModelLimit < 0) ModelLimit = 0;
+        else if (ModelLimit == 0 && Id == 0 && !String.Equals(Provider, "LiteLLM", StringComparison.OrdinalIgnoreCase))
+            ModelLimit = 10;
 
         // 建议先调用基类方法，基类方法会做一些统一处理
         if (!base.Valid(method)) return false;
@@ -46,6 +49,8 @@ public partial class ProviderConfig : Entity<ProviderConfig>
         // 在新插入数据或者修改了指定字段时进行修正
         if (Code.IsNullOrEmpty() && !Name.IsNullOrEmpty()) Code = PinYin.Get(Name);
         if (Name.IsNullOrEmpty()) Name = Code;
+        if (String.Equals(Provider, "LiteLLM", StringComparison.OrdinalIgnoreCase) && ApiProtocol.IsNullOrEmpty())
+            ApiProtocol = "OpenAI";
 
         return true;
     }
@@ -204,10 +209,16 @@ public partial class ProviderConfig : Entity<ProviderConfig>
         }
 
         if (entity.Name.IsNullOrEmpty()) entity.Name = name;
-        entity.Provider = providerFullName;
-        entity.ApiProtocol = apiProtocol;
-        entity.ModelLimit = 10;
-        entity.Remark = remark;
+
+        // 只补充缺失值，不覆盖管理员对已有接入点的手工配置（协议、发现上限、备注等）
+        var oldFullName = $"NewLife.AI.Providers.{code}Provider";
+        if (entity.Provider.IsNullOrEmpty() || String.Equals(entity.Provider, oldFullName, StringComparison.OrdinalIgnoreCase))
+            entity.Provider = providerFullName;
+        if (entity.ApiProtocol.IsNullOrEmpty()) entity.ApiProtocol = apiProtocol;
+        if (entity.ModelLimit < 0) entity.ModelLimit = 0;
+        else if (entity.ModelLimit == 0 && entity.Id == 0 && !String.Equals(code, "LiteLLM", StringComparison.OrdinalIgnoreCase))
+            entity.ModelLimit = 10;
+        if (entity.Remark.IsNullOrEmpty()) entity.Remark = remark;
 
         return entity;
     }

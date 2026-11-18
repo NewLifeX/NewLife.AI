@@ -17,6 +17,12 @@ public class ProviderDto
     public String Name { get; set; } = "";
     /// <summary>实现类描述符（如 OpenAI、Anthropic）</summary>
     public String Provider { get; set; } = "";
+    /// <summary>API协议（如 OpenAI、AnthropicMessages）</summary>
+    public String ApiProtocol { get; set; } = "";
+    /// <summary>协议展示值。优先 ApiProtocol，回退 Provider</summary>
+    public String Protocol { get; set; } = "";
+    /// <summary>价格系数。同步 LiteLLM 价格时使用的美元→人民币换算+加价系数</summary>
+    public Decimal PriceFactor { get; set; }
     /// <summary>接口地址</summary>
     public String Endpoint { get; set; } = "";
     /// <summary>脱敏密钥（前4位***后4位，无密钥时为空）</summary>

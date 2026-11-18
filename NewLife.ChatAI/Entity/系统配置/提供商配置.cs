@@ -72,11 +72,11 @@ public partial class ProviderConfig
     public String? ApiKey { get => _ApiKey; set { if (OnPropertyChanging("ApiKey", value)) { _ApiKey = value; OnPropertyChanged("ApiKey"); } } }
 
     private String? _ApiProtocol;
-    /// <summary>API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini</summary>
+    /// <summary>API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端</summary>
     [DisplayName("API协议")]
-    [Description("API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini")]
+    [Description("API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端")]
     [DataObjectField(false, false, true, 50)]
-    [BindColumn("ApiProtocol", "API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini", "")]
+    [BindColumn("ApiProtocol", "API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端", "")]
     public String? ApiProtocol { get => _ApiProtocol; set { if (OnPropertyChanging("ApiProtocol", value)) { _ApiProtocol = value; OnPropertyChanged("ApiProtocol"); } } }
 
     private String? _Organization;
@@ -88,11 +88,11 @@ public partial class ProviderConfig
     public String? Organization { get => _Organization; set { if (OnPropertyChanging("Organization", value)) { _Organization = value; OnPropertyChanged("Organization"); } } }
 
     private String? _ModelFilter;
-    /// <summary>模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek</summary>
+    /// <summary>模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding</summary>
     [DisplayName("模型过滤")]
-    [Description("模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek")]
+    [Description("模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding")]
     [DataObjectField(false, false, true, 500)]
-    [BindColumn("ModelFilter", "模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek", "", ShowIn = "Auto,-List")]
+    [BindColumn("ModelFilter", "模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding", "", ShowIn = "Auto,-List")]
     public String? ModelFilter { get => _ModelFilter; set { if (OnPropertyChanging("ModelFilter", value)) { _ModelFilter = value; OnPropertyChanged("ModelFilter"); } } }
 
     private Int32 _ModelLimit;
@@ -102,6 +102,15 @@ public partial class ProviderConfig
     [DataObjectField(false, false, false, 0)]
     [BindColumn("ModelLimit", "发现上限。单次模型发现的最大数量，0表示不限制，默认10", "", DefaultValue = "10")]
     public Int32 ModelLimit { get => _ModelLimit; set { if (OnPropertyChanging("ModelLimit", value)) { _ModelLimit = value; OnPropertyChanged("ModelLimit"); } } }
+
+    private Decimal _PriceFactor;
+    /// <summary>价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格</summary>
+    [Category("计费")]
+    [DisplayName("价格系数")]
+    [Description("价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("PriceFactor", "价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格", "", Precision = 10, Scale = 4)]
+    public Decimal PriceFactor { get => _PriceFactor; set { if (OnPropertyChanging("PriceFactor", value)) { _PriceFactor = value; OnPropertyChanged("PriceFactor"); } } }
 
     private String? _RoleIds;
     /// <summary>角色组。逗号分隔的角色ID列表，为空时不限制</summary>
@@ -217,6 +226,7 @@ public partial class ProviderConfig
             "Organization" => _Organization,
             "ModelFilter" => _ModelFilter,
             "ModelLimit" => _ModelLimit,
+            "PriceFactor" => _PriceFactor,
             "RoleIds" => _RoleIds,
             "DepartmentIds" => _DepartmentIds,
             "Enable" => _Enable,
@@ -244,6 +254,7 @@ public partial class ProviderConfig
                 case "Organization": _Organization = Convert.ToString(value); break;
                 case "ModelFilter": _ModelFilter = Convert.ToString(value); break;
                 case "ModelLimit": _ModelLimit = value.ToInt(); break;
+                case "PriceFactor": _PriceFactor = Convert.ToDecimal(value); break;
                 case "RoleIds": _RoleIds = Convert.ToString(value); break;
                 case "DepartmentIds": _DepartmentIds = Convert.ToString(value); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
@@ -317,17 +328,20 @@ public partial class ProviderConfig
         /// <summary>密钥。API访问密钥</summary>
         public static readonly Field ApiKey = FindByName("ApiKey");
 
-        /// <summary>API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini</summary>
+        /// <summary>API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端</summary>
         public static readonly Field ApiProtocol = FindByName("ApiProtocol");
 
         /// <summary>组织。提供商组织或业务空间标识，如阿里百炼业务空间(llm-xxx)、OpenAI组织。用于语音合成等场景的多端点派生</summary>
         public static readonly Field Organization = FindByName("Organization");
 
-        /// <summary>模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek</summary>
+        /// <summary>模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding</summary>
         public static readonly Field ModelFilter = FindByName("ModelFilter");
 
         /// <summary>发现上限。单次模型发现的最大数量，0表示不限制，默认10</summary>
         public static readonly Field ModelLimit = FindByName("ModelLimit");
+
+        /// <summary>价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格</summary>
+        public static readonly Field PriceFactor = FindByName("PriceFactor");
 
         /// <summary>角色组。逗号分隔的角色ID列表，为空时不限制</summary>
         public static readonly Field RoleIds = FindByName("RoleIds");
@@ -386,17 +400,20 @@ public partial class ProviderConfig
         /// <summary>密钥。API访问密钥</summary>
         public const String ApiKey = "ApiKey";
 
-        /// <summary>API协议。ChatCompletions/ResponseApi/AnthropicMessages/Gemini</summary>
+        /// <summary>API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端</summary>
         public const String ApiProtocol = "ApiProtocol";
 
         /// <summary>组织。提供商组织或业务空间标识，如阿里百炼业务空间(llm-xxx)、OpenAI组织。用于语音合成等场景的多端点派生</summary>
         public const String Organization = "Organization";
 
-        /// <summary>模型过滤。逗号分隔的模型前缀或关键词，为空时发现全部。如：qwen-plus,qwen-max,deepseek</summary>
+        /// <summary>模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding</summary>
         public const String ModelFilter = "ModelFilter";
 
         /// <summary>发现上限。单次模型发现的最大数量，0表示不限制，默认10</summary>
         public const String ModelLimit = "ModelLimit";
+
+        /// <summary>价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格</summary>
+        public const String PriceFactor = "PriceFactor";
 
         /// <summary>角色组。逗号分隔的角色ID列表，为空时不限制</summary>
         public const String RoleIds = "RoleIds";
