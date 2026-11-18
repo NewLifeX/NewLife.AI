@@ -1717,7 +1717,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 供应商前缀缓存（按 token 前缀匹配）永远无法命中。这里让窗口起点对齐到固定网格，
         // 连续多个轮次前缀保持一致，只在跨过一块时才整体前移一次
         var keep = maxRounds * 2;
-        var chunk = Math.Max(4, keep / 2);
+        // 步长取窗口的 1/4：窗口最多比配置值多 25%，同时每约 1/4 窗口才前移一次
+        var chunk = Math.Max(8, keep / 4);
         var total = DbChatMessage.CountByConversationId(conversationId);
         if (total <= 0) return [];
 
