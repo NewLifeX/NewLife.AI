@@ -1,6 +1,8 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using NewLife.AI.Clients.Anthropic;
+using NewLife.AI.Clients.OpenAI;
 
 namespace NewLife.AI.Clients;
 
@@ -173,8 +175,33 @@ public class AiClientRegistry
     {
         var registry = new AiClientRegistry();
         registry.Register(typeof(AiClientRegistry).Assembly);
+        // LiteLLM 需要按接入点协议切换客户端，无法用单类型的 [AiClient] 特性表达，手工注册描述符
+        registry.Register(CreateLiteLLMDescriptor());
         return registry;
     }
+
+    /// <summary>创建 LiteLLM 描述符。工厂按 <see cref="AiClientOptions.Protocol"/> 在 OpenAI 兼容与 Anthropic Messages 之间切换</summary>
+    /// <returns>LiteLLM 描述符</returns>
+    private static AiClientDescriptor CreateLiteLLMDescriptor() => new()
+    {
+        Code = "LiteLLM",
+        DisplayName = "LiteLLM 网关",
+        Description = "LiteLLM 统一大模型网关，兼容 OpenAI/Anthropic 协议，支持 /model/info 模型明细",
+        DefaultEndpoint = "http://localhost:4000",
+        Protocol = "OpenAI",
+        Models = [],
+        Factory = opts =>
+        {
+            if (String.IsNullOrEmpty(opts.Endpoint)) opts.Endpoint = "http://localhost:4000";
+
+            var protocol = opts.Protocol;
+            if (String.Equals(protocol, "AnthropicMessages", StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(protocol, "Anthropic", StringComparison.OrdinalIgnoreCase))
+                return new AnthropicChatClient(opts);
+
+            return new LiteLLMChatClient(opts);
+        },
+    };
 
     [RequiresDynamicCode("服务商实例通过构造函数反射创建，AOT 下需要保留对应构造函数")]
     private static AiClientDescriptor BuildDescriptor(AiClientAttribute attr, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
