@@ -88,6 +88,34 @@ public class ChatCompletionResponseTests
     }
 
     [Fact]
+    [DisplayName("JSON 反序列化—DeepSeek prompt_cache_hit_tokens 回退映射")]
+    public void JsonDeserialize_Usage_PromptCacheHitTokensFallback()
+    {
+        // 旧版 DeepSeek API/部分网关只返回 prompt_cache_hit_tokens，不返回 prompt_tokens_details
+        var json = """
+        {
+            "choices": [{ "message": { "role": "assistant", "content": "ok" } }],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "total_tokens": 120,
+                "prompt_cache_hit_tokens": 64,
+                "prompt_cache_miss_tokens": 36
+            }
+        }
+        """;
+
+        var result = json.ToJsonEntity<ChatCompletionResponse>(OpenAIChatClient.DefaultJsonOptions)!;
+
+        Assert.Equal(64, result.Usage!.PromptCacheHitTokens);
+        Assert.Equal(36, result.Usage.PromptCacheMissTokens);
+
+        var unified = result.ToChatResponse().Usage!;
+        Assert.Equal(64, unified.CachedInputTokens);
+        Assert.Equal(100, unified.InputTokens);
+    }
+
+    [Fact]
     [DisplayName("Text—多模态数组内容提取 text 片段")]
     public void Text_MultimodalArray_ExtractsText()
     {

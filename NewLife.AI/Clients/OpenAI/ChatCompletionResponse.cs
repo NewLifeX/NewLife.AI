@@ -1,4 +1,4 @@
-﻿using System.Runtime.Serialization;
+using System.Runtime.Serialization;
 using NewLife.AI.Models;
 
 namespace NewLife.AI.Clients.OpenAI;
@@ -90,7 +90,7 @@ public class ChatCompletionResponse : IChatResponse
                     InputTokens = Usage.PromptTokens,
                     OutputTokens = Usage.CompletionTokens,
                     TotalTokens = Usage.TotalTokens,
-                    CachedInputTokens = Usage.PromptTokensDetails?.CachedTokens ?? 0,
+                    CachedInputTokens = Usage.ResolveCachedTokens(),
                     CacheCreationTokens = Usage.PromptTokensDetails?.CacheCreationInputTokens ?? 0,
                     ReasoningTokens = Usage.CompletionTokensDetails?.ReasoningTokens ?? 0,
                 };
@@ -163,7 +163,7 @@ public class ChatCompletionResponse : IChatResponse
                 InputTokens = Usage.PromptTokens,
                 OutputTokens = Usage.CompletionTokens,
                 TotalTokens = Usage.TotalTokens,
-                CachedInputTokens = Usage.PromptTokensDetails?.CachedTokens ?? 0,
+                CachedInputTokens = Usage.ResolveCachedTokens(),
                 CacheCreationTokens = Usage.PromptTokensDetails?.CacheCreationInputTokens ?? 0,
                 ReasoningTokens = Usage.CompletionTokensDetails?.ReasoningTokens ?? 0,
             };
@@ -283,8 +283,22 @@ public class CompletionUsage
     /// <summary>提示令牌详细信息。含缓存命中与缓存创建 Token 数</summary>
     public PromptTokensDetails? PromptTokensDetails { get; set; }
 
+    /// <summary>缓存命中的提示令牌数。DeepSeek 旧版 API 与部分网关只返回该字段，不返回 prompt_tokens_details</summary>
+    public Int32 PromptCacheHitTokens { get; set; }
+
+    /// <summary>缓存未命中的提示令牌数。DeepSeek 旧版 API 与部分网关返回</summary>
+    public Int32 PromptCacheMissTokens { get; set; }
+
     /// <summary>回复令牌详细信息。含推理 Token 数（reasoning_tokens）</summary>
     public CompletionTokensDetails? CompletionTokensDetails { get; set; }
+
+    /// <summary>读取缓存命中的提示令牌数。优先 prompt_tokens_details.cached_tokens，缺失时回退 prompt_cache_hit_tokens</summary>
+    /// <returns>缓存命中的提示令牌数</returns>
+    public Int32 ResolveCachedTokens()
+    {
+        var cached = PromptTokensDetails?.CachedTokens ?? 0;
+        return cached > 0 ? cached : PromptCacheHitTokens;
+    }
 
     /// <summary>从内部用量统计转换</summary>
     /// <param name="usage">内部用量统计</param>
@@ -300,7 +314,9 @@ public class CompletionUsage
             {
                 CachedTokens = usage.CachedInputTokens,
                 CacheCreationInputTokens = usage.CacheCreationTokens,
-            }
+            },
+            PromptCacheHitTokens = usage.CachedInputTokens,
+            PromptCacheMissTokens = usage.InputTokens > usage.CachedInputTokens ? usage.InputTokens - usage.CachedInputTokens : 0,
         };
         // 推理 Token 仅在思考模式模型（o 系列等）返回时携带，避免向不支持的服务商下发 0 值字段
         if (usage.ReasoningTokens > 0)
