@@ -81,4 +81,74 @@ public class ChatErrorHelperTests
         var info = ChatErrorHelper.Classify(null);
         Assert.Equal("STREAM_ERROR", info.Code);
     }
+
+    #region 服务商错误体解析与分类
+
+    [Fact]
+    [DisplayName("解析 MiMo 产品未激活 JSON，提取 message 与 request_id")]
+    public void ParseProviderError_MiMoNotActivated_Extracts()
+    {
+        var raw = "{\"error\":{\"message\":\"The product is not activated, please confirm that you have activated products and try again after activation.\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_parameter_error\"},\"request_id\":\"10d15c14-bee2-920a-9c0a-c8f9ff577f58\"}";
+
+        var err = ChatErrorHelper.ParseProviderError(raw);
+
+        Assert.Contains("not activated", err.Message);
+        Assert.Equal("invalid_parameter_error", err.Code);
+        Assert.Equal("invalid_request_error", err.Type);
+        Assert.Equal("10d15c14-bee2-920a-9c0a-c8f9ff577f58", err.RequestId);
+        Assert.Equal(ChatErrorCategory.NotActivated, ChatErrorHelper.ClassifyCategory(err));
+    }
+
+    [Fact]
+    [DisplayName("解析 DashScope 顶层 code/message")]
+    public void ParseProviderError_DashScopeTopLevel_Extracts()
+    {
+        var raw = "{\"code\":\"InvalidApiKey\",\"message\":\"Invalid API-key provided.\",\"request_id\":\"abc-123\"}";
+
+        var err = ChatErrorHelper.ParseProviderError(raw);
+
+        Assert.Equal("Invalid API-key provided.", err.Message);
+        Assert.Equal("InvalidApiKey", err.Code);
+        Assert.Equal("abc-123", err.RequestId);
+        Assert.Equal(ChatErrorCategory.Auth, ChatErrorHelper.ClassifyCategory(err));
+    }
+
+    [Fact]
+    [DisplayName("解析带客户端前缀的流式错误文本")]
+    public void ParseProviderError_ClientPrefix_Cleaned()
+    {
+        var err = ChatErrorHelper.ParseProviderError("[Anthropic] 流式错误 rate limit exceeded, please retry later");
+
+        Assert.Equal("rate limit exceeded, please retry later", err.Message);
+        Assert.Equal(ChatErrorCategory.RateLimit, ChatErrorHelper.ClassifyCategory(err));
+    }
+
+    [Fact]
+    [DisplayName("非 JSON 错误文本保持可读原文")]
+    public void ParseProviderError_PlainText_Kept()
+    {
+        var err = ChatErrorHelper.ParseProviderError("Error code: 400 - bad request");
+
+        Assert.Equal("bad request", err.Message);
+        Assert.Equal(ChatErrorCategory.InvalidRequest, ChatErrorHelper.ClassifyCategory(err));
+    }
+
+    [Theory]
+    [DisplayName("主流服务商报错归类")]
+    [InlineData("{\"error\":{\"message\":\"Insufficient balance, please recharge your account.\"}}", ChatErrorCategory.Quota)]
+    [InlineData("{\"error\":{\"message\":\"invalid api key provided\"}}", ChatErrorCategory.Auth)]
+    [InlineData("{\"error\":{\"message\":\"You exceeded your current quota\"}}", ChatErrorCategory.Quota)]
+    [InlineData("{\"error\":{\"message\":\"content_policy_violation\"}}", ChatErrorCategory.ContentPolicy)]
+    [InlineData("{\"error\":{\"message\":\"The model `gpt-x` does not exist\"}}", ChatErrorCategory.ModelNotFound)]
+    [InlineData("{\"error\":{\"message\":\"upstream request timeout\"}}", ChatErrorCategory.Timeout)]
+    [InlineData("{\"error\":{\"message\":\"internal server error\"}}", ChatErrorCategory.ServerError)]
+    [InlineData("{\"error\":{\"message\":\"too many requests\",\"code\":\"429\"}}", ChatErrorCategory.RateLimit)]
+    public void ParseProviderError_Categories_Mapped(String raw, ChatErrorCategory expected)
+    {
+        var err = ChatErrorHelper.ParseProviderError(raw);
+
+        Assert.Equal(expected, ChatErrorHelper.ClassifyCategory(err));
+    }
+
+    #endregion
 }
