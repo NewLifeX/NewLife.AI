@@ -111,9 +111,13 @@ public partial class ModelConfig : Entity<ModelConfig>, IModelConfig
                         entity.SupportFunction = model.Capabilities.SupportFunction;
                         entity.SupportVision = model.Capabilities.SupportVision;
                         entity.SupportAudio = model.Capabilities.SupportAudio;
+                        entity.SupportSpeech = model.Capabilities.SupportSpeech;
                         entity.SupportImage = model.Capabilities.SupportImage;
                         entity.SupportVideo = model.Capabilities.SupportVideo;
+                        entity.SupportEmbedding = model.Capabilities.SupportEmbedding;
+                        entity.SupportRerank = model.Capabilities.SupportRerank;
                         entity.ReasoningEfforts = model.Capabilities.ReasoningEfforts;
+                        if (model.Capabilities.ContextLength > 0) entity.ContextLength = model.Capabilities.ContextLength;
                     }
                 }
 
