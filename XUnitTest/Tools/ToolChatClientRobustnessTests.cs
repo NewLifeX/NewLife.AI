@@ -239,4 +239,32 @@ public class ToolChatClientRobustnessTests
         Assert.Equal(3, inner.Requests.Count);
         Assert.Equal(3, provider.Calls.Count);
     }
+
+    [Fact]
+    [DisplayName("发送前修复孤儿 tool 消息：内层客户端收到的消息不含无主 tool 结果")]
+    public async Task OrphanToolMessage_RepairedBeforeInnerCall()
+    {
+        var provider = new MultiToolProvider();
+        var inner = new FakeInnerClient();
+
+        var final = new ChatResponse { Object = "chat.completion" };
+        final.Add("最终回答", null, FinishReason.Stop);
+        inner.EnqueueResponse(final);
+
+        using var client = new ToolChatClient(inner, provider);
+
+        await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "test",
+            Messages =
+            [
+                new ChatMessage { Role = "user", Content = "第一问" },
+                new ChatMessage { Role = "tool", ToolCallId = "orphan", Content = "无主结果" },
+                new ChatMessage { Role = "user", Content = "第二问" },
+            ],
+        });
+
+        Assert.Single(inner.Requests);
+        Assert.DoesNotContain(inner.Requests[0].Messages, m => String.Equals(m.Role, "tool", StringComparison.OrdinalIgnoreCase));
+    }
 }

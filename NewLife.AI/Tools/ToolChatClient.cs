@@ -148,6 +148,8 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             // 并行工具执行后当前上下文可能残留已结束的工具 span，每轮调用内层模型前重新挂载 loop span
             if (span != null) DefaultSpan.Current = span;
 
+            // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
+            RepairWorkMessages(workMessages);
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
 
             // 累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）
@@ -255,6 +257,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             // 兜底调用前同样重挂 loop span（并行工具执行后当前上下文可能残留已结束的工具 span）
             if (span != null) DefaultSpan.Current = span;
 
+            RepairWorkMessages(workMessages);
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
             accumulatedUsage = AccumulateUsage(accumulatedUsage, response.Usage, workMessages);
         }
@@ -340,6 +343,8 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             // 每轮发起内层模型流式调用前重新挂载，使各轮 ai:Streaming:{model} 都正确成为 ai:tool:loop 的子级
             if (span != null) DefaultSpan.Current = span;
 
+            // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
+            RepairWorkMessages(workMessages);
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(ChatRequest.Create(workMessages, workOptions, stream: true), cancellationToken).ConfigureAwait(false))
             {
                 // 轮次内合并 chunk Usage（各协议差异由 MergeChunkUsage 虚拟方法处理）
@@ -791,6 +796,16 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             });
             _consecutiveFailureRounds = 0;
         }
+    }
+
+    /// <summary>发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对。宿主压缩/硬截断可能拆散配对，
+    /// 产生孤儿 tool 消息导致上游校验失败（腾讯云 MaaS 直接 400）。仅丢弃协议上不合法的片段，合法历史不动</summary>
+    /// <param name="workMessages">待发送的工作消息列表（就地修改）</param>
+    private void RepairWorkMessages(List<ChatMessage> workMessages)
+    {
+        var repair = ToolMessageHelper.RepairToolPairs(workMessages);
+        if (repair.Changed)
+            WriteLog("Repaired invalid tool message pairs before the LLM call: {0}", repair);
     }
 
     /// <summary>上下文窗口预算检查（Token 守卫）。工具结果逐轮累积进消息列表，超限时优先折叠早期已消费
