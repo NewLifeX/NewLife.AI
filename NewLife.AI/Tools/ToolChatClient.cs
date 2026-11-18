@@ -216,7 +216,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 if (tc.Function == null) continue;
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
-                CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys);
+                CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iterations + 1);
             }
 
             // 连续失败检测：整轮所有工具均失败时递增，任一成功则归零。达到升级阈值时注入警告消息
@@ -536,7 +536,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 if (tc.Function == null) continue;
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
-                var evt = CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys);
+                var evt = CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iteration + 1);
                 if (evt != null)
                     yield return new ChatResponse { ToolCallEvents = [evt] };
             }
@@ -590,10 +590,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <param name="toolResult">工具执行结果</param>
     /// <param name="toolResults">本轮工具结果表（按工具名）</param>
     /// <param name="roundSummaries">本轮工具调用摘要</param>
+    /// <param name="sessionDedupKeys">请求级跨轮去重键集合</param>
+    /// <param name="round">当前 LLM 轮次（从 1 开始），随事件传给上层用于历史回放</param>
     /// <returns>流式需产出的事件数据；无 LLM 受众占位等场景调用方无需 yield 时返回 null 由调用方决定</returns>
     private ToolCallEventInfo? CollectToolResult(List<ChatMessage> workMessages, Dictionary<String, IToolResult> dedupCache,
         ToolCall tc, IToolResult toolResult, Dictionary<String, IToolResult> toolResults, List<ToolCallSummary> roundSummaries,
-        HashSet<String> sessionDedupKeys)
+        HashSet<String> sessionDedupKeys, Int32 round)
     {
         var name = tc.Function!.Name;
 
@@ -638,7 +640,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         var eventType = toolResult.IsError ? "error" : "done";
         // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
         // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
-        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, TruncateResult(llmContent));
+        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, TruncateResult(llmContent), round);
     }
 
     /// <summary>累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）。

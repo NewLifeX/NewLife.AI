@@ -106,10 +106,12 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
     [Description("重排序模型。CrossEncoder 二次精排场景调用的模型编码（ModelConfig.Code）；为空时跳过重排序步骤，直接使用 BM25+向量融合分")]
     public String RerankModel { get; set; } = "";
 
-    /// <summary>上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认20。不限制对话总轮数</summary>
+    /// <summary>上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数</summary>
+    /// <remarks>窗口过小会让请求前缀每轮从头部变化，导致供应商前缀缓存（如 DeepSeek 上下文缓存）无法命中；
+    /// 默认提高到 40 轮，超出窗口的更早历史仍由压缩/TokenBudgetFilter 兜底。</remarks>
     [Category("对话行为")]
-    [Description("上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认20。不限制对话总轮数，早期历史由滑动窗口自然淡出，成本由 TokenBudgetFilter 兜底")]
-    public Int32 DefaultContextRounds { get; set; } = 20;
+    [Description("上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数，早期历史由滑动窗口自然淡出，成本由 TokenBudgetFilter 兜底")]
+    public Int32 DefaultContextRounds { get; set; } = 40;
 
     /// <summary>后台继续生成。浏览器关闭后模型继续生成</summary>
     [Category("对话行为")]

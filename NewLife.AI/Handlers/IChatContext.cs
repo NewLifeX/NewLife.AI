@@ -56,13 +56,14 @@ public interface IChatContext : IExtend
     /// <summary>对话上下文消息列表。事前处理器可追加/修改/截断；核心处理器据此发起模型调用</summary>
     IList<ChatMessage> ContextMessages { get; set; }
 
-    /// <summary>待注入 system 消息的有序文本片段列表（中段）。各处理器在 OnBefore 阶段调用 Add 追加内容，
-    /// <c>MessageFlow</c> 在所有 OnBefore 完成后统一将片段以 <c>"\n\n"</c> 拼接并追加到 system 消息末尾。
-    /// 适合注入：技能提示、工具激活提示、用户记忆、知识图谱等持久化上下文（与最新用户意图无关的稳定信息）</summary>
+    /// <summary>待注入的动态上下文片段列表（中段）。各处理器在 OnBefore 阶段调用 Add 追加内容，
+    /// <c>MessageFlow</c> 在所有 OnBefore 完成后统一将片段以 <c>"\n\n"</c> 拼接，注入请求末尾（当前 user 消息之后），
+    /// 避免破坏首条 system 消息的稳定前缀缓存。
+    /// 适合注入：技能提示、工具激活提示、用户记忆、知识图谱等上下文</summary>
     IList<String> SystemSegments { get; }
 
-    /// <summary>注入 system 消息末段的有序文本片段列表（末段）。在 <see cref="SystemSegments"/> 之后追加，
-    /// 紧贴 user 消息以获得最优 LLM 注意力分配。
+    /// <summary>待注入的动态上下文片段列表（末段）。在 <see cref="SystemSegments"/> 之后拼接，与中段一起注入请求末尾，
+    /// 紧贴当前 user 消息以获得最优 LLM 注意力分配。
     /// 适合注入：本轮 RAG 检索结果、痛觉信号等与当前用户意图高度相关的即时上下文</summary>
     IList<String> TailSegments { get; }
 

@@ -1,4 +1,5 @@
 ﻿using System.Runtime.Serialization;
+using System.Text;
 using NewLife.AI.Models;
 using NewLife.Serialization;
 
@@ -259,7 +260,7 @@ public class AnthropicRequest : IChatRequest
             if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
             {
                 // 多条 system 消息合并（调用方可能分段注入），避免静默覆盖
-                var text = msg.Content?.ToString();
+                var text = GetText(msg);
                 if (!String.IsNullOrEmpty(text))
                     result.System = String.IsNullOrEmpty(result.System) ? text : result.System + "\n\n" + text;
                 continue;
@@ -309,7 +310,7 @@ public class AnthropicRequest : IChatRequest
                     {
                         ["type"] = "tool_result",
                         ["tool_use_id"] = msg.ToolCallId,
-                        ["content"] = msg.Content?.ToString() ?? "",
+                        ["content"] = GetText(msg) ?? "",
                     }
                 };
             }
@@ -317,8 +318,9 @@ public class AnthropicRequest : IChatRequest
             {
                 // assistant 工具调用 → tool_use 内容块（思考块位于 text 之前，保持官方块顺序）
                 contentBlocks ??= [];
-                if (msg.Content != null)
-                    contentBlocks.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = msg.Content.ToString()! });
+                var assistantText = GetText(msg);
+                if (!assistantText.IsNullOrEmpty())
+                    contentBlocks.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = assistantText! });
                 foreach (var tc in msg.ToolCalls)
                 {
                     Object input = tc.Function?.Arguments != null
@@ -339,18 +341,16 @@ public class AnthropicRequest : IChatRequest
                 // 普通文本消息；含思考块时使用内容块数组（thinking + text）
                 if (contentBlocks != null)
                 {
-                    if (msg.Content != null)
-                        contentBlocks.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = msg.Content.ToString()! });
+                    var text = GetText(msg);
+                    if (!text.IsNullOrEmpty())
+                        contentBlocks.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = text! });
                     am.Content = contentBlocks;
                 }
                 else
                 {
-                    // 多模态图片输入：Anthropic 通过 image 内容块接收 base64 / URL 图片
-                    var imageBlocks = BuildImageBlocks(msg);
-                    if (imageBlocks != null)
-                        am.Content = imageBlocks;
-                    else
-                        am.Content = msg.Content;
+                    // 类型化内容优先：保留 cache_control 标记与多模态图片
+                    var content = BuildContentBlocks(msg);
+                    am.Content = content != null ? content : GetText(msg);
                 }
             }
 
@@ -378,25 +378,27 @@ public class AnthropicRequest : IChatRequest
         return result;
     }
 
-    /// <summary>构建 Anthropic 图片内容块。Contents 中含图片时返回 [text? + image] 块列表，否则返回 null</summary>
+    /// <summary>构建 Anthropic 内容块。Contents 中同时支持 text（含 cache_control）与 image，无内容时返回 null</summary>
     /// <param name="msg">待转换消息</param>
-    /// <returns>内容块列表，无图片时返回 null</returns>
-    private static List<Object>? BuildImageBlocks(ChatMessage msg)
+    /// <returns>内容块列表；Contents 为空时返回 null</returns>
+    private static List<Object>? BuildContentBlocks(ChatMessage msg)
     {
         if (msg.Contents is not { Count: > 0 }) return null;
 
         var blocks = new List<Object>();
-        var hasImage = false;
         foreach (var item in msg.Contents)
         {
             if (item is TextContent text)
             {
-                if (!String.IsNullOrEmpty(text.Text))
-                    blocks.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = text.Text });
+                if (String.IsNullOrEmpty(text.Text)) continue;
+
+                var block = new Dictionary<String, Object> { ["type"] = "text", ["text"] = text.Text };
+                if (!text.CacheControl.IsNullOrEmpty())
+                    block["cache_control"] = new Dictionary<String, Object> { ["type"] = text.CacheControl! };
+                blocks.Add(block);
             }
             else if (item is ImageContent img)
             {
-                hasImage = true;
                 var data = img.Data;
                 var b64 = data is { Length: > 0 } ? Convert.ToBase64String(data) : AIContentHelper.ParseDataUri(img.Uri);
                 if (b64 != null)
@@ -426,7 +428,27 @@ public class AnthropicRequest : IChatRequest
                 }
             }
         }
-        return hasImage ? blocks : null;
+        return blocks.Count > 0 ? blocks : null;
+    }
+
+    /// <summary>读取消息纯文本。优先 Content；为空时拼接 Contents 中的文本块，避免只读 Content 导致文本丢失</summary>
+    /// <param name="msg">待转换消息</param>
+    /// <returns>纯文本；无文本时返回 null</returns>
+    private static String? GetText(ChatMessage msg)
+    {
+        if (msg.Content is String content) return content;
+        if (msg.Content != null) return msg.Content.ToString();
+
+        if (msg.Contents is not { Count: > 0 }) return null;
+
+        var sb = new StringBuilder();
+        foreach (var item in msg.Contents)
+        {
+            if (item is not TextContent text || String.IsNullOrEmpty(text.Text)) continue;
+            if (sb.Length > 0) sb.Append('\n');
+            sb.Append(text.Text);
+        }
+        return sb.Length > 0 ? sb.ToString() : null;
     }
 
     /// <summary>转换为内部统一的 ChatRequest。从内容块数组恢复 tool_use/thinking/tool_result/redacted_thinking（与 FromChatRequest 对称）</summary>

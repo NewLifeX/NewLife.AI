@@ -64,6 +64,50 @@ public class AnthropicRequestTests
     }
 
     [Fact]
+    [DisplayName("FromChatRequest—system 文本仅存于 Contents 时仍保留")]
+    public void FromChatRequest_SystemTextInContents_Preserved()
+    {
+        var request = new ChatRequest { Model = "claude-sonnet-4-6" };
+        request.Messages.Add(new ChatMessage
+        {
+            Role = "system",
+            Contents = [new TextContent("系统规则")],
+        });
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "你好" });
+
+        var result = AnthropicRequest.FromChatRequest(request);
+
+        // ApplyCacheControl 只保留 Contents 时，system 文本不能丢
+        Assert.Equal("系统规则", result.System);
+    }
+
+    [Fact]
+    [DisplayName("FromChatRequest—user 文本块保留 cache_control")]
+    public void FromChatRequest_UserCacheControl_EmitsCacheControl()
+    {
+        var request = new ChatRequest { Model = "claude-sonnet-4-6" };
+        request.Messages.Add(new ChatMessage
+        {
+            Role = "user",
+            Contents = [new TextContent("当前问题") { CacheControl = "ephemeral" }, new TextContent("动态上下文")],
+        });
+
+        var result = AnthropicRequest.FromChatRequest(request);
+
+        var content = Assert.IsAssignableFrom<IList<Object>>(result.Messages![0].Content);
+        Assert.Equal(2, content.Count);
+
+        var first = Assert.IsAssignableFrom<IDictionary<String, Object>>(content[0]);
+        Assert.Equal("当前问题", first["text"] as String);
+        var cacheControl = Assert.IsAssignableFrom<IDictionary<String, Object>>(first["cache_control"]);
+        Assert.Equal("ephemeral", cacheControl["type"] as String);
+
+        var second = Assert.IsAssignableFrom<IDictionary<String, Object>>(content[1]);
+        Assert.Equal("动态上下文", second["text"] as String);
+        Assert.False(second.ContainsKey("cache_control"));
+    }
+
+    [Fact]
     [DisplayName("FromChatRequest—ImageContent 转换为 image 内容块")]
     public void FromChatRequest_ImageContent_BuildsImageBlock()
     {

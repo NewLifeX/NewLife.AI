@@ -41,20 +41,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             {
                 // 提取最终 system 消息全文：与 FlushSystemSegments 逻辑对齐，
                 // 拼接 ContextMessages[首个system] + SystemSegments + TailSegments，完整还原发给 LLM 的内容
-                var systemContent = context.ContextMessages.FirstOrDefault(m => m.Role == "system")?.Content as String;
-                var hasMiddle = context.SystemSegments.Count > 0;
-                var hasTail = context.TailSegments.Count > 0;
-                if (hasMiddle || hasTail)
-                {
-                    var parts = new List<String>(context.SystemSegments.Count + context.TailSegments.Count);
-                    foreach (var s in context.SystemSegments)
-                        parts.Add(s);
-                    foreach (var s in context.TailSegments)
-                        parts.Add(s);
-                    var extra = String.Join("\n\n", parts);
-                    systemContent = systemContent.IsNullOrEmpty() ? extra : systemContent + "\n\n" + extra;
-                }
-                userMessage.ThinkingContent = systemContent;
+                userMessage.ThinkingContent = BuildSystemSnapshot(context);
                 // Before 阶段 AvailableToolNames 尚未填充（由 BuildPipelineClient 在 Core 阶段填充），
                 // 此处保存用户 @引用的工具（SelectedTools），After 阶段再覆盖为实际注入 LLM 的工具
                 if (context.SelectedTools.Count > 0)
@@ -131,7 +118,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             // 用户消息
             if (context.UserMessage is DbChatMessage userMessage)
             {
-                userMessage.ThinkingContent = context.ContextMessages?.FirstOrDefault(m => m.Role == "system")?.Content as String;
+                userMessage.ThinkingContent = BuildSystemSnapshot(context);
                 userMessage.ToolNames = context.AvailableToolNames?.Join();
                 userMessage.Update();
             }
@@ -158,6 +145,24 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>构建本轮 system 上下文快照。首条 system（稳定头）+ SystemSegments/TailSegments（动态段），用于调试与重生成一致性</summary>
+    /// <param name="context">对话上下文</param>
+    /// <returns>完整 system 上下文文本</returns>
+    private static String? BuildSystemSnapshot(IChatContext context)
+    {
+        var systemContent = context.ContextMessages?.FirstOrDefault(m => m.Role == "system")?.Content as String;
+        if (context.SystemSegments.Count == 0 && context.TailSegments.Count == 0) return systemContent;
+
+        var parts = new List<String>(context.SystemSegments.Count + context.TailSegments.Count);
+        foreach (var s in context.SystemSegments)
+            parts.Add(s);
+        foreach (var s in context.TailSegments)
+            parts.Add(s);
+
+        var extra = String.Join("\n\n", parts);
+        return systemContent.IsNullOrEmpty() ? extra : systemContent + "\n\n" + extra;
     }
 
     /// <summary>将用量统计写入 AI 回复消息实体（不保存）</summary>
