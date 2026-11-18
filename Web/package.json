@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test",
+    "test:e2e": "pwsh -NoProfile -ExecutionPolicy Bypass -File e2e/run.ps1",
     "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
