@@ -129,6 +129,7 @@ public sealed class ToolCallResultMessage : AgentMessage
     public override ChatMessage? ToChatMessage() => new()
     {
         Role = "tool",
+        ToolCallId = CallId,
         Name = ToolName,
         Content = Result,
     };
@@ -148,7 +149,21 @@ public static class AgentMessageHelper
         foreach (var m in messages)
         {
             var cm = m.ToChatMessage();
-            if (cm != null) result.Add(cm);
+            if (cm == null) continue;
+
+            // 连续的工具调用消息来自同一次 assistant 响应（ConversableAgent 每个 tool_call 产出一条），
+            // 合并成一条带多个 tool_calls 的 assistant，tool 结果才能紧跟其后完成配对
+            var last = result.Count > 0 ? result[result.Count - 1] : null;
+            if (last != null && cm.Role.EqualIgnoreCase("assistant") && cm.ToolCalls is { Count: > 0 }
+                && last.Role.EqualIgnoreCase("assistant") && last.ToolCalls is { Count: > 0 })
+            {
+                var calls = new List<ToolCall>(last.ToolCalls);
+                calls.AddRange(cm.ToolCalls);
+                last.ToolCalls = calls;
+                continue;
+            }
+
+            result.Add(cm);
         }
         return result;
     }

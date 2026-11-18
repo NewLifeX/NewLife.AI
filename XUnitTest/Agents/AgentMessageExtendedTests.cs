@@ -165,6 +165,17 @@ public class AgentMessageExtendedTests
         Assert.Equal("[\"result1\",\"result2\"]", cm.Content);
     }
 
+    [Fact]
+    [DisplayName("ToolCallResultMessage—ToChatMessage 回传 ToolCallId")]
+    public void ToolCallResultMessage_ToChatMessage_CarriesToolCallId()
+    {
+        var msg = new ToolCallResultMessage { ToolName = "search", Result = "ok", CallId = "call_1" };
+
+        var cm = msg.ToChatMessage()!;
+
+        Assert.Equal("call_1", cm.ToolCallId);
+    }
+
     // ── AgentMessageHelper ─────────────────────────────────────────────────
 
     [Fact]
@@ -220,5 +231,29 @@ public class AgentMessageExtendedTests
         Assert.Equal("user", result[1].Role);
         Assert.Equal("assistant", result[2].Role);
         Assert.Equal("tool", result[3].Role);
+    }
+
+    [Fact]
+    [DisplayName("AgentMessageHelper—连续工具调用合并为一条 assistant 且工具结果带 id")]
+    public void AgentMessageHelper_ConsecutiveToolCalls_MergedForPairing()
+    {
+        var messages = new List<AgentMessage>
+        {
+            new TextMessage { Content = "查两个城市天气", Role = "user" },
+            new ToolCallMessage { ToolName = "weather", Arguments = "{\"city\":\"北京\"}", CallId = "c1" },
+            new ToolCallMessage { ToolName = "weather", Arguments = "{\"city\":\"上海\"}", CallId = "c2" },
+            new ToolCallResultMessage { ToolName = "weather", Result = "晴", CallId = "c1" },
+            new ToolCallResultMessage { ToolName = "weather", Result = "雨", CallId = "c2" },
+        };
+
+        var result = AgentMessageHelper.ToChatMessages(messages);
+
+        Assert.Equal(4, result.Count);
+        Assert.Equal("user", result[0].Role);
+        Assert.Equal("assistant", result[1].Role);
+        Assert.Equal(2, result[1].ToolCalls!.Count);
+        Assert.Equal("tool", result[2].Role);
+        Assert.Equal("c1", result[2].ToolCallId);
+        Assert.Equal("c2", result[3].ToolCallId);
     }
 }
