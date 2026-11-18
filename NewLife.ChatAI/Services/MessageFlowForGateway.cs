@@ -105,7 +105,7 @@ public class MessageFlowForGateway : MessageFlow
 
         var content = flow.ContentBuilder.ToString();
         var thinking = flow.ThinkingBuilder.ToString();
-        var result = new ChatResponse { Model = modelConfig.Code, Usage = flow.Usage };
+        var result = new ChatResponse { Model = modelConfig.Code, Created = DateTimeOffset.UtcNow, Usage = flow.Usage };
 
         // 工具回合：透传 LLM 返回的 tool_calls，finish_reason 用 tool_calls（不再硬编码 Stop 丢弃工具调用）
         var isToolRound = flow.ToolCalls.Count > 0;

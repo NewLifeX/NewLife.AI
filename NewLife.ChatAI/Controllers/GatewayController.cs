@@ -10,6 +10,7 @@ using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Embedding;
 using NewLife.AI.Models;
 using NewLife.ChatAI.Filters;
+using NewLife.ChatAI.Models;
 
 namespace NewLife.ChatAI.Controllers;
 
@@ -52,13 +53,14 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         [FromQuery(Name = "support_rerank")] Boolean? supportRerank,
         CancellationToken cancellationToken)
     {
-        // 认证：Authorization 头为正式认证（无效则拒绝），key 查询参数为可选补充
-        var hasAuthHeader = !String.IsNullOrWhiteSpace(Request.Headers.Authorization);
+        // 认证：Authorization 头或 x-api-key 头均为正式认证（无效则拒绝），key 查询参数为可选补充
+        var authKey = GetAuthKey();
+        var hasAuthHeader = !String.IsNullOrWhiteSpace(authKey);
         AppKey? appKey = null;
 
         if (hasAuthHeader)
         {
-            appKey = gatewayService.ValidateAppKey(Request.Headers.Authorization);
+            appKey = gatewayService.ValidateAppKey(authKey);
             if (appKey == null)
                 return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
         }
@@ -331,12 +333,19 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         var (forbid, config) = ValidateAndResolve(request.Model);
         if (forbid != null) return forbid;
 
-        // input 支持字符串或字符串数组两种形式（反序列化后为 String 或 JsonElement）
+        // input 支持字符串或字符串数组两种形式。System.Text.Json 绑定到 Object 时统一为 JsonElement
         IList<String> inputs;
         if (request.Input is String s)
             inputs = [s];
-        else if (request.Input is JsonElement je && je.ValueKind == JsonValueKind.Array)
-            inputs = je.EnumerateArray().Select(e => e.GetString() ?? "").ToList();
+        else if (request.Input is JsonElement je)
+        {
+            if (je.ValueKind == JsonValueKind.String)
+                inputs = [je.GetString() ?? ""];
+            else if (je.ValueKind == JsonValueKind.Array)
+                inputs = je.EnumerateArray().Select(e => e.GetString() ?? "").ToList();
+            else
+                return BadRequest(new { code = "INVALID_REQUEST", message = L.T("input cannot be empty") });
+        }
         else
             return BadRequest(new { code = "INVALID_REQUEST", message = L.T("input cannot be empty") });
 
@@ -416,7 +425,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     [SnakeCaseBody]
     public async Task<IActionResult> ImageGenerationsAsync([FromBody] IDictionary<String, Object> body, CancellationToken cancellationToken)
     {
-        var appKey = gatewayService.ValidateAppKey(Request.Headers.Authorization);
+        var appKey = gatewayService.ValidateAppKey(GetAuthKey());
         if (appKey == null)
             return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
 
@@ -481,7 +490,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> ImageEditsAsync(CancellationToken cancellationToken)
     {
-        var appKey = gatewayService.ValidateAppKey(Request.Headers.Authorization);
+        var appKey = gatewayService.ValidateAppKey(GetAuthKey());
         if (appKey == null)
             return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
 
@@ -545,9 +554,14 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="cancellationToken">取消令牌</param>
     [HttpPost("v1/embeddings")]
     [SnakeCaseBody]
-    public async Task<IActionResult> EmbeddingsAsync([FromBody] EmbeddingRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> EmbeddingsAsync([FromBody] GatewayEmbeddingRequest request, CancellationToken cancellationToken)
     {
         if (request == null) return BadRequest(new { code = "INVALID_REQUEST", message = L.T("Request body cannot be empty") });
+
+        // input 支持字符串或字符串数组（OpenAI 协议两种都要接受）
+        var inputs = request.GetInputs();
+        if (inputs == null || inputs.Count == 0)
+            return BadRequest(new { code = "INVALID_REQUEST", message = L.T("input cannot be empty") });
 
         var (forbid, config) = ValidateAndResolve(request.Model);
         if (forbid != null) return forbid;
@@ -558,8 +572,35 @@ public class GatewayController(GatewayService gatewayService, ModelService model
             if (!config!.SupportEmbedding || client is not IEmbeddingClient ec)
                 return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support embeddings", request.Model) });
 
-            var resp = await ec.GenerateAsync(request, cancellationToken).ConfigureAwait(false);
-            return Ok(resp);
+            var resp = await ec.GenerateAsync(new EmbeddingRequest
+            {
+                Model = request.Model,
+                Input = inputs,
+                Dimensions = request.Dimensions,
+                EncodingFormat = request.EncodingFormat,
+                User = request.User,
+            }, cancellationToken).ConfigureAwait(false);
+
+            // 手工序列化：OpenAI 协议要求 snake_case（prompt_tokens/total_tokens），且 object 字段为必填
+            var data = resp.Data.OrderBy(e => e.Index).Select(e => new Dictionary<String, Object?>
+            {
+                ["object"] = "embedding",
+                ["index"] = e.Index,
+                ["embedding"] = e.Embedding,
+            }).ToList();
+            var usage = new Dictionary<String, Object?>
+            {
+                ["prompt_tokens"] = resp.Usage?.PromptTokens ?? 0,
+                ["total_tokens"] = resp.Usage?.TotalTokens ?? 0,
+            };
+            var result = new Dictionary<String, Object?>
+            {
+                ["object"] = "list",
+                ["data"] = data,
+                ["model"] = resp.Model ?? request.Model,
+                ["usage"] = usage,
+            };
+            return Content(JsonSerializer.Serialize(result, GatewayService.SnakeCaseOptions), "application/json");
         }
         catch (Exception ex)
         {
@@ -589,21 +630,39 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support TTS", request.Model) });
 
             var bytes = await sc.SpeechAsync(request, cancellationToken).ConfigureAwait(false);
-            var contentType = (request.ResponseFormat ?? "mp3") switch
-            {
-                "wav" => "audio/wav",
-                "opus" => "audio/opus",
-                "aac" => "audio/aac",
-                "flac" => "audio/flac",
-                "pcm" => "audio/pcm",
-                _ => "audio/mpeg",
-            };
-            return File(bytes, contentType);
+            return File(bytes, ResolveAudioContentType(bytes, request.ResponseFormat));
         }
         catch (Exception ex)
         {
             return StatusCode(502, new { code = "SPEECH_FAILED", message = ex.Message });
         }
+    }
+
+    /// <summary>根据音频字节魔数推断 Content-Type。部分服务商忽略返回格式请求（如 Qwen-TTS 固定返回 wav），以实际字节为准</summary>
+    /// <param name="bytes">音频字节流</param>
+    /// <param name="requestedFormat">请求的格式，字节无法识别时据此兜底</param>
+    /// <returns>MIME 类型</returns>
+    internal static String ResolveAudioContentType(Byte[] bytes, String? requestedFormat)
+    {
+        if (bytes is { Length: >= 4 })
+        {
+            if (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F') return "audio/wav";
+            if (bytes[0] == 'I' && bytes[1] == 'D' && bytes[2] == '3') return "audio/mpeg";
+            // MP3 帧同步头：11 位全 1
+            if (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) return "audio/mpeg";
+            if (bytes[0] == 'O' && bytes[1] == 'g' && bytes[2] == 'g' && bytes[3] == 'S') return "audio/ogg";
+            if (bytes[0] == 'f' && bytes[1] == 'L' && bytes[2] == 'a' && bytes[3] == 'C') return "audio/flac";
+        }
+
+        return (requestedFormat ?? "mp3") switch
+        {
+            "wav" => "audio/wav",
+            "opus" => "audio/opus",
+            "aac" => "audio/aac",
+            "flac" => "audio/flac",
+            "pcm" => "audio/pcm",
+            _ => "audio/mpeg",
+        };
     }
     #endregion
 
@@ -714,10 +773,15 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="cancellationToken">取消令牌</param>
     [HttpPost("v1/reranks")]
     [SnakeCaseBody]
-    public async Task<IActionResult> RerankAsync([FromBody] RerankRequest request, CancellationToken cancellationToken)
+    public async Task<IActionResult> RerankAsync([FromBody] GatewayRerankRequest request, CancellationToken cancellationToken)
     {
         if (request == null) return BadRequest(new { code = "INVALID_REQUEST", message = L.T("Request body cannot be empty") });
-        if (String.IsNullOrEmpty(request.Query)) return BadRequest(new { code = "INVALID_REQUEST", message = L.T("query cannot be empty") });
+
+        // 兼容扁平形式与 DashScope 原生形式（input.query / input.documents + parameters）
+        var query = request.Query ?? request.Input?.Query;
+        var documents = request.Documents ?? request.Input?.Documents;
+        if (String.IsNullOrEmpty(query)) return BadRequest(new { code = "INVALID_REQUEST", message = L.T("query cannot be empty") });
+        if (documents == null || documents.Count == 0) return BadRequest(new { code = "INVALID_REQUEST", message = L.T("documents cannot be empty") });
 
         var (forbid, config) = ValidateAndResolve(request.Model);
         if (forbid != null) return forbid;
@@ -728,8 +792,29 @@ public class GatewayController(GatewayService gatewayService, ModelService model
             if (!config!.SupportRerank || client is not IRerankClient rc)
                 return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support reranking", request.Model) });
 
-            var resp = await rc.RerankAsync(request, cancellationToken).ConfigureAwait(false);
-            return Ok(resp);
+            var resp = await rc.RerankAsync(new RerankRequest
+            {
+                Model = request.Model,
+                Query = query!,
+                Documents = documents,
+                TopN = request.TopN ?? request.Parameters?.TopN,
+                ReturnDocuments = request.ReturnDocuments ?? request.Parameters?.ReturnDocuments ?? true,
+            }, cancellationToken).ConfigureAwait(false);
+
+            // 按 DashScope 原生格式输出：output.results + usage.total_tokens（snake_case）
+            var results = resp.Results.Select(r => new Dictionary<String, Object?>
+            {
+                ["index"] = r.Index,
+                ["relevance_score"] = r.RelevanceScore,
+                ["document"] = r.Document == null ? null : new Dictionary<String, Object?> { ["text"] = r.Document },
+            }).ToList();
+            var result = new Dictionary<String, Object?>
+            {
+                ["request_id"] = resp.RequestId,
+                ["output"] = new Dictionary<String, Object?> { ["results"] = results },
+                ["usage"] = new Dictionary<String, Object?> { ["total_tokens"] = resp.Usage?.TotalTokens ?? 0 },
+            };
+            return Content(JsonSerializer.Serialize(result, GatewayService.SnakeCaseOptions), "application/json");
         }
         catch (Exception ex)
         {
@@ -744,7 +829,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <returns>错误响应或模型配置</returns>
     private (IActionResult? error, NewLife.ChatAI.Entity.ModelConfig? config) ValidateAndResolve(String? modelCode)
     {
-        var appKey = gatewayService.ValidateAppKey(Request.Headers.Authorization);
+        var appKey = gatewayService.ValidateAppKey(GetAuthKey());
         if (appKey == null)
             return (Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") }), null);
 
@@ -845,6 +930,8 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 }
 
                 UsageDetails? lastUsage = null;
+                // 同一流的所有块共用同一个响应 id，OpenAI 官方 SDK 要求块内 id 非空
+                var responseId = $"chatcmpl-{Guid.NewGuid():N}";
                 // 记录本轮是否发出过工具调用事件，供 ConvertEventToChunk 决定 message_done 是否输出 finish_reason
                 var hasToolCalls = false;
                 await foreach (var ev in gatewayMessageFlow.StreamGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false))
@@ -863,7 +950,10 @@ public class GatewayController(GatewayService gatewayService, ModelService model
 
                     var chunk = GatewayService.ConvertEventToChunk(ev, request.Model ?? config.Code, hasToolCalls);
                     if (chunk != null)
+                    {
+                        chunk.Id ??= responseId;
                         await WriteStreamChunkAsync(chunk, protocol, cancellationToken).ConfigureAwait(false);
+                    }
                 }
 
                 // 输出流式结束标记

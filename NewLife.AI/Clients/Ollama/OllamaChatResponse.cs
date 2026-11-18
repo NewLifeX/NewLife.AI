@@ -222,7 +222,7 @@ public class OllamaChatResponse : IChatResponse
     /// <summary>格式化 Ollama 时间戳。RFC3339 UTC 格式（如 2026-08-05T10:00:00.123Z），与 Ollama 官方响应一致</summary>
     /// <param name="time">时间</param>
     /// <returns>Ollama 格式时间字符串</returns>
-    private static String FormatTime(DateTimeOffset time) => time.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+    private static String FormatTime(DateTimeOffset time) => (time > DateTimeOffset.MinValue ? time : DateTimeOffset.UtcNow).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
 
     /// <summary>转换为通用 ChatResponse（流式 chunk）</summary>
     /// <returns>流式 chunk 响应，解析失败返回 null</returns>

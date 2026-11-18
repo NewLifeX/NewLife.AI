@@ -40,7 +40,7 @@ public class ChatCompletionResponse : IChatResponse
     DateTimeOffset IChatResponse.Created
     {
         get => Created > 0 ? Created.ToDateTimeOffset() : DateTimeOffset.UtcNow;
-        set => Created = value.ToLong();
+        set => Created = ToUnixSeconds(value);
     }
 
     /// <summary>消息选择列表。从 Choices 适配为 IList&lt;ChatChoice&gt;</summary>
@@ -179,9 +179,10 @@ public class ChatCompletionResponse : IChatResponse
     {
         var result = new ChatCompletionResponse
         {
-            Id = response.Id,
+            Id = response.Id.IsNullOrEmpty() ? $"chatcmpl-{Guid.NewGuid():N}" : response.Id,
             Object = response.Object ?? "chat.completion",
-            Created = response.Created.ToLong(),
+            // OpenAI 协议 created 为 Unix 秒；内部 ChatResponse 可能未赋值，此时用当前时间兜底
+            Created = ToUnixSeconds(response.Created > DateTimeOffset.MinValue ? response.Created : DateTimeOffset.UtcNow),
             Model = response.Model,
         };
 
@@ -213,9 +214,10 @@ public class ChatCompletionResponse : IChatResponse
     {
         var result = new ChatCompletionResponse
         {
-            Id = chunk.Id,
+            // 官方 SDK 要求块内 id 非空；调用方应为同一流的所有块设置相同 id
+            Id = chunk.Id.IsNullOrEmpty() ? $"chatcmpl-{Guid.NewGuid():N}" : chunk.Id,
             Object = "chat.completion.chunk",
-            Created = chunk.Created.ToLong(),
+            Created = ToUnixSeconds(chunk.Created > DateTimeOffset.MinValue ? chunk.Created : DateTimeOffset.UtcNow),
             Model = chunk.Model,
         };
 
@@ -239,6 +241,14 @@ public class ChatCompletionResponse : IChatResponse
 
         return result;
     }
+
+    /// <summary>Unix 纪元。net45 无 DateTimeOffset.ToUnixTimeSeconds，统一手动换算</summary>
+    private static readonly DateTimeOffset _unixEpoch = new(1970, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>DateTimeOffset 转 Unix 秒</summary>
+    /// <param name="time">时间</param>
+    /// <returns>Unix 秒</returns>
+    private static Int64 ToUnixSeconds(DateTimeOffset time) => (Int64)(time.ToUniversalTime() - _unixEpoch).TotalSeconds;
     #endregion
 }
 

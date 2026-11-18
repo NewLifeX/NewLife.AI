@@ -30,10 +30,11 @@ public partial class DashScopeChatClient
 
         var format = request.ResponseFormat switch
         {
-            "mp3" => "mp3",
+            // OpenAI 协议默认 mp3；DashScope 原生默认 wav，这里统一按协议默认，避免网关 Content-Type 与实际字节不一致
+            "mp3" or null => "mp3",
             "opus" => "opus",
             "pcm" => "pcm",
-            "wav" or null => "wav",
+            "wav" => "wav",
             var f => f,
         };
 
