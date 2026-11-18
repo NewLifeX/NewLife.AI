@@ -609,6 +609,74 @@ public class OllamaIntegrationTests
 
     #endregion
 
+    #region 多模态（图片输入）
+
+    /// <summary>64x64 PNG 测试图：红底白方块。内联 base64，避免集成测试依赖外网</summary>
+    private const String TestImageBase64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAADRSURBVHhe7ZChDQBRFIP+/kvfLYBBPVGaYFAN73vvW6YAJJcoAMklCkByiQKQXKIAJJcoAMklCkByiQKQVFyPPgkKQFJxPfokKABJxfXok6AAJBXXo0+CApBUXI8+CQpAUnE9+iQoAEnF9eiToAAkFdejT4ICkFRcjz4JCkBScT36JCgAScX16JOgACQV16NPggKQVFyPPgkKQFJxPfokKABJxfXok6AAJBXXo0+CApBcogAklygAySUKQHKJApBcogAklygAySUKQHKJ8QDv+wFEWtpKVqbnEgAAAABJRU5ErkJggg==";
+
+    [OllamaFact]
+    [DisplayName("视觉_轻量模型_base64图片输入被接受并返回文本")]
+    public async Task ChatAsync_Vision_Base64Image_Accepted()
+    {
+        using var client = CreateClient();
+        var request = new ChatRequest
+        {
+            Model = LightModel,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "user",
+                    Contents =
+                    [
+                        new TextContent("这张图片里有什么？请简短描述"),
+                        new ImageContent { Data = Convert.FromBase64String(TestImageBase64), MediaType = "image/png" },
+                    ],
+                },
+            ],
+            MaxTokens = 120,
+            EnableThinking = false,
+        };
+
+        var response = await client.GetResponseAsync(request);
+
+        Assert.NotNull(response);
+        Assert.False(String.IsNullOrWhiteSpace(response.Text), "图片输入应返回文本结果");
+    }
+
+    [OllamaFact]
+    [DisplayName("视觉_轻量模型_流式图片输入正常产出内容")]
+    public async Task ChatStreamAsync_Vision_Base64Image_Streams()
+    {
+        using var client = CreateClient();
+        var request = new ChatRequest
+        {
+            Model = LightModel,
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "user",
+                    Contents =
+                    [
+                        new TextContent("描述这张图片"),
+                        new ImageContent { Data = Convert.FromBase64String(TestImageBase64), MediaType = "image/png" },
+                    ],
+                },
+            ],
+            MaxTokens = 80,
+            EnableThinking = false,
+        };
+
+        var chunks = await CollectStreamAsync(client, request);
+
+        Assert.NotEmpty(chunks);
+        var text = String.Concat(chunks.Select(e => e.Text));
+        Assert.False(String.IsNullOrWhiteSpace(text), "流式图片对话应产出文本");
+    }
+
+    #endregion
+
     #region FunctionCalling（轻量模型）
 
     [OllamaFact]
