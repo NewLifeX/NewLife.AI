@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
+using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.ChatAI;
@@ -71,11 +74,34 @@ public class GatewayDomainModeTests
         Assert.Null(flow.Options.User);
     }
 
+    [Fact]
+    [DisplayName("网关非流式响应—思考内容写入 reasoning_content 而非 role")]
+    public async Task CompletionGatewayAsync_WritesThinkingToReasoningContent()
+    {
+        var flow = new ThinkingFlow(new ChatSetting());
+        var result = await flow.CompletionGatewayAsync([], NewModel(), 0, 0, null, CancellationToken.None);
+
+        var message = result.Messages![0].Message!;
+        Assert.Equal("正文", message.Content);
+        Assert.Equal("思考内容", message.ReasoningContent);
+    }
+
     #region 辅助
     private static MessageFlowForGateway NewFlow(Boolean enableUserIsolation)
         => new(null!, new ChatSetting { EnableUserIsolation = enableUserIsolation }, null, Logger.Null, null);
 
     private static ModelConfig NewModel() => new() { Code = "unit-test-model", Name = "unit-test-model" };
+
+    /// <summary>用固定正文与思考内容替代真实 LLM 调用，验证网关非流式响应组装</summary>
+    private sealed class ThinkingFlow(ChatSetting setting) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
+    {
+        protected override Task InvokeNonStreamAsync(IChatContext context, CancellationToken cancellationToken)
+        {
+            context.ContentBuilder.Append("正文");
+            context.ThinkingBuilder.Append("思考内容");
+            return Task.CompletedTask;
+        }
+    }
 
     private sealed class CoreHandler : ChatHandlerBase, IChatHandlerScope
     {

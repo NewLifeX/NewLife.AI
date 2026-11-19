@@ -116,6 +116,30 @@ public class ChatCompletionResponseTests
     }
 
     [Fact]
+    [DisplayName("JSON 反序列化—usage 顶层 cached_tokens 回退映射")]
+    public void JsonDeserialize_Usage_TopLevelCachedTokensFallback()
+    {
+        // Kimi 等国内服务商在 usage 顶层直接返回 cached_tokens，没有 prompt_tokens_details
+        var json = """
+        {
+            "choices": [{ "message": { "role": "assistant", "content": "ok" } }],
+            "usage": {
+                "prompt_tokens": 200,
+                "completion_tokens": 20,
+                "total_tokens": 220,
+                "cached_tokens": 128
+            }
+        }
+        """;
+
+        var result = json.ToJsonEntity<ChatCompletionResponse>(OpenAIChatClient.DefaultJsonOptions)!;
+
+        var unified = result.ToChatResponse().Usage!;
+        Assert.Equal(128, unified.CachedInputTokens);
+        Assert.Equal(200, unified.InputTokens);
+    }
+
+    [Fact]
     [DisplayName("Text—多模态数组内容提取 text 片段")]
     public void Text_MultimodalArray_ExtractsText()
     {

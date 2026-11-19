@@ -127,7 +127,8 @@ public class ModelFamilyTests
     [InlineData("deepseek-v4-flash-vision-exp", true, true, 1_048_576)]
     [InlineData("deepseek-v4-flash-2026-06-01", true, true, 1_048_576)]
     [InlineData("deepseek-reasoner", true, false, 1_048_576)]
-    [InlineData("deepseek-chat", false, true, 1_048_576)]
+    // deepseek-chat 为兼容别名，思考默认关闭但可显式开启，能力位应为 true
+    [InlineData("deepseek-chat", true, true, 1_048_576)]
     // 修复：deepseek-r1 旧代码推断为不思考，家族规则修正为始终思考
     [InlineData("deepseek-r1", true, false, 65_536)]
     public void CrossPlatformDeepSeek_BaseInference(String modelId, Boolean expectThinking, Boolean expectFunction, Int32 expectContext)

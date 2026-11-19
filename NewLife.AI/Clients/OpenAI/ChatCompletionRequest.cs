@@ -58,6 +58,13 @@ public class ChatCompletionRequest : IChatRequest
     /// <summary>是否启用思考模式。null=不设置，true=开启，false=关闭。仅支持的模型有效（如 Qwen3 系列、QwQ 等）</summary>
     public Boolean? EnableThinking { get; set; }
 
+    /// <summary>思考模式配置。DeepSeek 等模型使用 <c>thinking: {type: "enabled"|"disabled"}</c></summary>
+    /// <remarks>
+    /// DeepSeek 不识别 Qwen 风格的 <c>enable_thinking</c>，只认 <c>thinking</c> 对象。
+    /// 由 <see cref="FromChatRequest"/> 按模型家族自动填充，确保 DeepSeek 模型经任意 OpenAI 兼容服务商接入时都能正确开关思考。
+    /// </remarks>
+    public ChatThinking? Thinking { get; set; }
+
     /// <summary>响应格式。用于结构化输出，如 {"type":"json_schema","json_schema":{...}}。支持的服务商：DashScope、OpenAI 等</summary>
     public Object? ResponseFormat { get; set; }
 
@@ -109,6 +116,7 @@ public class ChatCompletionRequest : IChatRequest
             ToolChoice = request.ToolChoice,
             User = request.User,
             EnableThinking = request.EnableThinking,
+            Thinking = CreateThinking(request),
             ReasoningEffort = request.ReasoningEffort,
             ResponseFormat = request.ResponseFormat,
             ParallelToolCalls = request.ParallelToolCalls,
@@ -265,6 +273,7 @@ public class ChatCompletionRequest : IChatRequest
         if (request.ToolChoice != null) dic["tool_choice"] = request.ToolChoice;
         if (request.ReasoningEffort != null) dic["reasoning_effort"] = request.ReasoningEffort;
         if (request.EnableThinking != null) dic["enable_thinking"] = request.EnableThinking.Value;
+        if (request is ChatCompletionRequest { Thinking: { } thinking }) dic["thinking"] = thinking;
         if (request.ResponseFormat != null) dic["response_format"] = request.ResponseFormat;
         if (request.ParallelToolCalls != null) dic["parallel_tool_calls"] = request.ParallelToolCalls.Value;
         // OpenAI 原生生成参数：seed / logprobs / top_logprobs（Seed 走一等公民属性，Items 键名兼容旧调用方）
@@ -277,6 +286,28 @@ public class ChatCompletionRequest : IChatRequest
         dic["messages"] = messages;
 
         return dic;
+    }
+
+    /// <summary>按模型家族创建思考配置。仅 DeepSeek 系列使用 thinking 对象，其余模型沿用 enable_thinking</summary>
+    /// <param name="request">统一请求</param>
+    /// <returns>思考配置，非 DeepSeek 模型或未指定思考开关时返回 null</returns>
+    private static ChatThinking? CreateThinking(IChatRequest request)
+    {
+        if (request.EnableThinking == null || request.Model.IsNullOrEmpty()) return null;
+        if (request.Model!.IndexOf("deepseek", StringComparison.OrdinalIgnoreCase) < 0) return null;
+
+        return new ChatThinking { Type = request.EnableThinking.Value ? "enabled" : "disabled" };
+    }
+
+    /// <summary>解析 thinking 对象中的开关值</summary>
+    /// <param name="thinking">思考配置</param>
+    /// <returns>true=enabled，false=disabled，无法识别返回 null</returns>
+    private static Boolean? ParseThinking(ChatThinking? thinking)
+    {
+        if (thinking?.Type.IsNullOrEmpty() != false) return null;
+        if (thinking!.Type.EqualIgnoreCase("enabled")) return true;
+        if (thinking.Type.EqualIgnoreCase("disabled")) return false;
+        return null;
     }
 
     /// <summary>判断模型是否要求使用 max_completion_tokens 字段（OpenAI o 系列 / gpt-5 系列推理模型）。其余模型使用标准 max_tokens</summary>
@@ -411,7 +442,7 @@ public class ChatCompletionRequest : IChatRequest
             Tools = Tools,
             ToolChoice = ToolChoice,
             User = User,
-            EnableThinking = EnableThinking,
+            EnableThinking = ParseThinking(Thinking) ?? EnableThinking,
             ReasoningEffort = ReasoningEffort,
             UserId = UserId,
             ConversationId = ConversationId,
@@ -423,4 +454,11 @@ public class ChatCompletionRequest : IChatRequest
         return req;
     }
     #endregion
+}
+
+/// <summary>思考模式配置。DeepSeek 等 OpenAI 兼容平台使用 <c>thinking: {type: "enabled"|"disabled"}</c></summary>
+public class ChatThinking
+{
+    /// <summary>开关类型。enabled=开启思考，disabled=关闭思考</summary>
+    public String? Type { get; set; }
 }

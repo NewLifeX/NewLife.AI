@@ -142,6 +142,51 @@ public class ChatCompletionRequestTests
     }
 
     [Fact]
+    [DisplayName("FromChatRequest—DeepSeek 模型生成 thinking 对象并保留 enable_thinking")]
+    public void FromChatRequest_DeepSeekModel_WritesThinkingObject()
+    {
+        var request = new ChatRequest { Model = "deepseek-v4-pro", EnableThinking = true };
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "思考" });
+
+        var result = ChatCompletionRequest.FromChatRequest(request);
+
+        Assert.True(result.EnableThinking);
+        Assert.NotNull(result.Thinking);
+        Assert.Equal("enabled", result.Thinking!.Type);
+
+        using var client = new OpenAIClientBase("test-key");
+        var json = client.JsonHost.Write(result, client.JsonOptions!)!;
+        Assert.Contains("\"thinking\":{\"type\":\"enabled\"}", json);
+        Assert.Contains("\"enable_thinking\":true", json);
+    }
+
+    [Fact]
+    [DisplayName("FromChatRequest—DeepSeek 关闭思考生成 disabled")]
+    public void FromChatRequest_DeepSeekModel_DisableThinking()
+    {
+        var request = new ChatRequest { Model = "deepseek-chat", EnableThinking = false };
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "思考" });
+
+        var result = ChatCompletionRequest.FromChatRequest(request);
+
+        Assert.NotNull(result.Thinking);
+        Assert.Equal("disabled", result.Thinking!.Type);
+    }
+
+    [Fact]
+    [DisplayName("FromChatRequest—非 DeepSeek 模型不生成 thinking 对象")]
+    public void FromChatRequest_NonDeepSeekModel_NoThinkingObject()
+    {
+        var request = new ChatRequest { Model = "qwen3-max", EnableThinking = true };
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "思考" });
+
+        var result = ChatCompletionRequest.FromChatRequest(request);
+
+        Assert.True(result.EnableThinking);
+        Assert.Null(result.Thinking);
+    }
+
+    [Fact]
     [DisplayName("FromChatRequest—o3推理模型MaxTokens映射为max_completion_tokens")]
     public void FromChatRequest_O3Model_MapsToMaxCompletionTokens()
     {
@@ -234,6 +279,30 @@ public class ChatCompletionRequestTests
         Assert.Equal(original.User, restored.User);
         Assert.Equal(original.EnableThinking, restored.EnableThinking);
         Assert.Equal(2, restored.Messages.Count);
+    }
+
+    [Fact]
+    [DisplayName("ToChatRequest—thinking 对象映射回 EnableThinking")]
+    public void ToChatRequest_ThinkingObject_MapsToEnableThinking()
+    {
+        var ccr = new ChatCompletionRequest
+        {
+            Model = "deepseek-flash",
+            Thinking = new ChatThinking { Type = "enabled" },
+            Messages = [new ChatMessage { Role = "user", Content = "hi" }],
+        };
+
+        var restored = ccr.ToChatRequest();
+
+        Assert.True(restored.EnableThinking);
+
+        ccr.Thinking = new ChatThinking { Type = "disabled" };
+        Assert.False(ccr.ToChatRequest().EnableThinking);
+
+        // thinking 对象优先级高于 enable_thinking（与 DeepSeek 协议语义一致）
+        ccr.EnableThinking = false;
+        ccr.Thinking = new ChatThinking { Type = "enabled" };
+        Assert.True(ccr.ToChatRequest().EnableThinking);
     }
 
     [Fact]

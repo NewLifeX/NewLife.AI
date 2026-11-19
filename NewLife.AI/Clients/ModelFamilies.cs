@@ -150,8 +150,8 @@ public static class ModelFamilies
             R("deepseek-flash*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "low,high,max"),
             // V4 视觉版：思考 + 工具调用 + 视觉输入（deepseek-v4-flash-vision-exp 等），后规则覆盖先规则
             R("deepseek*-vision*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "low,high,max"),
-            // chat 别名：不思考，支持工具调用
-            R("deepseek-chat*", thinking: false, func: true, context: 1_048_576, efforts: "low,high,max"),
+            // chat 兼容别名：思考模式默认关闭但可显式开启（thinking: {type: enabled}），能力位必须为 true，Auto 模式才能下发开关
+            R("deepseek-chat*", thinking: true, func: true, context: 1_048_576, efforts: "low,high,max"),
             // R1：始终思考，不支持工具调用，上下文 65K
             R("deepseek-r1*", thinking: true, func: false, context: 65_536),
         ],

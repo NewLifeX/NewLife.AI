@@ -614,12 +614,42 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         return messages;
     }
 
-    /// <summary>对消息列表添加缓存标记。仅在 Anthropic 显式缓存协议下，给最后一条 user 消息的末尾文本块设置 CacheControl="ephemeral"</summary>
+    /// <summary>判断服务商协议/编码是否支持显式缓存断点（cache_control）。
+    /// Anthropic 系与阿里百炼（DashScope）支持；DeepSeek/OpenAI 及国内自动前缀缓存服务商不需要</summary>
+    /// <param name="protocol">API 协议，如 AnthropicMessages / DashScope / ChatCompletions</param>
+    /// <param name="code">服务商编码，如 DashScope / DeepSeek</param>
+    /// <returns>支持显式断点返回 true</returns>
+    internal static Boolean IsExplicitCacheProtocol(String? protocol, String? code)
+    {
+        if (!protocol.IsNullOrEmpty() &&
+            (protocol.Contains("anthropic", StringComparison.OrdinalIgnoreCase) ||
+             protocol.Contains("dashscope", StringComparison.OrdinalIgnoreCase))) return true;
+
+        return !code.IsNullOrEmpty() &&
+               (code.Contains("anthropic", StringComparison.OrdinalIgnoreCase) ||
+                code.Contains("claude", StringComparison.OrdinalIgnoreCase) ||
+                code.Contains("dashscope", StringComparison.OrdinalIgnoreCase) ||
+                code.Contains("bailian", StringComparison.OrdinalIgnoreCase) ||
+                code.Contains("aliyun", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>判断模型所属服务商是否支持显式缓存标记（在消息内容块上打 cache_control 断点）</summary>
+    /// <param name="model">模型配置</param>
+    /// <returns>支持显式断点返回 true</returns>
+    internal static Boolean SupportsExplicitCacheControl(ModelConfig? model)
+    {
+        if (model == null) return false;
+
+        var provider = model.ProviderId > 0 ? model.ProviderInfo : null;
+        return IsExplicitCacheProtocol(provider?.ApiProtocol, provider?.Code);
+    }
+
+    /// <summary>对消息列表添加缓存标记。仅在显式缓存协议下，给最后一条 user 消息的末尾文本块设置 CacheControl="ephemeral"</summary>
     /// <remarks>
-    /// <para>缓存断点放在历史末尾（当前问题）而不是首条 user：Anthropic 会缓存到断点为止，
+    /// <para>缓存断点放在历史末尾（当前问题）而不是首条 user：Anthropic/百炼会缓存到断点为止，
     /// 这样后续轮次可以复用整段历史；只标首条 user 只能复用开头一小段。</para>
-    /// <para>DeepSeek/OpenAI 等自动前缀缓存服务商不需要 cache_control；对它们注入该字段没有收益，
-    /// 反而会改变消息序列化结构，因此直接跳过。</para>
+    /// <para>DeepSeek/OpenAI/火山/腾讯等自动前缀缓存服务商不需要 cache_control；对它们注入该字段没有收益，
+    /// 反而会改变消息序列化结构，因此按服务商能力判断后跳过。</para>
     /// <para>保留原始 <see cref="ChatMessage.Content"/>：FlushSystemSegments、PersistMessageHandler 与
     /// AnthropicRequest 仍需要读取纯文本。</para>
     /// </remarks>
@@ -628,7 +658,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     internal static void ApplyCacheControl(IList<AiChatMessage> messages, ModelConfig modelConfig)
     {
         if (!modelConfig.EnablePromptCache) return;
-        if (!IsAnthropicProtocol(modelConfig)) return;
+        if (!SupportsExplicitCacheControl(modelConfig)) return;
 
         // 从后往前找最后一条 user 消息；只标一个断点，遵守 ≤4 个 cache_control 约束
         for (var i = messages.Count - 1; i >= 0; i--)
