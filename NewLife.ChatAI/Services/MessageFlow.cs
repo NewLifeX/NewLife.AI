@@ -543,10 +543,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             throw new InvalidOperationException(errMsg);
         }
 
-        var maxCount = ResolveContextRounds(flow.UserId) * 2;
-        if (beforeMessages.Count > maxCount)
-            beforeMessages = beforeMessages.Skip(beforeMessages.Count - maxCount).ToList();
-
+        // 历史已由 LoadHistoryMessages 按块对齐裁剪，这里不再二次按条数裁剪：
+        // 二次裁剪会逐条改变请求开头，与窗口对齐策略冲突，反而使这一轮的缓存前缀全部失效
         var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, beforeMessages);
         flow.ContextMessages = contextMessages;
         DefaultSpan.Current?.AppendTag(contextMessages.Join("\n"));

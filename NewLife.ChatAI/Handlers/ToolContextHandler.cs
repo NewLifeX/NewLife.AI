@@ -165,27 +165,22 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
     }
 
     #region 辅助
-    /// <summary>触发词粘滞匹配的最大文本长度。从最新消息往前累积，超过即停止，控制正则匹配开销</summary>
-    const Int32 MaxTriggerChars = 32 * 1024;
-
-    /// <summary>按角色拼接历史消息文本，用于触发词粘滞匹配</summary>
+    /// <summary>按角色拼接历史消息文本，用于触发词粘滞匹配。范围与窗口一致：
+    /// 不做条数截断，否则匹配边界会随每轮消息增删滑动，工具集随之变化又破坏前缀缓存</summary>
     /// <param name="messages">上下文消息</param>
     /// <param name="role">消息角色</param>
     /// <returns>拼接文本</returns>
     private static String BuildTriggerText(IList<NewLife.AI.Models.ChatMessage> messages, String role)
     {
         var parts = new List<String>();
-        var total = 0;
-        for (var i = messages.Count - 1; i >= 0 && total < MaxTriggerChars; i--)
+        for (var i = 0; i < messages.Count; i++)
         {
             var m = messages[i];
             if (!m.Role.EqualIgnoreCase(role)) continue;
             if (m.Content is not String text || text.Length == 0) continue;
 
             parts.Add(text);
-            total += text.Length;
         }
-        parts.Reverse();
 
         return String.Join("\n", parts);
     }
