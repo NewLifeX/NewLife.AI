@@ -8,7 +8,7 @@ namespace NewLife.AI.Tools;
 /// <para>可视化工具（show_xxx）：显式构造 ToolResult，传入 ToolContent.ForLlm + ToolContent.ForUser/Svg。</para>
 /// <para>失败场景：设置 IsError = true。</para>
 /// </remarks>
-public class ToolResult : IToolResult, IExtend
+public class ToolResult : IToolResult, IStructuredToolResult, IExtend
 {
     #region 属性
     /// <summary>内容块列表</summary>
@@ -16,6 +16,9 @@ public class ToolResult : IToolResult, IExtend
 
     /// <summary>是否失败</summary>
     public Boolean IsError { get; init; }
+
+    /// <summary>规范输出。可选；提供后模型侧优先使用 JSON，前端仍使用 User 受众内容</summary>
+    public ToolOutput? Output { get; set; }
 
     /// <summary>扩展元数据。如执行耗时、来源等</summary>
     public IDictionary<String, Object?> Items { get; } = new Dictionary<String, Object?>();
@@ -51,6 +54,15 @@ public class ToolResult : IToolResult, IExtend
     public ToolResult(String content)
     {
         Contents.Add(ToolContent.ForBoth(content));
+    }
+
+    /// <summary>设置规范输出并返回当前结果，便于链式构造</summary>
+    /// <param name="output">规范输出</param>
+    /// <returns>当前结果</returns>
+    public ToolResult WithOutput(ToolOutput output)
+    {
+        Output = output;
+        return this;
     }
     #endregion
 

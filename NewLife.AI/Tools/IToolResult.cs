@@ -13,3 +13,11 @@ public interface IToolResult
     /// <summary>是否失败。true 时 ToolChatClient 以 error 事件发出</summary>
     Boolean IsError { get; }
 }
+
+/// <summary>可选的结构化工具结果。实现后模型侧优先使用 <see cref="Output"/> 的 JSON</summary>
+/// <remarks>用独立接口而非 <see cref="IToolResult"/> 默认成员，兼容 netstandard2.0 等不支持默认接口实现的目标</remarks>
+public interface IStructuredToolResult
+{
+    /// <summary>规范输出。可选；提供后模型侧优先使用 JSON，前端仍使用 <see cref="IToolResult.Contents"/> 中的 User 内容</summary>
+    ToolOutput? Output { get; }
+}

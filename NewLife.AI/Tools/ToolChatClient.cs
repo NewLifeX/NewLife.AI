@@ -1092,6 +1092,14 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             // 工具返回 null 视为执行失败，转为错误结果避免下游 NRE
             callResult ??= ToolErrorResult("NULL_RESULT", L.T("Tool {0} returned an empty result", toolName));
 
+            // 规范输出必须通过自身 Schema；失败时按结构化错误回喂，避免模型消费脏数据
+            if (!callResult.IsError && callResult is IStructuredToolResult { Output: { } output } && !output.TryValidate(out var outputError))
+            {
+                var invalid = ToolErrorResult("INVALID_TOOL_OUTPUT", L.T("Tool {0} output did not match its schema: {1}", toolName, outputError ?? "unknown error"));
+                await FireCallbackAsync(invalid).ConfigureAwait(false);
+                return invalid;
+            }
+
             await FireCallbackAsync(callResult).ConfigureAwait(false);
             return callResult;
         }
@@ -1142,29 +1150,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <param name="result">工具结果</param>
     /// <param name="toolName">工具名称</param>
     /// <returns>LLM 受众内容或占位文本</returns>
-    private static String GetLlmContent(IToolResult result, String toolName)
-    {
-        var llmParts = result.Contents
-            .Where(c => c.Audience.HasFlag(ToolAudience.Llm))
-            .Select(c => c.Data)
-            .ToList();
-        if (llmParts.Count > 0) return String.Join("\n", llmParts);
-
-        // 无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
-        return L.T("[Rendered in the client: {0}] The result is already rendered in the user interface; do not insert image links or file paths in your reply", toolName);
-    }
+    private static String GetLlmContent(IToolResult result, String toolName) => ToolResultProjection.ProjectLlm(result, toolName);
 
     /// <summary>从 IToolResult 中提取前端用户内容</summary>
     /// <param name="result">工具结果</param>
     /// <returns>用户受众内容或 null</returns>
-    private static String? GetUserContent(IToolResult result)
-    {
-        var userParts = result.Contents
-            .Where(c => c.Audience.HasFlag(ToolAudience.User))
-            .Select(c => c.Data)
-            .ToList();
-        return userParts.Count > 0 ? String.Join("\n", userParts) : null;
-    }
+    private static String? GetUserContent(IToolResult result) => ToolResultProjection.ProjectUser(result);
 
     /// <summary>截断工具结果摘要到合理长度（默认 200 字符），供回调事件使用</summary>
     /// <param name="content">原始内容</param>
@@ -1180,7 +1171,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>检查指定工具的执行结果是否包含 LLM 受众内容</summary>
     private static Boolean HasLlmAudience(Dictionary<String, IToolResult> results, String toolName)
         => results.TryGetValue(toolName, out var result)
-            && result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm));
+            && (result is IStructuredToolResult { Output: { Json.Length: > 0 } } || result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm)));
 
     /// <summary>创建错误工具结果</summary>
     private static ToolResult ToolErrorResult(String code, String message, String? hint = null)
