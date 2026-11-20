@@ -79,9 +79,9 @@ public partial class McpServerConfig
     public String? AvailableTools { get => _AvailableTools; set { if (OnPropertyChanging("AvailableTools", value)) { _AvailableTools = value; OnPropertyChanged("AvailableTools"); } } }
 
     private String? _Triggers;
-    /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动加载该服务下的MCP工具；为空表示每轮默认可用</summary>
+    /// <summary>触发词。逗号分隔，以英文短语为源文，消息命中时自动加载该服务下的 MCP 工具；为空表示每轮默认可用</summary>
     [DisplayName("触发词")]
-    [Description("触发词。逗号分隔的关键词列表，消息包含任一词时自动加载该服务下的MCP工具；为空表示每轮默认可用")]
+    [Description("触发词。逗号分隔，以英文短语为源文，消息命中时自动加载该服务下的 MCP 工具；为空表示每轮默认可用")]
     [DataObjectField(false, false, true, 500)]
     [BindColumn("Triggers", "触发词。逗号分隔，以英文短语为源文，消息命中时自动加载该服务下的 MCP 工具；为空表示每轮默认可用", "")]
     public String? Triggers { get => _Triggers; set { if (OnPropertyChanging("Triggers", value)) { _Triggers = value; OnPropertyChanged("Triggers"); } } }
@@ -314,7 +314,7 @@ public partial class McpServerConfig
         /// <summary>可用工具。已发现的工具列表，JSON格式</summary>
         public static readonly Field AvailableTools = FindByName("AvailableTools");
 
-        /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动加载该服务下的MCP工具；为空表示每轮默认可用</summary>
+        /// <summary>触发词。逗号分隔，以英文短语为源文，消息命中时自动加载该服务下的 MCP 工具；为空表示每轮默认可用</summary>
         public static readonly Field Triggers = FindByName("Triggers");
 
         /// <summary>禁用工具。逗号分隔的工具名称列表，支持*前缀通配（如 search_* 禁用所有search_开头工具）；被禁用的工具不暴露给AI</summary>
@@ -374,7 +374,7 @@ public partial class McpServerConfig
         /// <summary>可用工具。已发现的工具列表，JSON格式</summary>
         public const String AvailableTools = "AvailableTools";
 
-        /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动加载该服务下的MCP工具；为空表示每轮默认可用</summary>
+        /// <summary>触发词。逗号分隔，以英文短语为源文，消息命中时自动加载该服务下的 MCP 工具；为空表示每轮默认可用</summary>
         public const String Triggers = "Triggers";
 
         /// <summary>禁用工具。逗号分隔的工具名称列表，支持*前缀通配（如 search_* 禁用所有search_开头工具）；被禁用的工具不暴露给AI</summary>

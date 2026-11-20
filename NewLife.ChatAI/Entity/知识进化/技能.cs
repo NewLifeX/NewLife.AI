@@ -96,9 +96,9 @@ public partial class Skill
     public String? Content { get => _Content; set { if (OnPropertyChanging("Content", value)) { _Content = value; OnPropertyChanged("Content"); } } }
 
     private String? _Triggers;
-    /// <summary>触发词。逗号分隔的关键词列表，用户消息包含任一词时自动激活该技能，如：翻译,translate,帮我译</summary>
+    /// <summary>触发词。逗号分隔，用户消息命中时自动激活该技能；代码内置的技能以英文短语为源文，管理员自建技能可按部署语言直接填写</summary>
     [DisplayName("触发词")]
-    [Description("触发词。逗号分隔的关键词列表，用户消息包含任一词时自动激活该技能，如：翻译,translate,帮我译")]
+    [Description("触发词。逗号分隔，用户消息命中时自动激活该技能；代码内置的技能以英文短语为源文，管理员自建技能可按部署语言直接填写")]
     [DataObjectField(false, false, true, 500)]
     [BindColumn("Triggers", "触发词。逗号分隔，用户消息命中时自动激活该技能；代码内置的技能以英文短语为源文，管理员自建技能可按部署语言直接填写", "")]
     public String? Triggers { get => _Triggers; set { if (OnPropertyChanging("Triggers", value)) { _Triggers = value; OnPropertyChanged("Triggers"); } } }
@@ -386,7 +386,7 @@ public partial class Skill
         /// <summary>技能正文。Markdown格式，包含完整的行为指令、规则和示例</summary>
         public static readonly Field Content = FindByName("Content");
 
-        /// <summary>触发词。逗号分隔的关键词列表，用户消息包含任一词时自动激活该技能，如：翻译,translate,帮我译</summary>
+        /// <summary>触发词。逗号分隔，用户消息命中时自动激活该技能；代码内置的技能以英文短语为源文，管理员自建技能可按部署语言直接填写</summary>
         public static readonly Field Triggers = FindByName("Triggers");
 
         /// <summary>排序。越大越靠前</summary>
@@ -464,7 +464,7 @@ public partial class Skill
         /// <summary>技能正文。Markdown格式，包含完整的行为指令、规则和示例</summary>
         public const String Content = "Content";
 
-        /// <summary>触发词。逗号分隔的关键词列表，用户消息包含任一词时自动激活该技能，如：翻译,translate,帮我译</summary>
+        /// <summary>触发词。逗号分隔，用户消息命中时自动激活该技能；代码内置的技能以英文短语为源文，管理员自建技能可按部署语言直接填写</summary>
         public const String Triggers = "Triggers";
 
         /// <summary>排序。越大越靠前</summary>
