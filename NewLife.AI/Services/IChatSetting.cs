@@ -24,6 +24,12 @@ public interface IChatSetting
 
     /// <summary>上下文轮数。每次请求携带的历史对话轮数，默认20</summary>
     Int32 DefaultContextRounds { get; }
+
+    /// <summary>默认最大输出 Token。调用方未指定 max_tokens 时使用；0 表示不主动设置，沿用上游默认</summary>
+    Int32 DefaultMaxOutputTokens { get; }
+
+    /// <summary>思考模式默认最大输出 Token。开启思考且调用方未指定时使用；0 表示回退 <see cref="DefaultMaxOutputTokens"/></summary>
+    Int32 ThinkingMaxOutputTokens { get; }
     #endregion
 
     #region 工具与能力

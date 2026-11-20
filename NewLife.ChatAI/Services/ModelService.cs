@@ -368,8 +368,11 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
     /// <returns>模型输出文本，客户端不可用或调用失败时返回 null</returns>
     public async Task<String?> CallAsync(ModelConfig model, IConversation? conversation, String userMessage, String? systemMessage, ChatOptions? options, String source, CancellationToken cancellationToken = default)
     {
-        using var client = CreateClient(model);
-        if (client == null) return null;
+        var rawClient = CreateClient(model);
+        if (rawClient == null) return null;
+
+        // 子流程同样统计字节与估算值，保证 Title/Compact/Memory 等调用也能参与用量校准
+        using var client = new UsageByteChatClient(rawClient);
 
         IList<AiChatMessage> messages = systemMessage.IsNullOrEmpty()
             ? [new AiChatMessage { Role = "user", Content = userMessage }]
@@ -377,6 +380,11 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
 
         options ??= new();
         options.EnableThinking ??= false;
+#if STARCHAT
+        // 子流程显式输出上限也要服从模型上限，避免上游因 max_tokens 超限直接拒绝
+        if (options.MaxTokens is > 0 && model.MaxOutputTokens > 0 && options.MaxTokens > model.MaxOutputTokens)
+            options.MaxTokens = model.MaxOutputTokens;
+#endif
         var response = await client.GetResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
 
         if (conversation != null && usageService != null && response.Usage != null)

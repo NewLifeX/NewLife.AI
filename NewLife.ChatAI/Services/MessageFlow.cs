@@ -1140,13 +1140,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var emittedToolCallIds = new HashSet<String>(StringComparer.Ordinal);
         var hasToolChatClient = false;
 
+        // 上下文预算：输入预算 = 窗口 − 本次输出上限（调用方指定优先，其次系统默认）。
+        // 输出上限同时写回 Options.MaxTokens，供协议层作为 max_tokens 发送，避免依赖上游默认值
+        var budget = ResolveTokenBudget(context, model);
+        if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
+
         var request = ChatRequest.Create(contextMessages, context.Options, stream: true);
         request["IChatContext"] = context;
-        // 上下文窗口预算注入：供 ToolChatClient 逐轮守卫（估算+内容截断）使用。
-        // ContextLength 未配置（0）时用 128K 硬编码兜底，保证逐轮守卫始终生效；
-        // 曾因 ContextLength=0 导致守卫禁用，工具结果无上限累积撑爆网关请求体（LiteLLM 6MB）
-        var contextLength = model.ContextLength > 0 ? model.ContextLength : 128 * 1024;
-        request["MaxInputTokens"] = (Int32)(contextLength * 0.85);
+        // 供 ToolChatClient 逐轮守卫（估算+内容截断）使用；-1 表示不限制
+        request["MaxInputTokens"] = budget.InputBudget;
         await foreach (var chunk in streamClient.GetStreamingResponseAsync(request, cancellationToken).ConfigureAwait(false))
         {
             // ToolChatClient 已在最终轮末尾 yield 包含全局累加 Usage 的专用 chunk
@@ -1265,6 +1267,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 避免用全零 UsageDetails 覆盖 context.Usage 中已在流式循环中正确设置的值
         // 缓存命中诊断：记录缓存命中 Token 与命中率，便于按会话观察优化效果
         TraceCacheUsage(lastUsage, span);
+        if (lastUsage != null) lastUsage.FinishReason = lastFinishReason ?? context.FinishReason;
 
         // 携带最终轮真实 finish_reason（ToolChatClient 多轮循环下为最后文本轮的 stop），供网关透传
         yield return ChatStreamEvent.MessageDone(lastUsage, finishReason: lastFinishReason);
@@ -1295,13 +1298,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         using var directClient = BuildPipelineClient(rawClient, context);
 
         var sw = Stopwatch.StartNew();
-        var request = ChatRequest.Create(contextMessages, context.Options, stream: false);
-        request["IChatContext"] = context;
 
         // 预算注入：非流式路径与流式保持一致。曾缺失导致 ToolChatClient.CheckContextLimit 因 maxInput<=0
         // 整体禁用，工具结果无守卫累积 → 真实越窗 / LiteLLM 请求体超限（对齐 InvokeLlmAsync）
-        var contextLength = model.ContextLength > 0 ? model.ContextLength : 128 * 1024;
-        request["MaxInputTokens"] = (Int32)(contextLength * 0.85);
+        var budget = ResolveTokenBudget(context, model);
+        if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
+
+        var request = ChatRequest.Create(contextMessages, context.Options, stream: false);
+        request["IChatContext"] = context;
+        request["MaxInputTokens"] = budget.InputBudget;
 
         var response = ChatResponse.From(await directClient.GetResponseAsync(request, cancellationToken).ConfigureAwait(false));
         sw.Stop();
@@ -1343,6 +1348,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
 
         context.FinishReason = response.Messages?.FirstOrDefault()?.FinishReason?.ToApiString();
+        if (context.Usage != null) context.Usage.FinishReason = context.FinishReason;
     }
 
     /// <summary>非流式 Handler 三段式调用链：OnBefore（注册顺序） → <see cref="InvokeLlmDirectAsync"/> → OnAfter（注册倒序）。
@@ -1650,7 +1656,37 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                     if (t.Function?.Name != null) context.AvailableToolNames.Add(t.Function.Name);
         }
 
+        // 字节统计放在最内层：工具循环每一轮的真实请求（含合并后的工具 schema）都会经过这里
+        clientBuilder = clientBuilder.Use(inner => new UsageByteChatClient(inner));
+
         return clientBuilder.Build();
+    }
+
+    /// <summary>解析本次请求的输入预算与输出上限</summary>
+    /// <param name="context">对话上下文</param>
+    /// <param name="model">模型配置</param>
+    /// <returns>预算结果</returns>
+    protected virtual TokenBudget ResolveTokenBudget(IChatContext context, ModelConfig model)
+    {
+        // 思考模式默认给更大的输出额度：DeepSeek 等默认开启思考，8K 会把推理链截断
+        var thinking = context.Options.EnableThinking != false && model.SupportThinking;
+        var defaultMax = thinking && setting.ThinkingMaxOutputTokens > 0
+            ? setting.ThinkingMaxOutputTokens
+            : setting.DefaultMaxOutputTokens;
+
+        return TokenBudgetCalculator.Calculate(model.ContextLength, GetModelMaxOutputTokens(model), context.Options.MaxTokens, defaultMax);
+    }
+
+    /// <summary>读取模型最大输出 Token。社区版模型配置未提供该字段时返回 0（未知）</summary>
+    /// <param name="model">模型配置</param>
+    /// <returns>最大输出 Token 数</returns>
+    private static Int32 GetModelMaxOutputTokens(ModelConfig model)
+    {
+#if STARCHAT
+        return model.MaxOutputTokens;
+#else
+        return 0;
+#endif
     }
 
     /// <summary>合并流式 tool_call 增量到收集列表。与 <see cref="ToolChatClient"/> 中的 MergeToolCallDelta 保持一致，

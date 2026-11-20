@@ -184,6 +184,8 @@ public class UsageRecordHandlerTests
         public String EmbedModel => "";
         public String RerankModel => "";
         public Int32 DefaultContextRounds => 20;
+        public Int32 DefaultMaxOutputTokens => 8192;
+        public Int32 ThinkingMaxOutputTokens => 65536;
         public Int32 ToolMaxIterations => 10;
         public Int32 ToolResultMaxChars => 0;
         public Int32 SkillBudgetChars => 8000;

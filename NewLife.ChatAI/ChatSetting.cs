@@ -113,6 +113,16 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
     [Description("上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数，早期历史由滑动窗口自然淡出，成本由 TokenBudgetFilter 兜底")]
     public Int32 DefaultContextRounds { get; set; } = 40;
 
+    /// <summary>默认最大输出 Token。调用方未指定 max_tokens 时使用，默认 8192；0 表示不主动设置</summary>
+    [Category("对话行为")]
+    [Description("默认最大输出。普通对话未指定输出上限时发送给模型的 max_tokens，默认 8192。调大=允许更长回复但减少可用输入空间；0=不主动设置")]
+    public Int32 DefaultMaxOutputTokens { get; set; } = 8192;
+
+    /// <summary>思考模式默认最大输出 Token。开启思考且调用方未指定时使用，默认 65536；0 表示回退 DefaultMaxOutputTokens</summary>
+    [Category("对话行为")]
+    [Description("思考模式默认最大输出。开启思考且未指定输出上限时使用，默认 65536。调小可能截断推理链；0=回退普通默认值")]
+    public Int32 ThinkingMaxOutputTokens { get; set; } = 65536;
+
     /// <summary>后台继续生成。浏览器关闭后模型继续生成</summary>
     [Category("对话行为")]
     [Description("后台继续生成。浏览器关闭后模型继续生成")]
@@ -132,8 +142,8 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
     #region 附件与分享
     /// <summary>最大附件大小（MB）</summary>
     [Category("附件与分享")]
-    [Description("最大附件大小（MB）")]
-    public Int32 MaxAttachmentSize { get; set; } = 20;
+    [Description("最大附件大小（MB）。默认 100MB；接口硬上限 500MB")]
+    public Int32 MaxAttachmentSize { get; set; } = 100;
 
     /// <summary>允许的文件扩展名</summary>
     [Category("附件与分享")]
