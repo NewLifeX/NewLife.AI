@@ -226,13 +226,22 @@ public class UsageDetails
     public UsageDetails Merge(UsageDetails incoming)
     {
         if (incoming == null) return this;
+
+        var cached = incoming.CachedInputTokens != 0 ? incoming.CachedInputTokens : CachedInputTokens;
+        var creation = incoming.CacheCreationTokens != 0 ? incoming.CacheCreationTokens : CacheCreationTokens;
+        var input = incoming.InputTokens != 0 ? incoming.InputTokens : InputTokens;
+        // 缓存分块补齐：分块协议把缓存 Token 拆到后续 chunk 时，新增部分同样属于输入总量
+        // （输入 = 原始输入 + 缓存命中 + 缓存创建），否则缓存计数会大于输入
+        if (incoming.InputTokens == 0)
+            input += cached - CachedInputTokens + creation - CacheCreationTokens;
+
         var result = new UsageDetails
         {
-            InputTokens = incoming.InputTokens != 0 ? incoming.InputTokens : InputTokens,
+            InputTokens = input,
             OutputTokens = incoming.OutputTokens != 0 ? incoming.OutputTokens : OutputTokens,
             TotalTokens = incoming.TotalTokens != 0 ? incoming.TotalTokens : TotalTokens,
-            CachedInputTokens = incoming.CachedInputTokens != 0 ? incoming.CachedInputTokens : CachedInputTokens,
-            CacheCreationTokens = incoming.CacheCreationTokens != 0 ? incoming.CacheCreationTokens : CacheCreationTokens,
+            CachedInputTokens = cached,
+            CacheCreationTokens = creation,
             ReasoningTokens = incoming.ReasoningTokens != 0 ? incoming.ReasoningTokens : ReasoningTokens,
             InputAudioTokens = incoming.InputAudioTokens != 0 ? incoming.InputAudioTokens : InputAudioTokens,
             InputTextTokens = incoming.InputTextTokens != 0 ? incoming.InputTextTokens : InputTextTokens,
@@ -245,8 +254,8 @@ public class UsageDetails
             ElapsedMs = incoming.ElapsedMs != 0 ? incoming.ElapsedMs : ElapsedMs,
             FirstTokenMs = incoming.FirstTokenMs != 0 ? incoming.FirstTokenMs : FirstTokenMs,
         };
-        // 填充后若 TotalTokens 仍为 0 但已有分项，则由分项推算（Anthropic 分块场景兜底）
-        if (result.TotalTokens == 0 && (result.InputTokens > 0 || result.OutputTokens > 0))
+        // 分块协议各 chunk 只携带部分用量，TotalTokens 也随之为局部值；按合并后的输入+输出统一重算
+        if (result.InputTokens > 0 || result.OutputTokens > 0)
             result.TotalTokens = result.InputTokens + result.OutputTokens;
         return result;
     }

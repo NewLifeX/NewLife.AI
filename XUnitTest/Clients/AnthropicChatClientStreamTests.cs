@@ -180,9 +180,10 @@ public class AnthropicChatClientStreamTests
 
         Assert.NotNull(lastWithUsage);
         Assert.NotNull(lastWithUsage!.Usage);
-        Assert.Equal(100, lastWithUsage.Usage!.InputTokens);
+        // 输入 = 原始 input_tokens(100) + 缓存命中(40) + 缓存创建(60)，缓存分块补齐后计入输入总量
+        Assert.Equal(200, lastWithUsage.Usage!.InputTokens);
         Assert.Equal(50, lastWithUsage.Usage.OutputTokens);
-        Assert.Equal(150, lastWithUsage.Usage.TotalTokens);
+        Assert.Equal(250, lastWithUsage.Usage.TotalTokens);
         Assert.Equal(40, lastWithUsage.Usage.CachedInputTokens);
         Assert.Equal(60, lastWithUsage.Usage.CacheCreationTokens);
     }
