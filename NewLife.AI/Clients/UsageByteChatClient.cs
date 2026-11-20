@@ -11,6 +11,8 @@ namespace NewLife.AI.Clients;
 /// 多轮字节与估算值随 <see cref="UsageDetails"/> 累加，口径与 Token 用量一致。</para>
 /// <para>流式场景下，每个携带 Usage 的 chunk 都会写入“截至当前”的累计字节；
 /// 消费方取最后一个 Usage 即为整轮完整值。</para>
+/// <para>同时按首个产生实际内容的增量记录首字时间 <see cref="UsageDetails.FirstTokenMs"/>（毫秒，最小 1），
+/// 非流式调用不设置，保持 0 表示“无测量”。</para>
 /// </remarks>
 /// <param name="innerClient">内层客户端</param>
 public sealed class UsageByteChatClient(IChatClient innerClient) : DelegatingChatClient(innerClient)
@@ -36,18 +38,30 @@ public sealed class UsageByteChatClient(IChatClient innerClient) : DelegatingCha
         var inputBytes = UsageByteCounter.CountInput(request.Messages, request.Tools);
         var estimatedTokens = TokenEstimator.EstimateTokens(request.Messages) + TokenEstimator.EstimateTokens(request.Tools);
         var outputBytes = 0L;
+        var startMs = Runtime.TickCount64;
+        var firstTokenMs = 0;
 
         await foreach (var chunk in base.GetStreamingResponseAsync(request, cancellationToken).ConfigureAwait(false))
         {
             var choice = chunk.Messages?.FirstOrDefault();
             var delta = choice?.Delta;
-            if (delta != null) outputBytes += UsageByteCounter.CountMessage(delta);
+            if (delta != null)
+            {
+                var bytes = UsageByteCounter.CountMessage(delta);
+                if (bytes > 0)
+                {
+                    // 首个产生实际内容的增量即用户可见的首字；最小记 1ms，0 保留给“无测量”
+                    if (firstTokenMs == 0) firstTokenMs = Math.Max(1, (Int32)(Runtime.TickCount64 - startMs));
+                    outputBytes += bytes;
+                }
+            }
 
             if (chunk.Usage != null)
             {
                 chunk.Usage.InputBytes = inputBytes;
                 chunk.Usage.OutputBytes = outputBytes;
                 chunk.Usage.EstimatedInputTokens = estimatedTokens;
+                chunk.Usage.FirstTokenMs = firstTokenMs;
                 if (String.IsNullOrEmpty(chunk.Usage.FinishReason))
                     chunk.Usage.FinishReason = choice?.FinishReason?.ToApiString();
             }

@@ -216,6 +216,9 @@ public class UsageDetails
     /// <summary>耗时。本次LLM调用的端到端毫秒数</summary>
     public Int32 ElapsedMs { get; set; }
 
+    /// <summary>首字时间。流式调用从发出请求到首个可见增量（正文/思考/工具参数）的毫秒数；非流式调用或未收到可见内容时为 0</summary>
+    public Int32 FirstTokenMs { get; set; }
+
     /// <summary>同一次 LLM 调用内的 chunk 用量局部填充。适用于 Anthropic 等将 Usage 拆成多个互补 chunk 的协议：
     /// incoming 中非零字段覆盖当前实例对应字段，零字段保留当前值，返回新实例</summary>
     /// <param name="incoming">新 chunk 携带的增量 Usage</param>
@@ -240,6 +243,7 @@ public class UsageDetails
             EstimatedInputTokens = incoming.EstimatedInputTokens != 0 ? incoming.EstimatedInputTokens : EstimatedInputTokens,
             FinishReason = incoming.FinishReason ?? FinishReason,
             ElapsedMs = incoming.ElapsedMs != 0 ? incoming.ElapsedMs : ElapsedMs,
+            FirstTokenMs = incoming.FirstTokenMs != 0 ? incoming.FirstTokenMs : FirstTokenMs,
         };
         // 填充后若 TotalTokens 仍为 0 但已有分项，则由分项推算（Anthropic 分块场景兜底）
         if (result.TotalTokens == 0 && (result.InputTokens > 0 || result.OutputTokens > 0))
@@ -270,6 +274,8 @@ public class UsageDetails
             EstimatedInputTokens = EstimatedInputTokens + other.EstimatedInputTokens,
             FinishReason = other.FinishReason ?? FinishReason,
             ElapsedMs = ElapsedMs + other.ElapsedMs,
+            // 首字时间保留最早一轮的取值：多轮工具调用的累计用量里，它表示用户看到第一个字的延迟
+            FirstTokenMs = FirstTokenMs != 0 ? FirstTokenMs : other.FirstTokenMs,
         };
     }
 }

@@ -50,6 +50,41 @@ public class UsageByteChatClientTests
         Assert.True(last!.InputBytes > 0);
         Assert.True(last.OutputBytes >= 5);
         Assert.Equal(2, last.OutputTokens);
+        Assert.True(last.FirstTokenMs > 0);
+    }
+
+    [Fact]
+    [DisplayName("流式—首字时间取首个可见增量，延迟越大值越大")]
+    public async Task GetStreaming_MeasuresFirstToken()
+    {
+        var client = new UsageByteChatClient(new SlowClient(60));
+        var request = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        UsageDetails? last = null;
+        await foreach (var chunk in client.GetStreamingResponseAsync(request))
+        {
+            if (chunk.Usage != null) last = chunk.Usage;
+        }
+
+        Assert.NotNull(last);
+        Assert.InRange(last!.FirstTokenMs, 40, 5000);
+    }
+
+    [Fact]
+    [DisplayName("流式—无可见内容时首字时间为 0")]
+    public async Task GetStreaming_NoContent_NoFirstToken()
+    {
+        var client = new UsageByteChatClient(new EmptyClient());
+        var request = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        UsageDetails? last = null;
+        await foreach (var chunk in client.GetStreamingResponseAsync(request))
+        {
+            if (chunk.Usage != null) last = chunk.Usage;
+        }
+
+        Assert.NotNull(last);
+        Assert.Equal(0, last!.FirstTokenMs);
     }
 
     private static Int64 UsageByteCounterText(IList<ChatMessage> messages)
@@ -82,6 +117,47 @@ public class UsageByteChatClientTests
             var last = new ChatResponse();
             last.AddDelta(null);
             last.Usage = new UsageDetails { OutputTokens = 2 };
+            yield return last;
+
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class SlowClient(Int32 delayMs) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult<IChatResponse>(new ChatResponse { Usage = new UsageDetails { InputTokens = 1 } });
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(delayMs, cancellationToken);
+
+            var first = new ChatResponse();
+            first.AddDelta("hi");
+            first.Usage = new UsageDetails { InputTokens = 10 };
+            yield return first;
+
+            var last = new ChatResponse();
+            last.AddDelta(null);
+            last.Usage = new UsageDetails { OutputTokens = 1 };
+            yield return last;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class EmptyClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult<IChatResponse>(new ChatResponse { Usage = new UsageDetails { InputTokens = 1 } });
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var last = new ChatResponse();
+            last.AddDelta(null);
+            last.Usage = new UsageDetails { InputTokens = 10, OutputTokens = 0 };
             yield return last;
 
             await Task.CompletedTask;
