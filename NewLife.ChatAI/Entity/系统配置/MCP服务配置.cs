@@ -63,11 +63,11 @@ public partial class McpServerConfig
     public String? AuthType { get => _AuthType; set { if (OnPropertyChanging("AuthType", value)) { _AuthType = value; OnPropertyChanged("AuthType"); } } }
 
     private String? _AuthToken;
-    /// <summary>认证令牌</summary>
+    /// <summary>认证令牌。加密存储，编辑时留空沿用原值</summary>
     [DisplayName("认证令牌")]
-    [Description("认证令牌")]
+    [Description("认证令牌。加密存储，编辑时留空沿用原值")]
     [DataObjectField(false, false, true, 500)]
-    [BindColumn("AuthToken", "认证令牌", "", ShowIn = "Auto,-List,-Search")]
+    [BindColumn("AuthToken", "认证令牌。加密存储，编辑时留空沿用原值", "", ShowIn = "Auto,-List,-Search")]
     public String? AuthToken { get => _AuthToken; set { if (OnPropertyChanging("AuthToken", value)) { _AuthToken = value; OnPropertyChanged("AuthToken"); } } }
 
     private String? _AvailableTools;
@@ -308,7 +308,7 @@ public partial class McpServerConfig
         /// <summary>认证类型。None/Bearer/ApiKey</summary>
         public static readonly Field AuthType = FindByName("AuthType");
 
-        /// <summary>认证令牌</summary>
+        /// <summary>认证令牌。加密存储，编辑时留空沿用原值</summary>
         public static readonly Field AuthToken = FindByName("AuthToken");
 
         /// <summary>可用工具。已发现的工具列表，JSON格式</summary>
@@ -368,7 +368,7 @@ public partial class McpServerConfig
         /// <summary>认证类型。None/Bearer/ApiKey</summary>
         public const String AuthType = "AuthType";
 
-        /// <summary>认证令牌</summary>
+        /// <summary>认证令牌。加密存储，编辑时留空沿用原值</summary>
         public const String AuthToken = "AuthToken";
 
         /// <summary>可用工具。已发现的工具列表，JSON格式</summary>

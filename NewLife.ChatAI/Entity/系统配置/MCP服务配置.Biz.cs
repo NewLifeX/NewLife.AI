@@ -11,6 +11,7 @@ using System.Web;
 using System.Web.Script.Serialization;
 using System.Xml.Serialization;
 using NewLife;
+using NewLife.ChatAI.Tools;
 using NewLife.Data;
 using NewLife.Log;
 using NewLife.Model;
@@ -81,6 +82,9 @@ public partial class McpServerConfig : Entity<McpServerConfig>
 
         // 检查唯一索引
         // CheckExist(method == DataMethod.Insert, nameof(Name));
+
+        // 认证令牌入库前加密。配置了 STARCHAT_TOOL_SECRET_KEY 时启用AES，否则原样保存
+        if (Dirtys[nameof(AuthToken)]) AuthToken = SecretProtector.Protect(AuthToken);
 
         return true;
     }
