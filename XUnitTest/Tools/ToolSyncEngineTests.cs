@@ -32,6 +32,7 @@ public class ToolSyncEngineTests
 
         Assert.Equal("天气查询", model.DisplayName);
         Assert.Equal("query_weather", model.Name);
+        Assert.Equal("网络", model.Category);
         Assert.Equal("查询天气,看天气", model.Triggers);
         Assert.True(model.IsSystem);
         Assert.True(model.Enable);
@@ -51,6 +52,55 @@ public class ToolSyncEngineTests
         var record = Assert.Single(saved);
         Assert.Equal("query_weather", record.Name);
         Assert.Equal("天气查询", record.DisplayName);
+        Assert.Equal("网络", record.Category);
+    }
+
+    [Fact]
+    [DisplayName("SyncNativeTools 重扫时覆盖未锁定记录的分类")]
+    public void SyncNativeTools_ExistingRecord_UpdatesCategory()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools<SampleToolService>();
+
+        var existing = new SampleNativeTool { Name = "query_weather", Category = "旧分类" };
+        var saved = new List<SampleNativeTool>();
+
+        registry.SyncNativeTools<SampleNativeTool>(_ => existing, saved.Add);
+
+        Assert.Equal("网络", existing.Category);
+        Assert.Single(saved);
+    }
+
+    [Fact]
+    [DisplayName("SyncNativeTools 不改动已锁定记录的分类")]
+    public void SyncNativeTools_LockedRecord_KeepsCategory()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools<SampleToolService>();
+
+        var existing = new SampleNativeTool { Name = "query_weather", Category = "手工分类", IsLocked = true };
+        var saved = new List<SampleNativeTool>();
+
+        registry.SyncNativeTools<SampleNativeTool>(_ => existing, saved.Add);
+
+        Assert.Equal("手工分类", existing.Category);
+        Assert.Single(saved);
+    }
+
+    [Fact]
+    [DisplayName("SyncNativeTools 代码未声明分类时保留手工分类")]
+    public void SyncNativeTools_UndeclaredCategory_KeepsManualValue()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools<NoCategoryToolService>();
+
+        var existing = new SampleNativeTool { Name = "no_category_tool", Category = "手工分类" };
+        var saved = new List<SampleNativeTool>();
+
+        registry.SyncNativeTools<SampleNativeTool>(_ => existing, saved.Add);
+
+        Assert.Equal("手工分类", existing.Category);
+        Assert.Single(saved);
     }
 
     [Fact]
@@ -91,6 +141,7 @@ public class ToolSyncEngineTests
         public Int32 Id { get; set; }
         public String? Name { get; set; }
         public String? DisplayName { get; set; }
+        public String? Category { get; set; }
         public String? ClassName { get; set; }
         public String? MethodName { get; set; }
         public String? Description { get; set; }
@@ -112,7 +163,15 @@ public class ToolSyncEngineTests
     {
         [DisplayName("天气查询")]
         [Description("查询天气。用于根据城市查看天气")]
-        [ToolDescription("query_weather", IsSystem = true, Triggers = "查询天气， 看天气,查询天气")]
+        [ToolDescription("query_weather", IsSystem = true, Category = "网络", Triggers = "查询天气， 看天气,查询天气")]
         public String QueryWeather([Description("城市名称")] String city) => city;
+    }
+
+    private class NoCategoryToolService
+    {
+        [DisplayName("无分类工具")]
+        [Description("用于验证未声明分类时的同步行为")]
+        [ToolDescription("no_category_tool")]
+        public String NoCategory() => "ok";
     }
 }

@@ -111,6 +111,7 @@ public class ToolDisplayNameTests
         public Int32 Id { get; set; }
         public String? Name { get; set; }
         public String? DisplayName { get; set; }
+        public String? Category { get; set; }
         public String? ClassName { get; set; }
         public String? MethodName { get; set; }
         public String? Description { get; set; }
