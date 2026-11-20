@@ -119,7 +119,7 @@ public class MapAnnotationToolService(ILog log)
     /// <param name="markerStyle">标注点样式（可选），如 circle/pin/square</param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Map JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_china_map", IsSystem = false,
+    [ToolDescription("show_china_map", Category = "可视化", IsSystem = false,
         Triggers = "map annotation,china map",
         AssistantTriggers = "map annotation,province,distribution map",
         ReadOnly = true)]

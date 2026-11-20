@@ -28,7 +28,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
     /// <param name="connName">限定连接名</param>
     /// <param name="context">工具调用上下文</param>
     /// <returns>匹配的表结构列表</returns>
-    [ToolDescription("search_table", IsSystem = false,
+    [ToolDescription("search_table", Category = "数据", IsSystem = false,
         Triggers = "table schema,database tables,table fields",
         AssistantTriggers = "database tables,table schema,search_table")]
     [DisplayName("Search Database Tables")]
@@ -76,7 +76,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
     /// <param name="sql">SQL语句。SELECT/WITH 查询返回结果集；INSERT/UPDATE/DELETE 等非查询操作返回受影响行数</param>
     /// <param name="context">工具调用上下文</param>
     /// <returns>查询或执行结果（JSON格式）</returns>
-    [ToolDescription("run_sql", IsSystem = false,
+    [ToolDescription("run_sql", Category = "数据", IsSystem = false,
         Triggers = "sql,run sql,execute sql,sql query",
         AssistantTriggers = "sql query,run query,run_sql")]
     [DisplayName("Run SQL")]

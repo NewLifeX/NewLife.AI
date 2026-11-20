@@ -50,7 +50,7 @@ public class BuildPptToolService(ILog log)
     /// <param name="theme">主题：卡片风格 Key（如 enterprise-blue/ppt-executive）或内置名（blue/dark/corporate/warm/green/minimal），不传则沿用会话风格或品牌默认</param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=预览 JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("build_ppt", IsSystem = false,
+    [ToolDescription("build_ppt", Category = "办公", IsSystem = false,
         Triggers = "ppt,build ppt,powerpoint,slides",
         AssistantTriggers = "ppt,slides,presentation,deck,build_ppt",
         ReadOnly = false)]

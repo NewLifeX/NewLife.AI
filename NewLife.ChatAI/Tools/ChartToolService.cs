@@ -52,7 +52,7 @@ public class ChartToolService(ILog log)
     /// </param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Chart JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_chart", IsSystem = false,
+    [ToolDescription("show_chart", Category = "可视化", IsSystem = false,
         Triggers = "bar chart,line chart,pie chart,chart",
         AssistantTriggers = "bar chart,line chart,pie chart,chart,visualization",
         ReadOnly = true)]

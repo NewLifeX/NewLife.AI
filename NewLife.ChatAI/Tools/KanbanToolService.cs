@@ -49,7 +49,7 @@ public class KanbanToolService(ILog log)
     /// </param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Kanban JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_kanban", IsSystem = false,
+    [ToolDescription("show_kanban", Category = "可视化", IsSystem = false,
         Triggers = "kanban,task board",
         AssistantTriggers = "kanban,task board,workflow,sprint,swimlane",
         ReadOnly = true)]

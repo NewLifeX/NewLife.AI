@@ -51,7 +51,7 @@ public class WidgetToolService(ILog log)
     /// <param name="initialHeight">Widget 初始高度（px，80~1200），默认 480</param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Widget JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_widget", IsSystem = false,
+    [ToolDescription("show_widget", Category = "可视化", IsSystem = false,
         Triggers = "widget,svg,visual widget,visualize,draw a diagram",
         AssistantTriggers = "visual widget,visualize,diagram",
         ReadOnly = true)]

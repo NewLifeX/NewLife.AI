@@ -19,7 +19,7 @@ public class BuildExcelToolService(ILog log)
     #region 工具方法
 
     /// <summary>生成 Excel 电子表格（.xlsx）并归档到附件表，返回下载链接</summary>
-    [ToolDescription("build_excel", IsSystem = false,
+    [ToolDescription("build_excel", Category = "办公", IsSystem = false,
         Triggers = "excel,build excel,excel sheet,spreadsheet",
         AssistantTriggers = "excel,xlsx,spreadsheet,report table,build_excel",
         ReadOnly = false)]

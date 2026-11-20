@@ -21,7 +21,7 @@ public class TimelineToolService(ILog log)
     /// <param name="density">条目间距：compact/normal/relaxed</param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Timeline JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_timeline", IsSystem = false,
+    [ToolDescription("show_timeline", Category = "可视化", IsSystem = false,
         Triggers = "timeline,milestone,roadmap",
         AssistantTriggers = "timeline,milestone,roadmap,version history",
         ReadOnly = true)]

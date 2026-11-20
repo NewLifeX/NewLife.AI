@@ -32,7 +32,7 @@ public class MindmapToolService(ILog log)
     /// <param name="maxDepth">最大可见深度</param>
     /// <param name="context">工具调用上下文（框架自动注入）</param>
     /// <returns>ToolResult（ForUser=完整Mindmap JSON + ForLlm=简短确认）</returns>
-    [ToolDescription("show_mindmap", IsSystem = false,
+    [ToolDescription("show_mindmap", Category = "可视化", IsSystem = false,
         Triggers = "mind map,mindmap",
         AssistantTriggers = "mind map,knowledge tree,concept map",
         ReadOnly = true)]
