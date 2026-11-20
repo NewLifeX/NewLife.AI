@@ -1,6 +1,7 @@
 ﻿using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Tools;
+using NewLife.ChatAI.Tools;
 using NewLife.Log;
 
 namespace NewLife.ChatAI.Services;
@@ -385,6 +386,14 @@ public class SkillService(IChatSetting chatSetting, ILog log)
             if (TriggerMatcher.IsMatched(content, tool.Triggers)) result.Add(tool.Name);
         }
 
+        // 自定义工具与内置工具共用触发词机制
+        foreach (var tool in GetCustomToolsForTriggerMatch().OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id))
+        {
+            if (tool.Name.IsNullOrWhiteSpace() || tool.Triggers.IsNullOrWhiteSpace()) continue;
+
+            if (TriggerMatcher.IsMatched(content, tool.Triggers)) result.Add(tool.Name);
+        }
+
         return result;
     }
 
@@ -404,6 +413,14 @@ public class SkillService(IChatSetting chatSetting, ILog log)
             if (TriggerMatcher.IsMatched(content, tool.AssistantTriggers)) result.Add(tool.Name);
         }
 
+        // 自定义工具与内置工具共用助手触发词机制
+        foreach (var tool in GetCustomToolsForTriggerMatch().OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id))
+        {
+            if (tool.Name.IsNullOrWhiteSpace() || tool.AssistantTriggers.IsNullOrWhiteSpace()) continue;
+
+            if (TriggerMatcher.IsMatched(content, tool.AssistantTriggers)) result.Add(tool.Name);
+        }
+
         return result;
     }
 
@@ -412,6 +429,21 @@ public class SkillService(IChatSetting chatSetting, ILog log)
 
     /// <summary>获取启用的原生工具列表（用于触发词匹配）。可在子类中覆盖以支持测试</summary>
     protected virtual IList<NativeTool> GetNativeToolsForTriggerMatch() => NativeTool.FindAllEnabled();
+
+    /// <summary>获取启用的自定义工具列表（用于触发词匹配）。可在子类中覆盖以支持测试</summary>
+    /// <remarks>触发词匹配是增强能力，读取失败时退化为空列表，不影响对话主流程</remarks>
+    protected virtual IList<CustomTool> GetCustomToolsForTriggerMatch()
+    {
+        try
+        {
+            return CustomToolService.FindAllEnabled();
+        }
+        catch (Exception ex)
+        {
+            log.Debug("Load custom tools for trigger match failed: {0}", ex.Message);
+            return [];
+        }
+    }
 
     /// <summary>按名称或编码查找技能</summary>
     /// <param name="name">技能名称或编码</param>

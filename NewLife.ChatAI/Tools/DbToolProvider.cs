@@ -1,25 +1,30 @@
 ﻿using NewLife.AI.Tools;
+using NewLife.Log;
 using NewLife.Serialization;
+using XCode.Membership;
+using ILog = NewLife.Log.ILog;
 
 namespace NewLife.ChatAI.Tools;
 
-/// <summary>DB 工具提供者。从 <see cref="NativeTool"/> 表读取已启用的工具定义，执行时通过 <see cref="ToolRegistry"/> 路由到原生 .NET 实现</summary>
+/// <summary>DB 工具提供者。从 <see cref="NativeTool"/> 与 <see cref="CustomTool"/> 读取已启用工具定义，调用时按来源路由</summary>
 /// <remarks>
-/// 职责（单一）：工具定义的"可见性开关"。
+/// 职责（单一）：工具定义的“可见性开关”。
 /// <list type="bullet">
-/// <item><description><b>GetTools</b>：从 DB 读取已启用工具的 schema，注入 AI 请求（运行时可热开关）</description></item>
-/// <item><description><b>CallToolAsync</b>：委托 <see cref="ToolRegistry"/> 执行原生实现；工具未在 Registry 中时抛 <see cref="KeyNotFoundException"/>，由上层 <c>ToolChatClient</c> 继续尝试下一个提供者（如 <c>McpClientService</c>）</description></item>
+/// <item><description><b>GetTools</b>：读取已启用工具的 schema 注入 AI 请求（运行时可热开关）</description></item>
+/// <item><description><b>CallToolAsync</b>：内置工具委托 <see cref="ToolRegistry"/>；自定义工具委托 <see cref="CustomToolService"/>，并按调用者身份校验可见性</description></item>
 /// </list>
-/// MCP 工具由独立的 <c>McpClientService</c> 实现，不在本类负责范围内。
+/// 工具未在 Registry 中时抛 <see cref="KeyNotFoundException"/>，由上层 <c>ToolChatClient</c> 继续尝试下一个提供者。
 /// </remarks>
-/// <remarks>初始化 DB 工具提供者</remarks>
 /// <param name="registry">原生工具注册表（持有全部 .NET 工具实现）</param>
 /// <param name="chatSetting">AI对话系统配置</param>
-public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting) : IToolProvider
+/// <param name="customToolService">自定义工具服务</param>
+/// <param name="log">日志</param>
+public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting, CustomToolService? customToolService = null, ILog? log = null) : IToolProvider
 {
     #region 缓存
     private IList<ChatTool>? _toolsCache;
     private ISet<String>? _systemNamesCache;
+    private Dictionary<String, CustomTool>? _customToolsCache;
     private Int64 _toolsCacheExpiry;
     /// <summary>全量工具列表缓存 TTL（毫秒）。NativeTool 实体缓存 60 s，此处在其上再缓存 ChatTool 构建结果</summary>
     private const Int64 ToolsCacheTtlMs = 30_000;
@@ -39,10 +44,18 @@ public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting) : I
         if (_toolsCache == null || now >= _toolsCacheExpiry)
             RefreshCache();
 
-        if (filterNames == null) return _toolsCache!;
+        var tools = _toolsCache!;
+
+        // 缓存之上的用户级过滤：自定义工具按角色/部门/项目可见性裁剪 schema。
+        // 仅在能解析到当前用户时过滤；匿名或后台场景返回全量，由 CallToolAsync 兜底拒绝。
+        var userId = ManageProvider.User?.ID ?? 0;
+        if (userId > 0 && _customToolsCache is { Count: > 0 })
+            tools = [.. tools.Where(t => t.Function?.Name is not { } name || !_customToolsCache.TryGetValue(name, out var tool) || CustomToolService.IsVisibleTo(tool, userId))];
+
+        if (filterNames == null) return tools;
 
         // 过滤：系统工具恒携带（每次请求自动注入）；非系统工具仅携带 filterNames 中引用的（从缓存中筛选，不再访问 DB）
-        return [.. _toolsCache!.Where(t => t.Function?.Name is { } name &&
+        return [.. tools.Where(t => t.Function?.Name is { } name &&
             (_systemNamesCache!.Contains(name) || filterNames.Contains(name)))];
     }
 
@@ -51,19 +64,13 @@ public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting) : I
     {
         var tools = new List<ChatTool>();
         var sysNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        var dbTools = NativeTool.FindAllEnabled();
-        foreach (var nt in dbTools)
+        var customs = new Dictionary<String, CustomTool>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var nt in NativeTool.FindAllEnabled())
         {
             if (nt.Name.IsNullOrEmpty()) continue;
 
             if (nt.IsSystem) sysNames.Add(nt.Name!);
-
-            Object? parameters = null;
-            if (!nt.Parameters.IsNullOrEmpty())
-            {
-                try { parameters = new JsonParser(nt.Parameters!).Decode(); }
-                catch { parameters = null; }
-            }
 
             tools.Add(new ChatTool
             {
@@ -72,32 +79,84 @@ public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting) : I
                 {
                     Name = nt.Name!,
                     Description = nt.Description,
-                    Parameters = parameters,
+                    Parameters = ParseParameters(nt.Parameters),
+                },
+            });
+        }
+
+        foreach (var ct in CustomToolService.FindAllEnabled())
+        {
+            if (ct.Name.IsNullOrEmpty()) continue;
+
+            // 自定义工具不作为系统工具自动注入
+            customs[ct.Name!] = ct;
+            tools.Add(new ChatTool
+            {
+                Type = "function",
+                Function = new FunctionDefinition
+                {
+                    Name = ct.Name!,
+                    Description = ct.Description,
+                    Parameters = ParseParameters(ct.Parameters),
                 },
             });
         }
 
         _toolsCache = tools;
         _systemNamesCache = sysNames;
+        _customToolsCache = customs;
         _toolsCacheExpiry = Runtime.TickCount64 + ToolsCacheTtlMs;
     }
 
-    /// <summary>通过 <see cref="ToolRegistry"/> 执行原生工具</summary>
+    private static Object? ParseParameters(String? json)
+    {
+        if (json.IsNullOrEmpty()) return null;
+
+        try { return new JsonParser(json!).Decode(); }
+        catch { return null; }
+    }
+
+    /// <summary>按名称调用工具。内置工具优先，其次自定义工具</summary>
     /// <param name="toolName">工具名称</param>
     /// <param name="arguments">参数 JSON 字符串</param>
     /// <param name="context">调用上下文</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>结构化工具结果；工具不在 Registry 中时抛 <see cref="KeyNotFoundException"/></returns>
+    /// <returns>结构化工具结果；工具不存在时抛 <see cref="KeyNotFoundException"/></returns>
     async Task<IToolResult> IToolProvider.CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
     {
-        var result = await registry.InvokeAsync(toolName, arguments, context, cancellationToken).ConfigureAwait(false);
+        // 1. 内置工具：命中则执行，未命中继续尝试自定义工具
+        try
+        {
+            var result = await registry.InvokeAsync(toolName, arguments, context, cancellationToken).ConfigureAwait(false);
 
-        // InvokeAsync 已将原始 IToolResult 存入 context.ToolResult（当工具方法返回 IToolResult 时），
-        // 优先返回它以保留 ForUser/ForLlm 受众分离；否则用返回字符串构造 ToolResult
-        if (context?.ToolResult is { } toolResult)
-            return toolResult;
+            // InvokeAsync 已将原始 IToolResult 存入 context.ToolResult（当工具方法返回 IToolResult 时），
+            // 优先返回它以保留 ForUser/ForLlm 受众分离；否则用返回字符串构造 ToolResult
+            if (context?.ToolResult is { } toolResult)
+                return toolResult;
 
-        return new ToolResult(result);
+            return new ToolResult(result);
+        }
+        catch (KeyNotFoundException) when (FindCustomTool(toolName) != null)
+        {
+            // 2. 自定义工具：落到下方执行
+        }
+
+        var tool = FindCustomTool(toolName) ?? throw new KeyNotFoundException(Localization.Translate("Tool [{0}] is not registered", toolName));
+
+        var service = customToolService ?? new CustomToolService(log ?? XTrace.Log);
+        var text = await service.ExecuteAsync(tool, arguments, context, cancellationToken).ConfigureAwait(false);
+        return new ToolResult(text);
+    }
+
+    private CustomTool? FindCustomTool(String name)
+    {
+        if (name.IsNullOrEmpty()) return null;
+
+        var now = Runtime.TickCount64;
+        if (_toolsCache == null || now >= _toolsCacheExpiry)
+            RefreshCache();
+
+        return _customToolsCache != null && _customToolsCache.TryGetValue(name, out var tool) ? tool : null;
     }
 
     IList<ChatTool> IToolProvider.GetTools(ISet<String>? filterNames)

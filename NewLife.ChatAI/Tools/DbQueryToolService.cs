@@ -95,7 +95,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         ValidateSql(sql);
 
         // 2. 表权限校验
-        var tableNames = ExtractTableNames(sql);
+        var tableNames = SqlGuard.ExtractTableNames(sql);
         var roleIds = GetRoleIds(context);
         foreach (var tableName in tableNames)
         {
@@ -115,7 +115,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         // 4. 执行SQL — 查询类走 Query，其他走 Execute
         try
         {
-            if (IsQuerySql(sql))
+            if (SqlGuard.IsQuery(sql))
             {
                 var table = dal.Query(sql);
 
@@ -175,35 +175,12 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
 
     #region SQL安全
 
-    /// <summary>判断 SQL 是否为查询类语句（SELECT / WITH）</summary>
-    private static Boolean IsQuerySql(String sql)
-    {
-        var trimmed = sql.TrimStart();
-        return trimmed.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) ||
-               trimmed.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>提取SQL语句的首个操作关键字（SELECT/INSERT/UPDATE/DELETE/CREATE 等）</summary>
-    private static String GetSqlOperation(String sql)
-    {
-        // 移除字符串字面量和注释，避免误匹配
-        var cleaned = Regex.Replace(sql, @"'[^']*'", "''", RegexOptions.None, TimeSpan.FromSeconds(1));
-        cleaned = Regex.Replace(cleaned, @"--[^\r\n]*", "", RegexOptions.None, TimeSpan.FromSeconds(1));
-        cleaned = Regex.Replace(cleaned, @"/\*[\s\S]*?\*/", "", RegexOptions.None, TimeSpan.FromSeconds(1));
-
-        var trimmed = cleaned.TrimStart();
-        var idx = trimmed.IndexOf(' ');
-        if (idx < 0) idx = trimmed.Length;
-
-        return trimmed[..idx].ToUpperInvariant();
-    }
-
     /// <summary>验证SQL安全性。SELECT/WITH 始终允许；其他操作须在 IChatSetting.QuerySqlAllowedOperations 白名单中</summary>
     private void ValidateSql(String sql)
     {
-        if (IsQuerySql(sql)) return;
+        if (SqlGuard.IsQuery(sql)) return;
 
-        var operation = GetSqlOperation(sql);
+        var operation = SqlGuard.GetOperation(sql);
         var allowed = chatSetting.QuerySqlAllowedOperations;
         if (allowed.IsNullOrEmpty())
             throw new InvalidOperationException(Localization.Translate("Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed", operation));
@@ -215,61 +192,11 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
             throw new InvalidOperationException(Localization.Translate("Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed", operation, allowed));
     }
 
-    /// <summary>提取SQL中的表名</summary>
-    private static HashSet<String> ExtractTableNames(String sql)
-    {
-        var tables = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        var matches = Regex.Matches(sql, @"\b(?:FROM|JOIN|INTO|UPDATE)\s+[\[`""]?(\w+)",
-            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-
-        foreach (Match m in matches)
-        {
-            var name = m.Groups[1].Value;
-            if (!name.IsNullOrEmpty() && !IsSqlKeyword(name))
-                tables.Add(name);
-        }
-
-        return tables;
-    }
-
-    private static Boolean IsSqlKeyword(String word)
-    {
-        return word.Equals("SELECT", StringComparison.OrdinalIgnoreCase) ||
-               word.Equals("SET", StringComparison.OrdinalIgnoreCase) ||
-               word.Equals("WHERE", StringComparison.OrdinalIgnoreCase) ||
-               word.Equals("VALUES", StringComparison.OrdinalIgnoreCase) ||
-               word.Equals("AS", StringComparison.OrdinalIgnoreCase) ||
-               word.Equals("ON", StringComparison.OrdinalIgnoreCase);
-    }
-
     #endregion
 
     #region 数据库连接
 
-    /// <summary>获取指定连接名的 DAL，支持从 DbAccessConfig 动态添加连接</summary>
-    /// <param name="connName">连接名</param>
-    /// <returns>DAL 实例，若无法找到则返回 null</returns>
-    private static DAL? GetDal(String connName)
-    {
-        // 优先查 DbAccessConfig 数据表（运行时可能修改连接字符串）
-        var cfg = DbAccessConfig.FindEnabledByConnName(connName);
-        if (cfg != null)
-        {
-            // 有自定义连接字符串时动态注册
-            if (!cfg.ConnString.IsNullOrEmpty())
-            {
-                var dbType = !cfg.DbType.IsNullOrEmpty() ? cfg.DbType : "SQLite";
-                DAL.AddConnStr(connName, cfg.ConnString, null, dbType);
-            }
-            return DAL.Create(connName);
-        }
-
-        // 回退检查 DAL.ConnStrs
-        if (DAL.ConnStrs != null && DAL.ConnStrs.ContainsKey(connName))
-            return DAL.Create(connName);
-
-        return null;
-    }
+    private static DAL? GetDal(String connName) => DbConnections.Resolve(connName);
 
     #endregion
 
