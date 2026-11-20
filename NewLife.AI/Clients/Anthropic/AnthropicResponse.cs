@@ -132,17 +132,7 @@ public class AnthropicResponse : IChatResponse
     {
         get
         {
-            if (_usageDetails == null && Usage != null)
-            {
-                _usageDetails = new UsageDetails
-                {
-                    InputTokens = Usage.InputTokens,
-                    OutputTokens = Usage.OutputTokens,
-                    TotalTokens = Usage.InputTokens + Usage.OutputTokens,
-                    CachedInputTokens = Usage.CacheReadInputTokens,
-                    CacheCreationTokens = Usage.CacheCreationInputTokens,
-                };
-            }
+            if (_usageDetails == null && Usage != null) _usageDetails = Usage.ToUsageDetails(includeInput: true);
             return _usageDetails;
         }
         set => _usageDetails = value;
@@ -232,17 +222,7 @@ public class AnthropicResponse : IChatResponse
             choice.Message.ToolCalls = toolCalls;
         }
 
-        if (Usage != null)
-        {
-            response.Usage = new UsageDetails
-            {
-                InputTokens = Usage.InputTokens,
-                OutputTokens = Usage.OutputTokens,
-                TotalTokens = Usage.InputTokens + Usage.OutputTokens,
-                CachedInputTokens = Usage.CacheReadInputTokens,
-                CacheCreationTokens = Usage.CacheCreationInputTokens,
-            };
-        }
+        if (Usage != null) response.Usage = Usage.ToUsageDetails(includeInput: true);
 
         return response;
     }
@@ -459,11 +439,27 @@ public class AnthropicUsage
     /// <returns>Anthropic 格式用量</returns>
     public static AnthropicUsage From(UsageDetails usage) => new()
     {
-        InputTokens = usage.InputTokens,
+        InputTokens = Math.Max(0, usage.InputTokens - usage.CachedInputTokens - usage.CacheCreationTokens),
         OutputTokens = usage.OutputTokens,
         CacheCreationInputTokens = usage.CacheCreationTokens,
         CacheReadInputTokens = usage.CachedInputTokens,
     };
+
+    /// <summary>转换为内部用量统计。Anthropic 的 input_tokens 不含缓存读写，统一加总后再计入输入</summary>
+    /// <param name="includeInput">是否包含输入 Token。流式 message_delta 只携带输出时传 false，避免用部分值覆盖 message_start 的总输入</param>
+    /// <returns>内部用量统计</returns>
+    public UsageDetails ToUsageDetails(Boolean includeInput)
+    {
+        var input = includeInput ? InputTokens + CacheReadInputTokens + CacheCreationInputTokens : 0;
+        return new UsageDetails
+        {
+            InputTokens = input,
+            OutputTokens = OutputTokens,
+            TotalTokens = includeInput ? input + OutputTokens : 0,
+            CachedInputTokens = CacheReadInputTokens,
+            CacheCreationTokens = CacheCreationInputTokens,
+        };
+    }
 }
 
 /// <summary>Anthropic SSE 流式事件。可表示 message_start / content_block_start / content_block_delta / content_block_stop / message_delta / message_stop</summary>
@@ -507,12 +503,7 @@ public class AnthropicStreamEvent
             case "message_start":
                 // message_start 携带 input_tokens 及缓存读写 Token（cache_read_input_tokens / cache_creation_input_tokens），流式路径一并映射避免缓存计费缺失
                 if (Message?.Usage != null)
-                    response.Usage = new UsageDetails
-                    {
-                        InputTokens = Message.Usage.InputTokens,
-                        CachedInputTokens = Message.Usage.CacheReadInputTokens,
-                        CacheCreationTokens = Message.Usage.CacheCreationInputTokens,
-                    };
+                    response.Usage = Message.Usage.ToUsageDetails(includeInput: true);
                 response.AddDelta(null, null, null);
                 return response;
 
@@ -553,12 +544,7 @@ public class AnthropicStreamEvent
                     response.AddDelta(null, null, AnthropicResponse.MapStopReason(Delta.StopReason));
                 // message_delta 携带 output_tokens，部分 API 版本亦在此下发缓存读写 Token，一并映射
                 if (Usage != null)
-                    response.Usage = new UsageDetails
-                    {
-                        OutputTokens = Usage.OutputTokens,
-                        CachedInputTokens = Usage.CacheReadInputTokens,
-                        CacheCreationTokens = Usage.CacheCreationInputTokens,
-                    };
+                    response.Usage = Usage.ToUsageDetails(includeInput: false);
                 return response;
 
             case "message_stop":

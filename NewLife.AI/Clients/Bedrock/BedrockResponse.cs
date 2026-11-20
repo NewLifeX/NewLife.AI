@@ -112,15 +112,7 @@ public class BedrockResponse : IChatResponse
     {
         get
         {
-            if (_usageDetails == null && Usage != null)
-            {
-                _usageDetails = new UsageDetails
-                {
-                    InputTokens = Usage.InputTokens,
-                    OutputTokens = Usage.OutputTokens,
-                    TotalTokens = Usage.InputTokens + Usage.OutputTokens,
-                };
-            }
+            if (_usageDetails == null && Usage != null) _usageDetails = Usage.ToUsageDetails();
             return _usageDetails;
         }
         set => _usageDetails = value;
@@ -213,15 +205,7 @@ public class BedrockResponse : IChatResponse
             choice.Message.ToolCalls = toolCalls;
         }
 
-        if (Usage != null)
-        {
-            response.Usage = new UsageDetails
-            {
-                InputTokens = Usage.InputTokens,
-                OutputTokens = Usage.OutputTokens,
-                TotalTokens = Usage.InputTokens + Usage.OutputTokens,
-            };
-        }
+        if (Usage != null) response.Usage = Usage.ToUsageDetails();
 
         return response;
     }
@@ -368,8 +352,10 @@ public class BedrockResponse : IChatResponse
                 {
                     Usage = new BedrockResponseUsage
                     {
-                        InputTokens = chunk.Usage.InputTokens,
+                        InputTokens = Math.Max(0, chunk.Usage.InputTokens - chunk.Usage.CachedInputTokens - chunk.Usage.CacheCreationTokens),
                         OutputTokens = chunk.Usage.OutputTokens,
+                        CacheReadInputTokens = chunk.Usage.CachedInputTokens,
+                        CacheWriteInputTokens = chunk.Usage.CacheCreationTokens,
                     }
                 }
             });
@@ -451,19 +437,42 @@ public class BedrockResponseReasoningContent
 /// <summary>Bedrock 令牌用量统计</summary>
 public class BedrockResponseUsage
 {
-    /// <summary>输入令牌数</summary>
+    /// <summary>输入令牌数。Bedrock 语义为未命中缓存的普通输入令牌</summary>
     public Int32 InputTokens { get; set; }
 
     /// <summary>输出令牌数</summary>
     public Int32 OutputTokens { get; set; }
 
-    /// <summary>从内部用量统计转换</summary>
+    /// <summary>缓存命中输入令牌数</summary>
+    public Int32 CacheReadInputTokens { get; set; }
+
+    /// <summary>缓存创建输入令牌数</summary>
+    public Int32 CacheWriteInputTokens { get; set; }
+
+    /// <summary>转换为内部用量统计。输入令牌 = 普通 + 缓存命中 + 缓存创建，与 Anthropic 口径一致</summary>
+    /// <returns>内部用量统计</returns>
+    public UsageDetails ToUsageDetails()
+    {
+        var input = InputTokens + CacheReadInputTokens + CacheWriteInputTokens;
+        return new UsageDetails
+        {
+            InputTokens = input,
+            OutputTokens = OutputTokens,
+            TotalTokens = input + OutputTokens,
+            CachedInputTokens = CacheReadInputTokens,
+            CacheCreationTokens = CacheWriteInputTokens,
+        };
+    }
+
+    /// <summary>从内部用量统计转换。反向拆分出未命中缓存的普通输入令牌</summary>
     /// <param name="usage">内部用量统计</param>
     /// <returns>Bedrock 格式用量</returns>
     public static BedrockResponseUsage From(UsageDetails usage) => new()
     {
-        InputTokens = usage.InputTokens,
+        InputTokens = Math.Max(0, usage.InputTokens - usage.CachedInputTokens - usage.CacheCreationTokens),
         OutputTokens = usage.OutputTokens,
+        CacheReadInputTokens = usage.CachedInputTokens,
+        CacheWriteInputTokens = usage.CacheCreationTokens,
     };
 }
 
@@ -528,11 +537,7 @@ public class BedrockStreamEvent
 
         if (Metadata?.Usage != null)
         {
-            response.Usage = new UsageDetails
-            {
-                InputTokens = Metadata.Usage.InputTokens,
-                OutputTokens = Metadata.Usage.OutputTokens,
-            };
+            response.Usage = Metadata.Usage.ToUsageDetails();
             response.AddDelta(null, null, null);
             return response;
         }

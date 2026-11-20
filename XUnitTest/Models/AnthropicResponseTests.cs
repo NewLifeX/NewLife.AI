@@ -63,9 +63,14 @@ public class AnthropicResponseTests
         Assert.Equal(40, result.Usage.CacheReadInputTokens);
 
         // 统一 UsageDetails 映射（UsageService 计费消费路径）
+        // Anthropic 的 input_tokens 不含缓存读写，统一口径为“普通 + 命中 + 创建”
         var unified = result.ToChatResponse("claude-sonnet-4-6").Usage!;
+        Assert.Equal(190, unified.InputTokens);
+        Assert.Equal(30, unified.OutputTokens);
+        Assert.Equal(220, unified.TotalTokens);
         Assert.Equal(40, unified.CachedInputTokens);
         Assert.Equal(50, unified.CacheCreationTokens);
+        Assert.Equal(40.0 / 190.0, unified.CachedInputTokens / (Double)unified.InputTokens, 4);
     }
 
     [Fact]

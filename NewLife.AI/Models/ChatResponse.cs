@@ -201,6 +201,18 @@ public class UsageDetails
     /// <summary>文本输出Token数</summary>
     public Int32 OutputTextTokens { get; set; }
 
+    /// <summary>输入字节数。最终请求文本（含工具定义）的 UTF-8 字节数，用于校准 Token 估算</summary>
+    public Int64 InputBytes { get; set; }
+
+    /// <summary>输出字节数。输出正文、思考内容与工具调用参数的 UTF-8 字节数</summary>
+    public Int64 OutputBytes { get; set; }
+
+    /// <summary>估算输入Token数。请求前按 TokenEstimator 估算，用于计算估算误差</summary>
+    public Int32 EstimatedInputTokens { get; set; }
+
+    /// <summary>完成原因。stop=正常结束/length=输出截断/tool_calls=工具调用/error=异常</summary>
+    public String? FinishReason { get; set; }
+
     /// <summary>耗时。本次LLM调用的端到端毫秒数</summary>
     public Int32 ElapsedMs { get; set; }
 
@@ -223,6 +235,10 @@ public class UsageDetails
             InputTextTokens = incoming.InputTextTokens != 0 ? incoming.InputTextTokens : InputTextTokens,
             OutputAudioTokens = incoming.OutputAudioTokens != 0 ? incoming.OutputAudioTokens : OutputAudioTokens,
             OutputTextTokens = incoming.OutputTextTokens != 0 ? incoming.OutputTextTokens : OutputTextTokens,
+            InputBytes = incoming.InputBytes != 0 ? incoming.InputBytes : InputBytes,
+            OutputBytes = incoming.OutputBytes != 0 ? incoming.OutputBytes : OutputBytes,
+            EstimatedInputTokens = incoming.EstimatedInputTokens != 0 ? incoming.EstimatedInputTokens : EstimatedInputTokens,
+            FinishReason = incoming.FinishReason ?? FinishReason,
             ElapsedMs = incoming.ElapsedMs != 0 ? incoming.ElapsedMs : ElapsedMs,
         };
         // 填充后若 TotalTokens 仍为 0 但已有分项，则由分项推算（Anthropic 分块场景兜底）
@@ -249,6 +265,10 @@ public class UsageDetails
             InputTextTokens = InputTextTokens + other.InputTextTokens,
             OutputAudioTokens = OutputAudioTokens + other.OutputAudioTokens,
             OutputTextTokens = OutputTextTokens + other.OutputTextTokens,
+            InputBytes = InputBytes + other.InputBytes,
+            OutputBytes = OutputBytes + other.OutputBytes,
+            EstimatedInputTokens = EstimatedInputTokens + other.EstimatedInputTokens,
+            FinishReason = other.FinishReason ?? FinishReason,
             ElapsedMs = ElapsedMs + other.ElapsedMs,
         };
     }
