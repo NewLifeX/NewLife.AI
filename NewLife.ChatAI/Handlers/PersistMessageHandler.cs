@@ -113,6 +113,19 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                     assistantMsg.ToolCalls = NewLife.StarChat.Services.ToolCallStore.Split(assistantMsg.ConversationId, assistantMsg.Id, assistantMsg.ToolCalls);
 #endif
                 assistantMsg.Update();
+
+#if STARCHAT
+                // 工具循环检查点：请求结束后落最终状态，避免下一轮把已完成任务误判为中断
+                if (assistantMsg.Id > 0)
+                {
+                    var checkpoint = NewLife.StarChat.Entity.AgentTaskCheckpoint.FindByTaskId($"conv_{assistantMsg.ConversationId}_msg_{assistantMsg.Id}");
+                    if (checkpoint != null)
+                    {
+                        checkpoint.Status = context.HasError ? 3 : 2;
+                        checkpoint.Update();
+                    }
+                }
+#endif
             }
 
             // 用户消息
