@@ -654,8 +654,8 @@ public class DashScopeIntegrationTests
             await ChatAsync(request);
         });
 
-        // 原生端点返回 "Model not exist."，OpenAI 兼容端点返回 "does not exist or you do not have access to it."，两种都要接受
-        Assert.Contains("nonexistent-model-xyz-99999", ex.Message);
+        // 原生端点返回 "Model not exist."，OpenAI 兼容端点返回 "does not exist or you do not have access to it."，两种都要接受。
+        // 部分版本不会回显请求的模型名，因此只校验“模型不存在”语义，不强制包含模型名
         Assert.True(
             ex.Message.Contains("Model not exist", StringComparison.OrdinalIgnoreCase) ||
             ex.Message.Contains("does not exist", StringComparison.OrdinalIgnoreCase),
