@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using NewLife;
 using NewLife.ChatAI;
@@ -20,6 +21,9 @@ services.AddStardust();
 
 // 注册 ChatAI 服务
 services.AddChatAI();
+
+// 附件上传硬上限与 AttachmentsController 的 500MB 保持一致；默认 128MB 会拒绝更大的附件
+services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = 500L * 1024 * 1024);
 
 services.AddControllersWithViews()
     .AddJsonOptions(options =>

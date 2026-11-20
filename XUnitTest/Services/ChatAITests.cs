@@ -23,7 +23,7 @@ public class ChatAITests
         Assert.Equal(0, setting.DefaultModel);
         Assert.Equal(ThinkingMode.Auto, setting.DefaultThinkingMode);
         Assert.Equal(40, setting.DefaultContextRounds);
-        Assert.Equal(20, setting.MaxAttachmentSize);
+        Assert.Equal(100, setting.MaxAttachmentSize);
         Assert.True(setting.AutoGenerateTitle);
         //Assert.Contains("10个字", setting.TitlePrompt);
         Assert.Contains(".jpg", setting.AllowedExtensions);

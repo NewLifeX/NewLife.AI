@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Tools;
 using NewLife.Log;
 using NewLife.Office;
+using NewLife.Office.Excel;
 using NewLife.Serialization;
 using Attachment = NewLife.Cube.Entity.Attachment;
 
@@ -25,7 +27,16 @@ public static class AttachmentContentBuilder
     /// <summary>直接注入上下文的字符上限。超过该长度只注入开头，并把完整文本留给 read_file 分页读取</summary>
     public const Int32 MaxInlineDocumentChars = 8_000;
 
-    /// <summary>按纯文本处理的格式。<see cref="OfficeFactory.Detect"/> 对文本类内容统一返回 md</summary>
+    /// <summary>超过该大小的 Office 文件不再整本转 Markdown，改用有界预览，避免 100MB 文件在首轮对话时占满内存</summary>
+    public const Int64 MaxFullOfficeExtractBytes = 10L * 1024 * 1024;
+
+    /// <summary>Excel 有界预览的最大行数</summary>
+    public const Int32 MaxExcelPreviewRows = 50;
+
+    /// <summary>大 CSV/TSV 文本预览的最大字节数。完整数据应通过 query_table 流式查询</summary>
+    public const Int32 MaxSpreadsheetTextPreviewBytes = 256 * 1024;
+
+    /// <summary>按纯文本处理的格式。<see cref="OfficeFactory.Detect(Stream)"/> 对文本类内容统一返回 md</summary>
     private static readonly String[] _textFormats = ["md", "txt", "csv", "tsv", "json", "xml", "html", "htm", "log", "yml", "yaml"];
 
     private static readonly String[] _imageKeywords = ["图片", "照片"];
@@ -214,6 +225,192 @@ public static class AttachmentContentBuilder
         return ExtractMarkdown(() => new MemoryStream(data, false), fileName);
     }
 
+    /// <summary>按文件大小选择提取策略：大 Office 文件只做有界预览，避免整本转换占满内存</summary>
+    private static String? ExtractDocumentText(String filePath, String? fileName, Int64 size)
+    {
+        if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) return null;
+
+        if (ShouldUsePreview(fileName, size))
+        {
+            var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+            if (ext is ".xlsx" or ".xlsm") return BuildExcelPreview(filePath, fileName);
+            if (IsSpreadsheetTextExtension(ext)) return BuildSpreadsheetTextPreview(filePath, fileName, size);
+            return BuildLargeFileNote(fileName, size);
+        }
+
+        return ExtractDocumentAsMarkdown(filePath, fileName);
+    }
+
+    /// <summary>按文件大小选择提取策略：大 Office 文件只做有界预览，避免整本转换占满内存</summary>
+    private static String? ExtractDocumentText(Byte[] data, String? fileName, Int64 size)
+    {
+        if (data == null || data.Length == 0) return null;
+        if (size <= 0) size = data.Length;
+
+        if (ShouldUsePreview(fileName, size))
+        {
+            var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+            if (ext is ".xlsx" or ".xlsm") return BuildExcelPreview(data, fileName);
+            if (IsSpreadsheetTextExtension(ext)) return BuildSpreadsheetTextPreview(data, fileName, size);
+            return BuildLargeFileNote(fileName, size);
+        }
+
+        return ExtractDocumentAsMarkdown(data, fileName);
+    }
+
+    /// <summary>是否对大文件启用有界预览。Office 与 CSV/TSV 生效，避免整本转换占满内存</summary>
+    /// <param name="fileName">文件名</param>
+    /// <param name="size">文件大小</param>
+    /// <returns>大文件返回 true</returns>
+    private static Boolean ShouldUsePreview(String? fileName, Int64 size)
+    {
+        if (size <= MaxFullOfficeExtractBytes) return false;
+
+        var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+        return IsOfficeExtension(fileName) || IsSpreadsheetTextExtension(ext);
+    }
+
+    private static Boolean IsOfficeExtension(String? fileName)
+    {
+        var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+        return ext is ".xlsx" or ".xlsm" or ".xls" or ".docx" or ".doc" or ".pptx" or ".ppt" or ".pdf" or ".rtf" or ".ods";
+    }
+
+    private static Boolean IsSpreadsheetTextExtension(String? ext) => ext is ".csv" or ".tsv";
+
+    private static String BuildSpreadsheetTextPreview(String filePath, String? fileName, Int64 size)
+    {
+        using var stream = File.OpenRead(filePath);
+        var buffer = new Byte[(Int32)Math.Min(stream.Length, MaxSpreadsheetTextPreviewBytes)];
+        var offset = 0;
+        while (offset < buffer.Length)
+        {
+            var count = stream.Read(buffer, offset, buffer.Length - offset);
+            if (count <= 0) break;
+            offset += count;
+        }
+
+        return BuildSpreadsheetTextPreview(buffer.AsSpan(0, offset).ToArray(), fileName, size);
+    }
+
+    private static String BuildSpreadsheetTextPreview(Byte[] data, String? fileName, Int64 size)
+    {
+        var count = Math.Min(data.Length, MaxSpreadsheetTextPreviewBytes);
+        var text = DecodeText(data[..count]);
+        if (text.Length > MaxInlineDocumentChars) text = text[..MaxInlineDocumentChars];
+
+        var mb = size > 0 ? size / 1024d / 1024d : 0;
+        return $"【附件：{fileName}】\n（文件较大（{mb:F1}MB），仅预览前 {MaxSpreadsheetTextPreviewBytes / 1024}KB、{MaxInlineDocumentChars:N0} 字符。完整表格数据请用 query_table 流式查询。）\n{text}";
+    }
+
+    private static String BuildLargeFileNote(String? fileName, Int64 size)
+    {
+        var mb = size > 0 ? size / 1024d / 1024d : 0;
+        return $"【附件：{fileName}】\n（文件较大（{mb:F1}MB），已跳过整本文本转换，避免占用过多内存。请用 office_inspect 查看结构；xlsx 表格数据用 query_table 查询；其他格式请说明要查看的工作表、页码或章节。）";
+    }
+
+    /// <summary>生成 Excel 大文件的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
+    /// <param name="filePath">文件路径</param>
+    /// <param name="fileName">原始文件名</param>
+    /// <param name="maxRows">每个工作表的最大预览行数</param>
+    /// <returns>Markdown 预览；文件缺失或无法读取时返回 null</returns>
+    internal static String? BuildExcelPreview(String filePath, String? fileName, Int32 maxRows = MaxExcelPreviewRows)
+    {
+        if (filePath.IsNullOrEmpty() || !File.Exists(filePath)) return null;
+
+        using var stream = File.OpenRead(filePath);
+        return BuildExcelPreview(stream, fileName, maxRows);
+    }
+
+    /// <summary>生成 Excel 大文件的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
+    /// <param name="data">文件字节内容</param>
+    /// <param name="fileName">原始文件名</param>
+    /// <param name="maxRows">每个工作表的最大预览行数</param>
+    /// <returns>Markdown 预览；内容为空或无法读取时返回 null</returns>
+    internal static String? BuildExcelPreview(Byte[] data, String? fileName, Int32 maxRows = MaxExcelPreviewRows)
+    {
+        if (data == null || data.Length == 0) return null;
+
+        using var stream = new MemoryStream(data, false);
+        return BuildExcelPreview(stream, fileName, maxRows);
+    }
+
+    private static String? BuildExcelPreview(Stream stream, String? fileName, Int32 maxRows)
+    {
+        if (maxRows < 1) maxRows = 1;
+        if (maxRows > 200) maxRows = 200;
+
+        var size = stream.CanSeek ? stream.Length : 0;
+        try
+        {
+            using var reader = new ExcelReader(stream, Encoding.UTF8);
+            var sheets = reader.Sheets?.ToList() ?? [];
+            if (sheets.Count == 0) return null;
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"【附件：{fileName}】");
+            sb.AppendLine($"（文件较大，已跳过整本转换，以下最多显示每个工作表前 {maxRows} 行（含表头）。完整数据请用 query_table 查询，结构请用 office_inspect。）");
+
+            var previewSheets = sheets.Take(3).ToList();
+            foreach (var sheet in previewSheets)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"## {sheet}");
+
+                var rows = reader.ReadRows(sheet).Take(maxRows).ToList();
+                if (rows.Count == 0)
+                {
+                    sb.AppendLine("（空表）");
+                    continue;
+                }
+
+                var maxCols = rows.Max(e => e.Length);
+                while (maxCols > 0 && rows.All(e => e.Length <= maxCols - 1 || IsEmptyCell(e[maxCols - 1])))
+                    maxCols--;
+
+                if (maxCols == 0)
+                {
+                    sb.AppendLine("（空表）");
+                    continue;
+                }
+
+                for (var r = 0; r < rows.Count; r++)
+                {
+                    sb.Append('|');
+                    for (var c = 0; c < maxCols; c++)
+                    {
+                        var value = c < rows[r].Length ? Convert.ToString(rows[r][c], CultureInfo.InvariantCulture) : null;
+                        sb.Append(' ').Append(EscapeMarkdownCell(value)).Append(" |");
+                    }
+                    sb.AppendLine();
+
+                    if (r == 0)
+                    {
+                        sb.Append('|');
+                        for (var c = 0; c < maxCols; c++) sb.Append(" --- |");
+                        sb.AppendLine();
+                    }
+                }
+            }
+
+            if (sheets.Count > previewSheets.Count)
+                sb.AppendLine($"\n… 还有 {sheets.Count - previewSheets.Count} 个工作表未预览。");
+
+            return TruncateDocument(sb.ToString());
+        }
+        catch (Exception ex)
+        {
+            XTrace.WriteLine("[AttachmentContentBuilder] Excel 预览失败：{0} {1}", fileName, ex.Message);
+            return BuildLargeFileNote(fileName, size);
+        }
+    }
+
+    private static Boolean IsEmptyCell(Object? value)
+        => value == null || value is DBNull || String.IsNullOrWhiteSpace(Convert.ToString(value, CultureInfo.InvariantCulture));
+
+    private static String EscapeMarkdownCell(String? value)
+        => (value ?? String.Empty).Replace("\r", " ").Replace("\n", " ").Replace("|", "\\|").Trim();
+
     /// <summary>文档提取主流程：内容嗅探 → Office 解析 → 纯文本兜底</summary>
     /// <param name="open">打开内容流的委托，可重复调用</param>
     /// <param name="fileName">原始文件名，仅用于日志</param>
@@ -387,7 +584,8 @@ public static class AttachmentContentBuilder
     {
         if (att == null) return null;
 
-        var cacheFile = GetCachePath(att);
+        var usePreview = ShouldUsePreview(att.FileName, att.Size);
+        var cacheFile = usePreview ? GetPreviewCachePath(att) : GetCachePath(att);
         try
         {
             if (File.Exists(cacheFile)) return File.ReadAllText(cacheFile, Encoding.UTF8);
@@ -395,8 +593,8 @@ public static class AttachmentContentBuilder
         catch (Exception ex) { XTrace.WriteException(ex); }
 
         var text = att.IsLocalStorage()
-            ? ExtractDocumentAsMarkdown(att.GetFilePath()!, att.FileName)
-            : ExtractDocumentAsMarkdown(ReadAttachmentBytes(att) ?? [], att.FileName);
+            ? ExtractDocumentText(att.GetFilePath()!, att.FileName, att.Size)
+            : ExtractDocumentText(ReadAttachmentBytes(att) ?? [], att.FileName, att.Size);
 
         // 云存储附件下载失败时不写缓存，避免把空内容固化下来
         if (!text.IsNullOrEmpty() && cacheFile != null)
@@ -417,6 +615,11 @@ public static class AttachmentContentBuilder
     /// <param name="att">附件实体</param>
     /// <returns>缓存文件完整路径（按附件编号+大小隔离）</returns>
     public static String GetCachePath(Attachment att) => Path.Combine(_cacheDir, $"{att.Id}.{att.Size}.md");
+
+    /// <summary>获取大文件有界预览的缓存文件路径。与完整文本缓存分开，避免旧的整本缓存绕过预览策略</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>缓存文件完整路径（按附件编号+大小隔离）</returns>
+    public static String GetPreviewCachePath(Attachment att) => Path.Combine(_cacheDir, $"{att.Id}.{att.Size}.preview.md");
 
     /// <summary>每日例行清理：删除过期缓存，并在总量超限时按写入时间从旧到新淘汰。
     /// 仅在成功写入缓存后触发，进程内每天最多一次</summary>
@@ -470,6 +673,31 @@ public static class AttachmentContentBuilder
                 if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理附件文本缓存 {0} 个", count);
             }
             catch (Exception ex) { XTrace.WriteException(ex); }
+        }
+    }
+
+    /// <summary>打开附件内容流。本地存储直接读磁盘，云存储下载到内存流；调用方负责释放</summary>
+    /// <param name="att">附件实体</param>
+    /// <returns>内容流；文件缺失或存储不可访问时返回 null</returns>
+    public static Stream? OpenAttachment(Attachment att)
+    {
+        if (att == null) return null;
+
+        try
+        {
+            if (att.IsLocalStorage())
+            {
+                var filePath = att.GetFilePath();
+                return filePath.IsNullOrEmpty() || !File.Exists(filePath) ? null : File.OpenRead(filePath!);
+            }
+
+            var bytes = ReadAttachmentBytes(att);
+            return bytes == null ? null : new MemoryStream(bytes, false);
+        }
+        catch (Exception ex)
+        {
+            XTrace.WriteException(ex);
+            return null;
         }
     }
 
