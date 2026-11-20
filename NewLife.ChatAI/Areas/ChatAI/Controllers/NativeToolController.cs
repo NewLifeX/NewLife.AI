@@ -78,6 +78,6 @@ public class NativeToolController(ToolRegistry registry) : EntityController<Nati
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return NativeTool.Search(enable, isSystem, isLocked, start, end, p["Q"], p);
+        return NativeTool.Search(p["category"], enable, isSystem, isLocked, start, end, p["Q"], p);
     }
 }

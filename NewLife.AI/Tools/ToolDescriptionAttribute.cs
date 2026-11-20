@@ -4,7 +4,7 @@
 /// <remarks>
 /// 方法的 <c>&lt;param&gt;</c>）会被自动提取为工具描述。
 /// <code>
-/// [ToolDescription("get_weather")]
+/// [ToolDescription("get_weather", Category = "网络")]
 /// public async Task&lt;String&gt; GetWeatherAsync(String city)
 /// {
 ///     // ...
@@ -33,6 +33,9 @@ public sealed class ToolDescriptionAttribute : Attribute
 
     /// <summary>是否系统工具。true 时每次 LLM 请求自动携带，无需 @引用；false 时需在消息中 @工具名 显式引用</summary>
     public Boolean IsSystem { get; set; }
+
+    /// <summary>工具分类。用于后台管理分组与 @引用 展示，如基础/网络/知识/办公；不参与模型 Schema</summary>
+    public String? Category { get; set; }
 
     /// <summary>触发词。以英文短语为源文，逗号分隔；消息命中任一触发词时可自动激活该工具，当前语言译文由词表 trigger: 词条提供</summary>
     public String? Triggers { get; set; }

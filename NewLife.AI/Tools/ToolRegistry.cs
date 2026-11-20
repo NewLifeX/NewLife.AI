@@ -159,6 +159,7 @@ public class ToolRegistry : IToolProvider
 
         model.Name = toolName;
         model.DisplayName = ResolveDisplayName(method, description, toolName);
+        model.Category = attr.Category.IsNullOrWhiteSpace() ? null : attr.Category.Trim();
         model.Description = description;
         model.Parameters = function.Parameters?.ToJson();
         model.Triggers = NormalizeTriggers(attr.Triggers);
@@ -285,6 +286,9 @@ public class ToolRegistry : IToolProvider
             record.Parameters = model.Parameters;
             record.Triggers = model.Triggers;
             record.AssistantTriggers = model.AssistantTriggers;
+
+            // 分类以代码声明为准；未声明时保留后台手工填写的值
+            if (!model.Category.IsNullOrEmpty()) record.Category = model.Category;
         }
 
         save(record);

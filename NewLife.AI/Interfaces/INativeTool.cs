@@ -20,6 +20,9 @@ public partial interface INativeTool
     /// <summary>显示名称。工具的中文名称，用于后台展示</summary>
     String? DisplayName { get; set; }
 
+    /// <summary>分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖</summary>
+    String? Category { get; set; }
+
     /// <summary>类名。工具方法所在类的全限定类名，如NewLife.AI.Tools.BuiltinToolService</summary>
     String? ClassName { get; set; }
 

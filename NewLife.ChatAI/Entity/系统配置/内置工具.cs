@@ -18,6 +18,7 @@ namespace NewLife.ChatAI.Entity;
 [DataObject]
 [Description("内置工具。系统内置的.NET工具函数，启动时自动扫描注册，管理员可在后台管理")]
 [BindIndex("IU_NativeTool_Name", true, "Name")]
+[BindIndex("IX_NativeTool_Category", false, "Category")]
 [BindIndex("IX_NativeTool_Enable", false, "Enable")]
 [BindTable("NativeTool", Description = "内置工具。系统内置的.NET工具函数，启动时自动扫描注册，管理员可在后台管理", ConnName = "ChatAI", DbType = DatabaseType.None)]
 public partial class NativeTool
@@ -46,6 +47,14 @@ public partial class NativeTool
     [DataObjectField(false, false, true, 50)]
     [BindColumn("DisplayName", "显示名称。工具的中文名称，用于后台展示", "")]
     public String? DisplayName { get => _DisplayName; set { if (OnPropertyChanging("DisplayName", value)) { _DisplayName = value; OnPropertyChanged("DisplayName"); } } }
+
+    private String? _Category;
+    /// <summary>分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖</summary>
+    [DisplayName("分类")]
+    [Description("分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖")]
+    [DataObjectField(false, false, true, 50)]
+    [BindColumn("Category", "分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖", "")]
+    public String? Category { get => _Category; set { if (OnPropertyChanging("Category", value)) { _Category = value; OnPropertyChanged("Category"); } } }
 
     private String? _ClassName;
     /// <summary>类名。工具方法所在类的全限定类名，如NewLife.AI.Tools.BuiltinToolService</summary>
@@ -80,17 +89,17 @@ public partial class NativeTool
     public String? Parameters { get => _Parameters; set { if (OnPropertyChanging("Parameters", value)) { _Parameters = value; OnPropertyChanged("Parameters"); } } }
 
     private String? _Triggers;
-    /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+    /// <summary>触发词。逗号分隔，以英文短语为源文（如 weather,forecast），消息命中时自动激活该工具（仅 IsSystem=false 生效）；当前语言说法由词表 trigger: 词条提供</summary>
     [DisplayName("触发词")]
-    [Description("触发词。逗号分隔的关键词列表，消息包含任一词时自动激活该工具（仅IsSystem=false生效）")]
+    [Description("触发词。逗号分隔，以英文短语为源文（如 weather,forecast），消息命中时自动激活该工具（仅 IsSystem=false 生效）；当前语言说法由词表 trigger: 词条提供")]
     [DataObjectField(false, false, true, 500)]
     [BindColumn("Triggers", "触发词。逗号分隔，以英文短语为源文（如 weather,forecast），消息命中时自动激活该工具（仅 IsSystem=false 生效）；当前语言说法由词表 trigger: 词条提供", "")]
     public String? Triggers { get => _Triggers; set { if (OnPropertyChanging("Triggers", value)) { _Triggers = value; OnPropertyChanged("Triggers"); } } }
 
     private String? _AssistantTriggers;
-    /// <summary>助手触发词。逗号分隔，AI上一轮回复包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+    /// <summary>助手触发词。逗号分隔，同样以英文短语为源文，AI 上一轮回复命中时自动激活该工具（仅 IsSystem=false 生效）</summary>
     [DisplayName("助手触发词")]
-    [Description("助手触发词。逗号分隔，AI上一轮回复包含任一词时自动激活该工具（仅IsSystem=false生效）")]
+    [Description("助手触发词。逗号分隔，同样以英文短语为源文，AI 上一轮回复命中时自动激活该工具（仅 IsSystem=false 生效）")]
     [DataObjectField(false, false, true, 500)]
     [BindColumn("AssistantTriggers", "助手触发词。逗号分隔，同样以英文短语为源文，AI 上一轮回复命中时自动激活该工具（仅 IsSystem=false 生效）", "")]
     public String? AssistantTriggers { get => _AssistantTriggers; set { if (OnPropertyChanging("AssistantTriggers", value)) { _AssistantTriggers = value; OnPropertyChanged("AssistantTriggers"); } } }
@@ -226,6 +235,7 @@ public partial class NativeTool
             "Id" => _Id,
             "Name" => _Name,
             "DisplayName" => _DisplayName,
+            "Category" => _Category,
             "ClassName" => _ClassName,
             "MethodName" => _MethodName,
             "Description" => _Description,
@@ -255,6 +265,7 @@ public partial class NativeTool
                 case "Id": _Id = value.ToInt(); break;
                 case "Name": _Name = Convert.ToString(value); break;
                 case "DisplayName": _DisplayName = Convert.ToString(value); break;
+                case "Category": _Category = Convert.ToString(value); break;
                 case "ClassName": _ClassName = Convert.ToString(value); break;
                 case "MethodName": _MethodName = Convert.ToString(value); break;
                 case "Description": _Description = Convert.ToString(value); break;
@@ -316,10 +327,24 @@ public partial class NativeTool
 
         //return Find(_.Name == name);
     }
+
+    /// <summary>根据分类查找</summary>
+    /// <param name="category">分类</param>
+    /// <returns>实体列表</returns>
+    public static IList<NativeTool> FindAllByCategory(String? category)
+    {
+        if (category == null) return [];
+
+        // 实体缓存
+        if (Meta.Session.Count < MaxCacheCount) return Meta.Cache.FindAll(e => e.Category.EqualIgnoreCase(category));
+
+        return FindAll(_.Category == category);
+    }
     #endregion
 
     #region 高级查询
     /// <summary>高级查询</summary>
+    /// <param name="category">分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖</param>
     /// <param name="enable">启用。是否启用此工具，禁用后不传给LLM调用</param>
     /// <param name="isSystem">系统工具。每次LLM请求自动携带，无需@引用，如当前时间、当前用户信息</param>
     /// <param name="isLocked">锁定。锁定后启动扫描时不再覆盖描述和参数Schema信息，可用于手工调整</param>
@@ -328,10 +353,11 @@ public partial class NativeTool
     /// <param name="key">关键字</param>
     /// <param name="page">分页参数信息。可携带统计和数据权限扩展查询等信息</param>
     /// <returns>实体列表</returns>
-    public static IList<NativeTool> Search(Boolean? enable, Boolean? isSystem, Boolean? isLocked, DateTime start, DateTime end, String key, PageParameter page)
+    public static IList<NativeTool> Search(String? category, Boolean? enable, Boolean? isSystem, Boolean? isLocked, DateTime start, DateTime end, String key, PageParameter page)
     {
         var exp = new WhereExpression();
 
+        if (!category.IsNullOrEmpty()) exp &= _.Category == category;
         if (enable != null) exp &= _.Enable == enable;
         if (isSystem != null) exp &= _.IsSystem == isSystem;
         if (isLocked != null) exp &= _.IsLocked == isLocked;
@@ -355,6 +381,9 @@ public partial class NativeTool
         /// <summary>显示名称。工具的中文名称，用于后台展示</summary>
         public static readonly Field DisplayName = FindByName("DisplayName");
 
+        /// <summary>分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖</summary>
+        public static readonly Field Category = FindByName("Category");
+
         /// <summary>类名。工具方法所在类的全限定类名，如NewLife.AI.Tools.BuiltinToolService</summary>
         public static readonly Field ClassName = FindByName("ClassName");
 
@@ -367,10 +396,10 @@ public partial class NativeTool
         /// <summary>参数Schema。JSON格式的函数参数定义，锁定后不再覆盖</summary>
         public static readonly Field Parameters = FindByName("Parameters");
 
-        /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+        /// <summary>触发词。逗号分隔，以英文短语为源文（如 weather,forecast），消息命中时自动激活该工具（仅 IsSystem=false 生效）；当前语言说法由词表 trigger: 词条提供</summary>
         public static readonly Field Triggers = FindByName("Triggers");
 
-        /// <summary>助手触发词。逗号分隔，AI上一轮回复包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+        /// <summary>助手触发词。逗号分隔，同样以英文短语为源文，AI 上一轮回复命中时自动激活该工具（仅 IsSystem=false 生效）</summary>
         public static readonly Field AssistantTriggers = FindByName("AssistantTriggers");
 
         /// <summary>启用。是否启用此工具，禁用后不传给LLM调用</summary>
@@ -430,6 +459,9 @@ public partial class NativeTool
         /// <summary>显示名称。工具的中文名称，用于后台展示</summary>
         public const String DisplayName = "DisplayName";
 
+        /// <summary>分类。工具分类，如基础/网络/知识/办公，代码声明自动同步，锁定后不再覆盖</summary>
+        public const String Category = "Category";
+
         /// <summary>类名。工具方法所在类的全限定类名，如NewLife.AI.Tools.BuiltinToolService</summary>
         public const String ClassName = "ClassName";
 
@@ -442,10 +474,10 @@ public partial class NativeTool
         /// <summary>参数Schema。JSON格式的函数参数定义，锁定后不再覆盖</summary>
         public const String Parameters = "Parameters";
 
-        /// <summary>触发词。逗号分隔的关键词列表，消息包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+        /// <summary>触发词。逗号分隔，以英文短语为源文（如 weather,forecast），消息命中时自动激活该工具（仅 IsSystem=false 生效）；当前语言说法由词表 trigger: 词条提供</summary>
         public const String Triggers = "Triggers";
 
-        /// <summary>助手触发词。逗号分隔，AI上一轮回复包含任一词时自动激活该工具（仅IsSystem=false生效）</summary>
+        /// <summary>助手触发词。逗号分隔，同样以英文短语为源文，AI 上一轮回复命中时自动激活该工具（仅 IsSystem=false 生效）</summary>
         public const String AssistantTriggers = "AssistantTriggers";
 
         /// <summary>启用。是否启用此工具，禁用后不传给LLM调用</summary>
