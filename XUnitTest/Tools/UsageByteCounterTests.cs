@@ -89,4 +89,21 @@ public class UsageByteCounterTests
         Assert.Equal(20, merged.EstimatedInputTokens);
         Assert.Equal("stop", merged.FinishReason);
     }
+
+    [Fact]
+    [DisplayName("UsageDetails 多轮累加保留最早一轮首字时间")]
+    public void UsageDetails_Add_KeepsEarliestFirstToken()
+    {
+        var first = new UsageDetails { FirstTokenMs = 320, ElapsedMs = 1000 };
+        var second = new UsageDetails { FirstTokenMs = 900, ElapsedMs = 2000 };
+        var third = new UsageDetails { ElapsedMs = 500 };
+
+        var sum = first.Add(second).Add(third);
+        Assert.Equal(320, sum.FirstTokenMs);
+        Assert.Equal(3500, sum.ElapsedMs);
+
+        // 首个非零值优先：前一轮没有测量时取后面轮次
+        var later = new UsageDetails { ElapsedMs = 100 }.Add(second);
+        Assert.Equal(900, later.FirstTokenMs);
+    }
 }
