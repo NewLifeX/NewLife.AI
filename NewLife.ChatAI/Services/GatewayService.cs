@@ -19,8 +19,11 @@ namespace NewLife.ChatAI.Services;
 /// <summary>网关响应协议格式枚举</summary>
 public enum GatewayProtocol
 {
-    /// <summary>OpenAI Chat Completions / Response API 协议</summary>
+    /// <summary>OpenAI Chat Completions 协议</summary>
     OpenAI,
+
+    /// <summary>OpenAI Responses API 协议（POST /v1/responses）</summary>
+    OpenAIResponses,
 
     /// <summary>Anthropic Messages API 协议</summary>
     Anthropic,
@@ -372,8 +375,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <summary>将流式块按协议格式转换为 SSE 事件字符串列表</summary>
     /// <param name="chunk">内部统一流式块</param>
     /// <param name="protocol">目标协议</param>
+    /// <param name="includeUsage">OpenAI 协议是否输出 usage 块。仅在请求 stream_options.include_usage=true 时输出</param>
     /// <returns>SSE 事件字符串列表</returns>
-    public static IList<String> FormatStreamEvents(ChatResponse chunk, GatewayProtocol protocol)
+    public static IList<String> FormatStreamEvents(ChatResponse chunk, GatewayProtocol protocol, Boolean includeUsage = true)
     {
         var events = new List<String>();
         switch (protocol)
@@ -402,7 +406,26 @@ public class GatewayService(UsageService usageService, ModelService modelService
             default:
                 {
                     var openaiChunk = ChatCompletionResponse.FromChunk(chunk);
-                    events.Add($"data: {JsonSerializer.Serialize(openaiChunk, SnakeCaseOptions)}\n\n");
+
+                    // 官方协议在 stream_options.include_usage=true 时使用独立的 usage-only 块（choices 为空），
+                    // 不把 usage 挂在 finish_reason 块上；未请求时完全不输出 usage
+                    var usage = chunk.Usage;
+                    openaiChunk.Usage = null;
+                    if (openaiChunk.Choices is { Count: > 0 })
+                        events.Add($"data: {JsonSerializer.Serialize(openaiChunk, SnakeCaseOptions)}\n\n");
+                    if (includeUsage && usage != null)
+                    {
+                        var usageChunk = ChatCompletionResponse.FromChunk(new ChatResponse
+                        {
+                            Id = chunk.Id,
+                            Object = "chat.completion.chunk",
+                            Created = chunk.Created,
+                            Model = chunk.Model,
+                            Messages = [],
+                            Usage = usage,
+                        });
+                        events.Add($"data: {JsonSerializer.Serialize(usageChunk, SnakeCaseOptions)}\n\n");
+                    }
                     break;
                 }
         }
@@ -439,6 +462,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 return $"event: {stopEvt.EventName}\ndata: {stopJson}\n\n";
             case GatewayProtocol.Gemini:
                 return null;
+            case GatewayProtocol.OpenAIResponses:
+                // response.completed 由 OpenAIResponsesStreamEncoder 输出，无 [DONE]
+                return null;
             case GatewayProtocol.Ollama:
             case GatewayProtocol.OllamaGenerate:
                 // Ollama 的 done=true 末帧由 message_done 事件对应的流式块输出，此处无需额外结束标记
@@ -446,6 +472,147 @@ public class GatewayService(UsageService usageService, ModelService modelService
             default:
                 return "data: [DONE]\n\n";
         }
+    }
+
+    /// <summary>按目标协议格式化错误响应体。同时保留旧版扁平 code/message 字段，兼容已有调用方</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="statusCode">HTTP 状态码</param>
+    /// <param name="code">业务错误码</param>
+    /// <param name="message">错误描述</param>
+    /// <param name="requestId">请求编号，写入响应体便于排查</param>
+    /// <returns>JSON 字符串</returns>
+    public static String FormatError(GatewayProtocol protocol, Int32 statusCode, String code, String message, String? requestId = null)
+    {
+        var errorType = GetErrorType(protocol, statusCode);
+
+        // 兼容字段：旧版网关返回 {code,message}，保留避免破坏已接入调用方
+        var result = new Dictionary<String, Object?>
+        {
+            ["code"] = code,
+            ["message"] = message,
+        };
+        if (!requestId.IsNullOrEmpty()) result["request_id"] = requestId;
+
+        switch (protocol)
+        {
+            case GatewayProtocol.Anthropic:
+                result["type"] = "error";
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["type"] = errorType,
+                    ["message"] = message,
+                };
+                break;
+            case GatewayProtocol.Gemini:
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["code"] = statusCode,
+                    ["message"] = message,
+                    ["status"] = errorType,
+                };
+                break;
+            case GatewayProtocol.Ollama:
+            case GatewayProtocol.OllamaGenerate:
+                // Ollama 原生错误仅需 error 字符串
+                result["error"] = message;
+                break;
+            default:
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["message"] = message,
+                    ["type"] = errorType,
+                    ["param"] = null,
+                    ["code"] = code,
+                };
+                break;
+        }
+
+        return JsonSerializer.Serialize(result, SnakeCaseOptions);
+    }
+
+    /// <summary>按协议与状态码映射错误类型</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="statusCode">HTTP 状态码</param>
+    /// <returns>协议规定的错误类型字符串</returns>
+    public static String GetErrorType(GatewayProtocol protocol, Int32 statusCode)
+    {
+        if (protocol == GatewayProtocol.Gemini)
+            return statusCode switch
+            {
+                400 => "INVALID_ARGUMENT",
+                401 => "UNAUTHENTICATED",
+                403 => "PERMISSION_DENIED",
+                404 => "NOT_FOUND",
+                429 => "RESOURCE_EXHAUSTED",
+                503 => "UNAVAILABLE",
+                _ => "INTERNAL",
+            };
+
+        if (protocol == GatewayProtocol.Anthropic)
+            return statusCode switch
+            {
+                400 => "invalid_request_error",
+                401 => "authentication_error",
+                403 => "permission_error",
+                404 => "not_found_error",
+                429 => "rate_limit_error",
+                529 => "overloaded_error",
+                _ => "api_error",
+            };
+
+        return statusCode switch
+        {
+            400 => "invalid_request_error",
+            401 => "authentication_error",
+            403 => "permission_error",
+            404 => "not_found_error",
+            409 => "conflict_error",
+            429 => "rate_limit_error",
+            _ => statusCode >= 500 ? "api_error" : "invalid_request_error",
+        };
+    }
+
+    /// <summary>创建 OpenAI 流式首个增量块（携带 role=assistant）。官方 SDK 依赖首块 role 识别助手回复</summary>
+    /// <param name="id">响应编号</param>
+    /// <param name="model">模型编码</param>
+    /// <returns>SSE 事件字符串</returns>
+    public static String FormatOpenAIRoleChunk(String id, String? model)
+    {
+        var chunk = new ChatCompletionResponse
+        {
+            Id = id,
+            Object = "chat.completion.chunk",
+            Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Model = model,
+            Choices =
+            [
+                new CompletionChoice
+                {
+                    Index = 0,
+                    Delta = new NewLife.AI.Models.ChatMessage { Role = "assistant" },
+                }
+            ],
+        };
+        return $"data: {JsonSerializer.Serialize(chunk, SnakeCaseOptions)}\n\n";
+    }
+
+    /// <summary>创建 OpenAI 流式 usage-only 块（choices 为空）。官方在 stream_options.include_usage=true 时于末尾单独发送</summary>
+    /// <param name="id">响应编号</param>
+    /// <param name="model">模型编码</param>
+    /// <param name="usage">用量统计</param>
+    /// <returns>SSE 事件字符串</returns>
+    public static String FormatOpenAIUsageChunk(String id, String? model, UsageDetails usage)
+    {
+        var chunk = new ChatCompletionResponse
+        {
+            Id = id,
+            Object = "chat.completion.chunk",
+            Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Model = model,
+            Choices = [],
+            Usage = CompletionUsage.From(usage),
+        };
+        return $"data: {JsonSerializer.Serialize(chunk, SnakeCaseOptions)}\n\n";
     }
 
     /// <summary>非流式响应序列化</summary>
@@ -458,6 +625,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
         {
             GatewayProtocol.Anthropic => JsonSerializer.Serialize(AnthropicResponse.From(result), SnakeCaseOptions),
             GatewayProtocol.Gemini => JsonSerializer.Serialize(GeminiResponse.From(result), CamelCaseOptions),
+            GatewayProtocol.OpenAIResponses => OpenAIResponsesResponse.From(result).ToJson(),
             GatewayProtocol.Ollama => JsonSerializer.Serialize(OllamaChatResponse.From(result), SnakeCaseOptions),
             GatewayProtocol.OllamaGenerate => JsonSerializer.Serialize(OllamaGenerateResponse.From(result), SnakeCaseOptions),
             _ => JsonSerializer.Serialize(ChatCompletionResponse.From(result), SnakeCaseOptions),
