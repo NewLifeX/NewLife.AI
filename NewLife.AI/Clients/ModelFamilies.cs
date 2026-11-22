@@ -254,12 +254,14 @@ public static class ModelFamilies
             R("o1*|o3*", vision: false),
 
             // === 媒体子模型（覆盖对话视觉标记；不支持工具）===
-            // 语音识别转写：仅音频输入
-            R("gpt-*-transcribe*", vision: false, func: false, audio: true),
+            // 语音识别转写：仅音频输入（gpt-4o-transcribe / gpt-transcribe / gpt-live-transcribe 等）
+            R("gpt*transcribe*", vision: false, func: false, audio: true),
             // 语音合成：仅音频输出
             R("gpt-*-tts*", vision: false, func: false, speech: true),
-            // 实时音频对话：音频输入 + 输出
-            R("gpt-*-audio*", vision: false, func: false, audio: true, speech: true),
+            // 实时音频对话：音频输入 + 输出（gpt-audio、gpt-audio-1.5、gpt-4o-audio 等）
+            R("gpt*audio*", vision: false, func: false, audio: true, speech: true),
+            // Realtime API 模型：音频输入 + 语音输出（gpt-realtime-2.1-mini 为 tts-1 等 /v1/audio/speech 模型的官方替代）
+            R("gpt*realtime*", vision: false, func: false, audio: true, speech: true),
             // 文生图
             R("gpt-image*", func: false, image: true),
 

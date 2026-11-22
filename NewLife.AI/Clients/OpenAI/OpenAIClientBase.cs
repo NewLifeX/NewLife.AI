@@ -233,7 +233,7 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
 
     /// <summary>根据模型 ID 命名规律推断模型能力。子类可重写以实现服务商特定的推断逻辑</summary>
     /// <remarks>
-    /// 分层语义：非对话模型（embed/rerank/tts/whisper）复用基类 <see cref="AiClientBase.InferNonChatCapabilities"/>
+    /// 分层语义：非对话模型（embed/rerank/tts/transcribe/whisper）复用基类 <see cref="AiClientBase.InferNonChatCapabilities"/>
     /// 分词词形匹配（embed/embedding、rerank/reranker 等），命中直接返回带服务商层价的能力；
     /// 再匹配全局模型家族规则（qwen/deepseek/hunyuan/glm/gpt/doubao/minimax/kimi 等，跨服务商共享）——
     /// 家族只承载特性（思考/工具/视觉/上下文/efforts），命中后由 <see cref="ProbeProviderPricing"/> 服务商层通用价格探测补充

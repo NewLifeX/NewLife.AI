@@ -54,7 +54,11 @@ public partial class OpenAIChatClient
     }
     #endregion
 
-    #region 语音识别（Whisper STT，/v1/audio/transcriptions）
+    #region 语音识别（STT，/v1/audio/transcriptions）
+    /// <summary>默认语音识别模型。OpenAI 已公告 whisper-1 与 gpt-4o-transcribe 系列于 2027-02-26 停用，替代为 gpt-transcribe</summary>
+    /// <remarks>兼容服务商如需沿用 whisper-1，请在 TranscriptionRequest.Model 或 AiClientOptions.Model 中显式指定</remarks>
+    public virtual String DefaultTranscriptionModel => "gpt-transcribe";
+
     /// <summary>语音识别（STT）。POST /v1/audio/transcriptions，multipart/form-data 格式</summary>
     /// <param name="request">语音识别请求。File + FileName 必填（OpenAI 不支持远程 URL）</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -72,7 +76,7 @@ public partial class OpenAIChatClient
         fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         form.Add(fileContent, "file", request.FileName ?? "audio.mp3");
 
-        var model = request.Model ?? _options.Model ?? "whisper-1";
+        var model = ResolveTranscriptionModel(request.Model);
         form.Add(new StringContent(model), "model");
         if (!String.IsNullOrEmpty(request.Language)) form.Add(new StringContent(request.Language!), "language");
         if (!String.IsNullOrEmpty(request.Prompt)) form.Add(new StringContent(request.Prompt!), "prompt");
@@ -93,6 +97,16 @@ public partial class OpenAIChatClient
             throw new ApiException((Int32)resp.StatusCode, body);
 
         return ParseTranscriptionResponse(body, request.ResponseFormat);
+    }
+
+    /// <summary>解析语音识别模型：请求指定 → 客户端默认模型 → <see cref="DefaultTranscriptionModel"/></summary>
+    /// <param name="modelId">请求中的模型编码，可为空</param>
+    /// <returns>最终使用的模型编码</returns>
+    protected virtual String ResolveTranscriptionModel(String? modelId)
+    {
+        if (!modelId.IsNullOrEmpty()) return modelId!;
+        if (!_options.Model.IsNullOrEmpty()) return _options.Model!;
+        return DefaultTranscriptionModel;
     }
 
     /// <summary>解析语音识别响应。json/verbose_json 走 JSON 解析；text/srt/vtt 直接放入 Text</summary>

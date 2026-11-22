@@ -384,7 +384,7 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
     }
 
     /// <summary>识别模型标识中的非对话能力（嵌入/重排序/语音合成/语音识别）。按分词词形匹配，命中返回对应能力（不支持函数调用），可附加价格</summary>
-    /// <remarks>词形显式列举：嵌入 embed/embedding/embeddings、重排序 rerank/reranker/reranking、语音合成 tts、语音识别 whisper。
+    /// <remarks>词形显式列举：嵌入 embed/embedding/embeddings、重排序 rerank/reranker/reranking、语音合成 tts、语音识别 transcribe/transcription/whisper。
     /// 基类默认不带价；OpenAI/DashScope 等服务商可传入各自定价（元/百万Token）。</remarks>
     /// <param name="modelId">模型标识</param>
     /// <param name="embedPricing">嵌入模型定价，为空表示价格由上层兜底</param>
@@ -402,11 +402,11 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
         // 重排序：bge-reranker / qwen3-rerank 等
         if (MatchModelWord(modelId, "rerank", "reranker", "reranking"))
             return new AiProviderCapabilities(SupportRerank: true, SupportFunction: false, Pricing: rerankPricing);
-        // 语音合成：tts-1 / qwen3-tts-flash 等
+        // 语音合成：gpt-realtime-2.1-mini / qwen3-tts-flash 等
         if (MatchModelWord(modelId, "tts"))
             return new AiProviderCapabilities(SupportSpeech: true, SupportFunction: false, Pricing: ttsPricing);
-        // 语音识别：whisper-1 等
-        if (MatchModelWord(modelId, "whisper"))
+        // 语音识别：gpt-transcribe / whisper-1 等
+        if (MatchModelWord(modelId, "whisper", "transcribe", "transcription"))
             return new AiProviderCapabilities(SupportAudio: true, SupportFunction: false, Pricing: asrPricing);
         return null;
     }

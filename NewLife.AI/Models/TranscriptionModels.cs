@@ -7,7 +7,7 @@ namespace NewLife.AI.Models;
 /// </remarks>
 public class TranscriptionRequest
 {
-    /// <summary>STT 模型编码。如 whisper-1、gpt-4o-transcribe、paraformer-v2</summary>
+    /// <summary>STT 模型编码。如 gpt-transcribe、gpt-live-transcribe、whisper-1、paraformer-v2</summary>
     public String? Model { get; set; }
 
     /// <summary>音频文件流。与 <see cref="FileUrl"/> 二选一</summary>

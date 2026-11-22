@@ -472,7 +472,11 @@ public class ModelFamilyTests
     [Theory]
     [DisplayName("GPT家族_媒体子模型能力不丢失")]
     [InlineData("gpt-4o-audio", false, false, false, true, true)]        // 实时音频：输入+输出
+    [InlineData("gpt-audio-1.5", false, false, false, true, true)]       // gpt-audio 替代型号
+    [InlineData("gpt-realtime-2.1-mini", false, false, false, true, true)] // Realtime：语音输出（tts-1 的官方替代）
     [InlineData("gpt-4o-mini-tts", false, false, false, false, true)]    // 语音合成
+    [InlineData("gpt-transcribe", false, false, false, true, false)]     // 语音识别（whisper-1 的官方替代）
+    [InlineData("gpt-live-transcribe", false, false, false, true, false)] // 实时语音识别
     [InlineData("gpt-4o-transcribe", false, false, false, true, false)]  // 语音识别
     [InlineData("gpt-image-1", false, false, false, false, false)]       // 文生图（SupportImage 单独断言）
     public void Gpt_MediaModels_Capabilities(String modelId, Boolean expectThink, Boolean expectFunc, Boolean expectVision, Boolean expectAudio, Boolean expectSpeech)
