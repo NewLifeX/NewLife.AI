@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "rita ett diagram"
 "trigger:diagram": "skiss"
 "trigger:widget": "komponent"
+"OpenAI Realtime speech error: {0}": "Fel i OpenAI Realtime-talsyntes: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime returnerade inget ljud"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Det gick inte att tolka /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Verktyget {0}:s utdata matchar inte dess schema: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Ogiltiga verktygsmeddelandepar reparerade före LLM-anropet: {0}"

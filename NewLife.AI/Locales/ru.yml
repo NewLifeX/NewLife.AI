@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "нарисовать диаграмму"
 "trigger:diagram": "диаграмма"
 "trigger:widget": "виджет"
+"OpenAI Realtime speech error: {0}": "Ошибка синтеза речи OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime не вернул аудиоданные"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Не удалось разобрать /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Вывод инструмента {0} не соответствует его схеме: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Недействительные пары сообщений инструментов исправлены перед вызовом LLM: {0}"

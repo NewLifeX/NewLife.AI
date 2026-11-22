@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "একটি চিত্র আঁকুন"
 "trigger:diagram": "চিত্র"
 "trigger:widget": "উইজেট"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime বাক্ সংশ্লেষণ ত্রুটি: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime কোনো অডিও ফেরত দেয়নি"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] /model/info বিশ্লেষণ ব্যর্থ: {1}"
+"Tool {0} output did not match its schema: {1}": "টুল {0}-এর আউটপুট এর স্কিমার সাথে মেলেনি: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "LLM কলের আগে অবৈধ টুল বার্তা জোড়া মেরামত করা হয়েছে: {0}"

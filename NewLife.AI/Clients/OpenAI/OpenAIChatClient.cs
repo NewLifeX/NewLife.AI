@@ -30,6 +30,10 @@ public partial class OpenAIChatClient : OpenAIClientBase,
     #region 属性
     /// <inheritdoc/>
     public override String Name { get; set; } = "OpenAI";
+
+    /// <summary>默认语音合成模型。OpenAI 已公告 tts-1/tts-1-hd/gpt-4o-mini-tts 于 2027-01-06 停用，替代的 gpt-realtime-2.1-mini 走 Realtime API</summary>
+    /// <remarks>兼容服务商如需沿用 /v1/audio/speech 的模型（如 tts-1），请在 SpeechRequest.Model 或 AiClientOptions.Model 中显式指定</remarks>
+    public virtual String DefaultSpeechModel => "gpt-realtime-2.1-mini";
     #endregion
 
     #region 构造
@@ -92,48 +96,74 @@ public partial class OpenAIChatClient : OpenAIClientBase,
     #endregion
 
     #region 语音合成（TTS）
-    /// <summary>语音合成（TTS）。兼容 OpenAI /v1/audio/speech 接口，返回音频字节流</summary>
+    /// <summary>语音合成（TTS）。按模型自动路由：实时模型（含 -realtime）走 Realtime API WebSocket，其余走 /v1/audio/speech</summary>
+    /// <remarks>
+    /// OpenAI 已公告 tts-1/tts-1-hd/gpt-4o-mini-tts 于 2027-01-06 停用，替代模型 gpt-realtime-2.1-mini 仅提供 Realtime API。
+    /// Realtime 输出 PCM16 24kHz 单声道：请求 pcm 时原样返回，其余格式包装为 WAV（无法在库内转码）。
+    /// </remarks>
     /// <param name="request">语音合成请求</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>音频字节流（格式由 request.ResponseFormat 决定，默认 mp3）</returns>
+    /// <returns>音频字节流（Realtime 默认 WAV，其余格式由 request.ResponseFormat 决定）</returns>
     public virtual async Task<Byte[]> SpeechAsync(SpeechRequest request, CancellationToken cancellationToken = default)
     {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        if (String.IsNullOrWhiteSpace(request.Input)) throw new ArgumentException(L.T("Text to synthesize cannot be empty"), nameof(request));
+
+        var model = ResolveSpeechModel(request.Model);
+        request.Model = model;
+        if (IsRealtimeSpeechModel(model)) return await RealtimeSpeechAsync(request, cancellationToken).ConfigureAwait(false);
+
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（原手动判 /v1 逻辑收敛于此）
         var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/audio/speech");
 
         return await PostBinaryAsync(url, request, null, _options, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>语音合成（TTS）。兼容 OpenAI /v1/audio/speech 接口，返回音频字节流</summary>
+    /// <summary>语音合成（TTS）。按模型自动路由，返回音频字节流</summary>
     /// <param name="input">要合成的文本内容</param>
-    /// <param name="voice">音色名称。如 longxiaochun、alloy</param>
-    /// <param name="model">TTS 模型编码。如 cosyvoice-v3.5-flash、tts-1</param>
-    /// <param name="responseFormat">音频格式。mp3（默认）/ wav / opus / flac / pcm</param>
-    /// <param name="speed">语速倍率。0.25~4.0，默认 1.0</param>
+    /// <param name="voice">音色名称。Realtime 可用 alloy/ash/ballad/coral/echo/sage/shimmer/verse/marin/cedar</param>
+    /// <param name="model">TTS 模型编码。为空时依次取 AiClientOptions.Model 与 <see cref="DefaultSpeechModel"/></param>
+    /// <param name="responseFormat">音频格式。Realtime 仅支持 pcm/wav（默认 WAV），其余服务商支持 mp3/wav/opus/flac/pcm</param>
+    /// <param name="speed">语速倍率。0.25~4.0，默认 1.0。Realtime 模型不支持</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>音频字节流（格式由 responseFormat 决定，默认 mp3）</returns>
+    /// <returns>音频字节流</returns>
     public virtual Task<Byte[]> SpeechAsync(String input, String voice, String? model = null, String? responseFormat = null, Double? speed = null, CancellationToken cancellationToken = default)
-        => SpeechAsync(new SpeechRequest { Input = input, Voice = voice, Model = model ?? "tts-1", ResponseFormat = responseFormat, Speed = speed }, cancellationToken);
+        => SpeechAsync(new SpeechRequest { Input = input, Voice = voice, Model = model, ResponseFormat = responseFormat, Speed = speed }, cancellationToken);
 
-    /// <summary>流式语音合成。以异步枚举方式逐段返回音频字节流，支持边生成边播放</summary>
+    /// <summary>流式语音合成。Realtime 模型逐段返回 PCM16 24kHz 单声道，其余模型暂未实现</summary>
     /// <remarks>
-    /// 暂未实现，默认抛出 <see cref="NotSupportedException"/>。
-    /// DashScope CosyVoice 通过 WebSocket（wss://dashscope.aliyuncs.com/api-ws/v1/inference）实现流式合成，
-    /// 详见 Doc/《CosyVoice WebSocket 流式合成.md》。
-    /// OpenAI 兼容服务商通过 SSE 分块 /v1/audio/speech?stream=true 实现。
+    /// Realtime 模型（如 gpt-realtime-2.1-mini）通过 wss://api.openai.com/v1/realtime 实时推送 base64 PCM 分片。
+    /// 非 Realtime 模型通过 SSE 分块 /v1/audio/speech?stream=true 实现，暂未实现时抛出 <see cref="NotSupportedException"/>。
     /// </remarks>
     /// <param name="request">语音合成请求</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>逐段返回音频字节分片</returns>
+    /// <returns>逐段返回 PCM 音频分片</returns>
     public virtual IAsyncEnumerable<Byte[]> SpeechStreamAsync(SpeechRequest request, CancellationToken cancellationToken = default)
     {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        if (String.IsNullOrWhiteSpace(request.Input)) throw new ArgumentException(L.T("Text to synthesize cannot be empty"), nameof(request));
+
+        var model = ResolveSpeechModel(request.Model);
+        request.Model = model;
+        if (IsRealtimeSpeechModel(model)) return RealtimeSpeechStreamAsync(request, model, cancellationToken);
+
         throw new NotSupportedException("[ISpeechClient] Streaming speech synthesis is not implemented yet");
     }
 
-    /// <summary>判断是否支持指定模型的流式语音合成（WebSocket / SSE 逻片式）。默认返回 false，子类按需重写</summary>
+    /// <summary>判断指定模型是否支持流式语音合成。Realtime 模型（含 -realtime）返回 true</summary>
     /// <param name="modelId">要判断的模型编码或 null（将使用当前客户端默认模型）</param>
     /// <returns>支持流式合成返回 true</returns>
-    public virtual Boolean SupportsSpeechStreaming(String? modelId) => false;
+    public virtual Boolean SupportsSpeechStreaming(String? modelId) => IsRealtimeSpeechModel(ResolveSpeechModel(modelId));
+
+    /// <summary>解析语音合成模型：请求指定 → 客户端默认模型 → <see cref="DefaultSpeechModel"/></summary>
+    /// <param name="modelId">请求中的模型编码，可为空</param>
+    /// <returns>最终使用的模型编码</returns>
+    protected virtual String ResolveSpeechModel(String? modelId)
+    {
+        if (!modelId.IsNullOrEmpty()) return modelId!;
+        if (!_options.Model.IsNullOrEmpty()) return _options.Model!;
+        return DefaultSpeechModel;
+    }
     #endregion
 
     #region 文生视频

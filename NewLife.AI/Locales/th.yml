@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "วาดไดอะแกรม"
 "trigger:diagram": "ไดอะแกรม"
 "trigger:widget": "วิดเจ็ต"
+"OpenAI Realtime speech error: {0}": "ข้อผิดพลาดในการสังเคราะห์เสียง OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime ไม่ส่งคืนเสียง"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] การแยกวิเคราะห์ /model/info ล้มเหลว: {1}"
+"Tool {0} output did not match its schema: {1}": "เอาต์พุตของเครื่องมือ {0} ไม่ตรงกับสคีมา: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "ซ่อมแซมคู่ข้อความเครื่องมือที่ไม่ถูกต้องก่อนเรียก LLM: {0}"

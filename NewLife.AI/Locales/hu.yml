@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "diagram rajzolása"
 "trigger:diagram": "ábra"
 "trigger:widget": "komponens"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime beszédszintézis-hiba: {0}"
+"OpenAI Realtime speech returned no audio": "Az OpenAI Realtime nem adott vissza hangot"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] A /model/info feldolgozása sikertelen: {1}"
+"Tool {0} output did not match its schema: {1}": "A(z) {0} eszköz kimenete nem felel meg a sémájának: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Érvénytelen eszközüzenet-párok javítva az LLM-hívás előtt: {0}"

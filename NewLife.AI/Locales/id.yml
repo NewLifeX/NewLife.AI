@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "gambar bagan"
 "trigger:diagram": "bagan"
 "trigger:widget": "komponen"
+"OpenAI Realtime speech error: {0}": "Kesalahan sintesis suara OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime tidak mengembalikan audio"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Gagal mengurai /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Keluaran alat {0} tidak sesuai dengan skemanya: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Pasangan pesan alat yang tidak valid diperbaiki sebelum panggilan LLM: {0}"

@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "tegn et skjema"
 "trigger:diagram": "skjema"
 "trigger:widget": "komponent"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime-talesyntesefeil: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime returnerte ingen lyd"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Kunne ikke analysere /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Utdataene fra verktøyet {0} samsvarer ikke med skjemaet: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Ugyldige verktøymeldingspar reparert før LLM-kallet: {0}"

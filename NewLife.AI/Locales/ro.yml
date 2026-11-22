@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "desenează o diagramă"
 "trigger:diagram": "diagramă"
 "trigger:widget": "component"
+"OpenAI Realtime speech error: {0}": "Eroare de sinteză vocală OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime nu a returnat niciun audio"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Analiza /model/info a eșuat: {1}"
+"Tool {0} output did not match its schema: {1}": "Ieșirea instrumentului {0} nu corespunde schemei sale: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Perechile de mesaje de instrument nevalide au fost reparate înainte de apelul LLM: {0}"

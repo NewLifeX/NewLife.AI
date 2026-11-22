@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "teken een schema"
 "trigger:diagram": "schema"
 "trigger:widget": "component"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime-spraaksynthesefout: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime heeft geen audio geretourneerd"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Kan /model/info niet parseren: {1}"
+"Tool {0} output did not match its schema: {1}": "De uitvoer van tool {0} komt niet overeen met het schema: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Ongeldige tool-berichtparen gerepareerd vóór de LLM-aanroep: {0}"

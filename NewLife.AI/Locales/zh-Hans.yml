@@ -285,3 +285,8 @@
 "trigger:draw a diagram": "画一张图"
 "trigger:diagram": "示意图"
 "trigger:widget": "控件"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime 语音合成错误: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime 未返回音频数据"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] 解析 /model/info 失败：{1}"
+"Tool {0} output did not match its schema: {1}": "工具 {0} 的输出不符合其架构：{1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "调用 LLM 前修复了无效的工具消息对：{0}"

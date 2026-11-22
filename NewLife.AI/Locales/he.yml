@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "ציור תרשים"
 "trigger:diagram": "תרשים"
 "trigger:widget": "וידג'ט"
+"OpenAI Realtime speech error: {0}": "שגיאה בהמרת טקסט לדיבור של OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime לא החזיר שמע"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] ניתוח /model/info נכשל: {1}"
+"Tool {0} output did not match its schema: {1}": "הפלט של הכלי {0} אינו תואם לסכימה שלו: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "זוגות הודעות כלי לא חוקיים תוקנו לפני קריאת ה-LLM: {0}"

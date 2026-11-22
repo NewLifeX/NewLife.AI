@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "رسم مخطط"
 "trigger:diagram": "مخطط"
 "trigger:widget": "أداة"
+"OpenAI Realtime speech error: {0}": "خطأ في تحويل النص إلى كلام عبر OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "لم تُرجع OpenAI Realtime أي صوت"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] فشل تحليل /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "إخراج الأداة {0} لا يطابق مخططها: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "تم إصلاح أزواج رسائل الأدوات غير الصالحة قبل استدعاء LLM: {0}"

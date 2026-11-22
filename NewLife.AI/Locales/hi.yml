@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "आरेख बनाएं"
 "trigger:diagram": "आरेख"
 "trigger:widget": "विजेट"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime वाक् संश्लेषण त्रुटि: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime ने कोई ऑडियो नहीं लौटाया"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] /model/info का विश्लेषण विफल: {1}"
+"Tool {0} output did not match its schema: {1}": "टूल {0} का आउटपुट उसके स्कीमा से मेल नहीं खाता: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "LLM कॉल से पहले अमान्य टूल संदेश युग्मों को ठीक किया गया: {0}"

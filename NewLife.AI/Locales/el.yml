@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "σχεδίαση διαγράμματος"
 "trigger:diagram": "διάγραμμα"
 "trigger:widget": "στοιχείο"
+"OpenAI Realtime speech error: {0}": "Σφάλμα σύνθεσης ομιλίας OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "Το OpenAI Realtime δεν επέστρεψε ήχο"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Αποτυχία ανάλυσης του /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Η έξοδος του εργαλείου {0} δεν συμμορφώνεται με το σχήμα του: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Επιδιορθώθηκαν μη έγκυρα ζεύγη μηνυμάτων εργαλείου πριν από την κλήση LLM: {0}"

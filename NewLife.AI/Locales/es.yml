@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "dibujar un diagrama"
 "trigger:diagram": "diagrama"
 "trigger:widget": "componente"
+"OpenAI Realtime speech error: {0}": "Error de síntesis de voz de OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime no devolvió ningún audio"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Error al analizar /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "La salida de la herramienta {0} no coincide con su esquema: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Se repararon pares de mensajes de herramientas no válidos antes de la llamada al LLM: {0}"

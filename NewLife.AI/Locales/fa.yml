@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "رسم نمودار"
 "trigger:diagram": "نمودار"
 "trigger:widget": "ویجت"
+"OpenAI Realtime speech error: {0}": "خطا در تبدیل متن به گفتار OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime هیچ صدایی برنگرداند"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] تجزیه /model/info ناموفق بود: {1}"
+"Tool {0} output did not match its schema: {1}": "خروجی ابزار {0} با طرحواره آن مطابقت ندارد: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "جفت‌های پیام ابزار نامعتبر پیش از فراخوانی LLM اصلاح شد: {0}"

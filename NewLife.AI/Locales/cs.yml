@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "nakreslit schéma"
 "trigger:diagram": "schéma"
 "trigger:widget": "prvek"
+"OpenAI Realtime speech error: {0}": "Chyba řečové syntézy OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime nevrátil žádná zvuková data"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Nepodařilo se analyzovat /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Výstup nástroje {0} neodpovídá jeho schématu: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Před voláním LLM byly opraveny neplatné páry zpráv nástrojů: {0}"

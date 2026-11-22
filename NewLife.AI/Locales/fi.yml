@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "piirrä kaavio"
 "trigger:diagram": "kaavio"
 "trigger:widget": "komponentti"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime -puhesynteesivirhe: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime ei palauttanut ääntä"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] /model/info-tiedoston jäsentäminen epäonnistui: {1}"
+"Tool {0} output did not match its schema: {1}": "Työkalun {0} tuloste ei vastaa sen skeemaa: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Virheelliset työkalusanomaparit korjattiin ennen LLM-kutsua: {0}"

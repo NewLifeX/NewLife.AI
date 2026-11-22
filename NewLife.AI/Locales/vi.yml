@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "vẽ sơ đồ"
 "trigger:diagram": "sơ đồ"
 "trigger:widget": "tiện ích"
+"OpenAI Realtime speech error: {0}": "Lỗi tổng hợp giọng nói OpenAI Realtime: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime không trả về âm thanh"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] Không thể phân tích /model/info: {1}"
+"Tool {0} output did not match its schema: {1}": "Đầu ra của công cụ {0} không khớp với lược đồ của nó: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "Đã sửa các cặp tin nhắn công cụ không hợp lệ trước lời gọi LLM: {0}"

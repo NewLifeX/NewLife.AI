@@ -284,3 +284,8 @@
 "trigger:draw a diagram": "다이어그램 그리기"
 "trigger:diagram": "다이어그램"
 "trigger:widget": "위젯"
+"OpenAI Realtime speech error: {0}": "OpenAI Realtime 음성 합성 오류: {0}"
+"OpenAI Realtime speech returned no audio": "OpenAI Realtime가 오디오를 반환하지 않았습니다"
+"[{0}] Failed to parse /model/info: {1}": "[{0}] /model/info 구문 분석 실패: {1}"
+"Tool {0} output did not match its schema: {1}": "도구 {0}의 출력이 스키마와 일치하지 않습니다: {1}"
+"Repaired invalid tool message pairs before the LLM call: {0}": "LLM 호출 전에 잘못된 도구 메시지 쌍을 복구했습니다: {0}"

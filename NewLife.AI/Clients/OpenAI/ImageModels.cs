@@ -40,8 +40,8 @@ public class ImageGenerationRequest
 /// <summary>语音合成请求。兼容 OpenAI /v1/audio/speech 接口格式</summary>
 public class SpeechRequest
 {
-    /// <summary>TTS 模型编码。如 tts-1、cosyvoice-v3.5-flash</summary>
-    public String Model { get; set; } = "tts-1";
+    /// <summary>TTS 模型编码。如 gpt-realtime-2.1-mini、cosyvoice-v3.5-flash、tts-1。为空时由客户端按自身默认模型补齐</summary>
+    public String? Model { get; set; }
 
     /// <summary>要合成的文本内容</summary>
     public String Input { get; set; } = null!;
