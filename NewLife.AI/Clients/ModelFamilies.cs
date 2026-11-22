@@ -165,10 +165,10 @@ public static class ModelFamilies
         [
             // 兜底（最先）：现代混元默认思考+工具，具体型号后覆盖
             R("hunyuan*|hy*", thinking: true, func: true),
-            // hy3：TokenHub 上一代主力，256K，思考三档（no_think/think_low/think_high）
-            R("hy3*", vision: false, context: 262_144, efforts: "no_think,think_low,think_high"),
+            // hy3：TokenHub 上一代主力，256K，思考三档（官方枚举 no_think/low/high，默认 high）
+            R("hy3*", vision: false, context: 262_144, efforts: "no_think,low,high"),
             // hy4：TokenHub 新一代旗舰，1M 上下文、图片理解、保留式思考（版本阈值覆盖未来 hy5+）
-            R("hy#*", vision: true, context: 1_048_576, minVersion: 4),
+            R("hy#*", vision: true, context: 1_048_576, efforts: "high,no_think", minVersion: 4),
             // t1：思考推理 + 视觉
             R("hunyuan-t1*", vision: true, context: 262_144),
             // turbo：低成本思考 + 视觉
@@ -184,6 +184,8 @@ public static class ModelFamilies
             // hy-image / hy-video：生成模型，不支持工具
             R("hy-image*", thinking: false, func: false, image: true),
             R("hy-video*", thinking: false, func: false, video: true),
+            // hy-asr：语音识别，仅音频输入
+            R("hy-asr*", thinking: false, func: false, audio: true),
         ],
     };
 
@@ -244,6 +246,10 @@ public static class ModelFamilies
             R("o1*|o3*|o4*|o5*", thinking: true, func: true, efforts: "low,medium,high"),
             // GPT-5 系列：思考 + 推理强度
             R("gpt-5*", thinking: true, efforts: "low,medium,high"),
+            // GPT-5.4/5.5：推理强度扩到 none~xhigh
+            R("gpt-5.5*|gpt-5.4*", efforts: "none,low,medium,high,xhigh"),
+            // GPT-5.6/6+：关闭思考到最高档，含 none 与 xhigh
+            R("gpt-5.6*|gpt-6*", efforts: "none,low,medium,high,xhigh,max"),
             // GPT-6+：思考 + 工具 + 视觉 + 1.05M 上下文（版本阈值规则，gpt-6/7/... 自动覆盖）
             R("gpt-*", thinking: true, vision: true, context: 1_050_000, efforts: "low,medium,high,xhigh,max", minVersion: 6),
             // 开源小模型（gpt-oss-*）：不思考、不支持视觉（放在版本规则后覆盖 120b 被误判为 GPT-6+）
@@ -273,9 +279,8 @@ public static class ModelFamilies
             R("gpt-4.1*", context: 1_048_576),
             R("gpt-5*", context: 400_000),
             R("gpt-5.5*|gpt-5.4*", context: 1_050_000),
-            R("gpt-5.6*", context: 922_000),
-            R("gpt-5.6-luna*", context: 270_000),
-            R("gpt-5.4-mini*", context: 272_000),
+            R("gpt-5.6*", context: 1_050_000),
+            R("gpt-5.4-mini*|gpt-5.4-nano*", context: 400_000),
             R("o1*|o3*|o4*", context: 200_000),
         ],
     };
@@ -288,8 +293,10 @@ public static class ModelFamilies
         [
             // 兜底（最先）：Claude 全系思考 + 工具 + 视觉，200K
             R("claude*", thinking: true, func: true, vision: true, context: 200_000),
-            // opus-4-7 旗舰：1M 上下文（opus-4-6 及 sonnet/haiku 4-x 仍 200K，兜底已覆盖）
+            // opus-4-7 旗舰：1M 上下文
             R("claude-opus-4-7*", context: 1_000_000),
+            // opus-4-6 / sonnet-4-6：已升级到 1M / 128K，推理强度 low~max（无 xhigh）
+            R("claude-opus-4-6*|claude-sonnet-4-6*", context: 1_000_000, efforts: "low,medium,high,max"),
             // Claude 5.x+：全系 1M 上下文（Opus/Sonnet/Haiku 5.5、Fable/Mythos 5.x；版本阈值规则）
             R("claude-*", context: 1_000_000, efforts: "low,medium,high,xhigh,max", minVersion: 5),
         ],
@@ -302,6 +309,8 @@ public static class ModelFamilies
         Rules =
         [
             R("gemini*", thinking: true, func: true, vision: true, context: 1_048_576),
+            // 3.8 Flash 官方确认 low/medium/high 三档（Gemini 4 档位沿用兜底）
+            R("gemini-3.8-flash*", efforts: "low,medium,high"),
         ],
     };
 
@@ -325,8 +334,10 @@ public static class ModelFamilies
             R("doubao-seed*", context: 1_048_576, minVersion: 3),
             // seed 快速档（-flash）：不思考（如 doubao-seed-1.6-flash）
             R("doubao-seed-*-flash*", thinking: false),
-            // seed 翻译专用：不思考、无工具（doubao-seed-translation）
-            R("doubao-seed-translation*", thinking: false, func: false),
+            // seed 翻译专用：不思考、无工具（doubao-seed-translation，4K 上下文、最大输入 1K）
+            R("doubao-seed-translation*", thinking: false, func: false, context: 4_096),
+            // seed 角色扮演（doubao-seed-character）：128K 上下文、32K 输出
+            R("doubao-seed-character*", thinking: true, vision: true, context: 131_072),
             // 1.5 pro/vision/thinking：思考 + 视觉
             R("doubao-1.5-pro*|doubao-1.5-vision*|doubao-1.5-thinking*", thinking: true, vision: true),
             // lite 轻量：无思考/工具/视觉
@@ -346,6 +357,8 @@ public static class ModelFamilies
             R("minimax*|abab*", thinking: false, func: true),
             // M3 推理：思考 + 视觉 + 1M（DashScope 托管 ID 为 MiniMax/MiniMax-M3）
             R("minimax-m3*|minimax*/minimax-m3*", thinking: true, vision: true, context: 1_048_576),
+            // M3.1 Flash：思考强度 low~max，默认 max（2026-11 核实）
+            R("minimax-m3.1*|minimax*/minimax-m3.1*", efforts: "low,medium,high,xhigh,max"),
             // M2.x 推理：思考（无视觉）
             R("minimax-m2*|minimax*/minimax-m2*", thinking: true, vision: false, context: 196_608),
             // M4+：新一代旗舰默认思考 + 视觉 + 1M（版本阈值规则）

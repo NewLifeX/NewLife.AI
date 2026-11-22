@@ -18,13 +18,13 @@ namespace NewLife.AI.Clients.Anthropic;
 /// <remarks>用连接选项初始化 Anthropic 客户端</remarks>
 [AiClient("Anthropic", "Anthropic", "https://api.anthropic.com", Protocol = "AnthropicMessages", Description = "Anthropic Claude 系列模型")]
 // Claude 5.5 系列（2026-11 在售：Opus/Sonnet/Haiku 全系 1M 上下文）
-[AiClientModel("claude-opus-5.5", "Claude Opus 5.5", Thinking = true, Vision = true, ContextLength = 1000000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 1.38, CacheCreationPrice = 34.5)]
-[AiClientModel("claude-sonnet-5.5", "Claude Sonnet 5.5", Thinking = true, Vision = true, ContextLength = 1000000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69, CacheCreationPrice = 17.25)]
-[AiClientModel("claude-haiku-5.5", "Claude Haiku 5.5", Thinking = true, Vision = true, ContextLength = 1000000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069, CacheCreationPrice = 0.86)]
-[AiClientModel("claude-fable-5.2", "Claude Fable 5.2", Thinking = true, Vision = true, ContextLength = 1000000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 55.2, OutputPrice = 276, CachedInputPrice = 1.38, CacheCreationPrice = 69)]
-[AiClientModel("claude-opus-4-7", "Claude Opus 4.7", Thinking = true, Vision = true, InputPrice = 34.5, OutputPrice = 172.5, CachedInputPrice = 3.45, CacheCreationPrice = 43.1)]
-[AiClientModel("claude-sonnet-4-6", "Claude Sonnet 4.6", Thinking = true, Vision = true, InputPrice = 20.7, OutputPrice = 103.5, CachedInputPrice = 2.07)]
-[AiClientModel("claude-haiku-4-5", "Claude Haiku 4.5", Thinking = true, Vision = true, InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.69)]
+[AiClientModel("claude-opus-5.5", "Claude Opus 5.5", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 1.38, CacheCreationPrice = 34.5)]
+[AiClientModel("claude-sonnet-5.5", "Claude Sonnet 5.5", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69, CacheCreationPrice = 17.25)]
+[AiClientModel("claude-haiku-5.5", "Claude Haiku 5.5", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069, CacheCreationPrice = 0.8625)]
+[AiClientModel("claude-fable-5.2", "Claude Fable 5.2", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 55.2, OutputPrice = 276, CachedInputPrice = 1.38, CacheCreationPrice = 69)]
+[AiClientModel("claude-opus-4-7", "Claude Opus 4.7", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 34.5, OutputPrice = 172.5, CachedInputPrice = 3.45, CacheCreationPrice = 43.125)]
+[AiClientModel("claude-sonnet-4-6", "Claude Sonnet 4.6", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,max", InputPrice = 20.7, OutputPrice = 103.5, CachedInputPrice = 2.07, CacheCreationPrice = 25.875)]
+[AiClientModel("claude-haiku-4-5", "Claude Haiku 4.5", Thinking = true, Vision = true, ContextLength = 200000, MaxOutputTokens = 64000, InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.69, CacheCreationPrice = 8.625)]
 public class AnthropicChatClient : AiClientBase
 {
     #region 属性

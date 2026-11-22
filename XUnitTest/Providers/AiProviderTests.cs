@@ -869,6 +869,28 @@ public class AiProviderTests
 
         public void Dispose() { }
     }
+
+    #region 模型最大输出
+
+    [Fact]
+    [DisplayName("AiClientModel 最大输出注册到描述符模型信息")]
+    public void Descriptor_ModelInfo_CarriesMaxOutputTokens()
+    {
+        var info = AiClientRegistry.Default.GetDescriptor("OpenAI")!.FindModelInfo("gpt-6.2-astra");
+        Assert.NotNull(info);
+        Assert.Equal(128_000, info!.MaxOutputTokens);
+    }
+
+    [Fact]
+    [DisplayName("描述符解析器把最大输出合成到元数据块")]
+    public void DescriptorResolver_MapsMaxOutputTokens()
+    {
+        var md = new DescriptorModelMetadataResolver().Resolve(null, "OpenAI", "gpt-6.2-astra");
+        Assert.NotNull(md);
+        Assert.Equal(128_000, md!.MaxOutputTokens);
+    }
+
+    #endregion
 }
 
 // 测试专用：模拟外部程序集中标注了 [AiClient] 的服务商实现

@@ -12,17 +12,18 @@ namespace NewLife.AI.Clients.OpenAI;
 /// <remarks>用连接选项初始化 OpenAI 客户端</remarks>
 // ── OpenAI 原生 ──────────────────────────────────────────────────────────────────────
 [AiClient("OpenAI", "OpenAI", "https://api.openai.com", Description = "OpenAI GPT 系列模型", Order = 1)]
-// GPT-6 系列（2026-11 在售：Astra 旗舰、6.1 Sol/Terra 均衡、Luna 轻量）
-[AiClientModel("gpt-6-astra", "GPT-6 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 69, OutputPrice = 345, CachedInputPrice = 6.9)]
-[AiClientModel("gpt-6.1-sol", "GPT-6.1 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69)]
-[AiClientModel("gpt-6.1-terra", "GPT-6.1 Terra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.345)]
-[AiClientModel("gpt-6-luna", "GPT-6 Luna", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069)]
-[AiClientModel("gpt-5.6", "GPT-5.6", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 2.76, CacheCreationPrice = 34.5)]
-[AiClientModel("gpt-5.5", "GPT-5.5", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 34.5, OutputPrice = 207, CachedInputPrice = 3.45)]
-[AiClientModel("gpt-5.4", "GPT-5.4", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 17.25, OutputPrice = 103.5, CachedInputPrice = 1.725)]
-[AiClientModel("gpt-5.4-mini", "GPT-5.4 Mini", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 5.175, OutputPrice = 31.05, CachedInputPrice = 0.518)]
-// 推理 + 图像代表（历史 GPT-4.x/o3 由模型元数据表承载）
-[AiClientModel("o4-mini", "o4 Mini", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ReasoningEfforts = "low,medium,high", InputPrice = 7.59, OutputPrice = 30.36, CachedInputPrice = 1.898)]
+// GPT-6.2 系列（2026-11 在售旗舰：Astra、Sol；上一代 6.1 Sol/Terra、6 Luna 保留）
+[AiClientModel("gpt-6.2-astra", "GPT-6.2 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 55.2, OutputPrice = 276, CachedInputPrice = 2.76, CacheCreationPrice = 69)]
+[AiClientModel("gpt-6.2-sol", "GPT-6.2 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69, CacheCreationPrice = 17.25)]
+[AiClientModel("gpt-6-astra", "GPT-6 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 69, OutputPrice = 345, CachedInputPrice = 6.9)]
+[AiClientModel("gpt-6.1-sol", "GPT-6.1 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69)]
+[AiClientModel("gpt-6.1-terra", "GPT-6.1 Terra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.345)]
+[AiClientModel("gpt-6-luna", "GPT-6 Luna", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069)]
+[AiClientModel("gpt-5.6", "GPT-5.6", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 2.76, CacheCreationPrice = 34.5)]
+[AiClientModel("gpt-5.5", "GPT-5.5", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, InputPrice = 34.5, OutputPrice = 207, CachedInputPrice = 3.45)]
+[AiClientModel("gpt-5.4", "GPT-5.4", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, InputPrice = 17.25, OutputPrice = 103.5, CachedInputPrice = 1.725)]
+[AiClientModel("gpt-5.4-mini", "GPT-5.4 Mini", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 400000, MaxOutputTokens = 128000, InputPrice = 5.175, OutputPrice = 31.05, CachedInputPrice = 0.5175)]
+// 图像代表（历史 GPT-4.x/o4-mini 由模型元数据表承载，o4-mini 已于 2026-10-23 关停）
 [AiClientModel("dall-e-3", "DALL·E 3", Code = "OpenAI", ImageGeneration = true, FunctionCalling = false, InputPrice = 0.276)]
 public partial class OpenAIChatClient : OpenAIClientBase,
     IImageClient, IVideoClient, ISpeechClient, ITranscriptionClient, IEmbeddingClient

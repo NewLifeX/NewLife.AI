@@ -17,10 +17,10 @@ namespace NewLife.AI.Clients.OpenAI;
 /// </list>
 /// </remarks>
 [AiClient("DeepSeek", "深度求索", "https://api.deepseek.com", Description = "DeepSeek 系列推理和对话模型", Order = 2)]
-[AiClientModel("deepseek-flash", "DeepSeek Flash", Code = "DeepSeek", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max", InputPrice = 2, OutputPrice = 8, CachedInputPrice = 0.04)]
-[AiClientModel("deepseek-v4-pro", "DeepSeek V4 Pro", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max", InputPrice = 9, OutputPrice = 27, CachedInputPrice = 0.3)]
-[AiClientModel("deepseek-v4-flash", "DeepSeek V4 Flash", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max", InputPrice = 2, OutputPrice = 8, CachedInputPrice = 0.04)]
-[AiClientModel("deepseek-v4-flash-vision-exp", "DeepSeek V4 Flash Vision", Code = "DeepSeek", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576, ReasoningEfforts = "low,high,max", InputPrice = 2, OutputPrice = 8, CachedInputPrice = 0.04)]
+[AiClientModel("deepseek-flash", "DeepSeek Flash", Code = "DeepSeek", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 2.07, OutputPrice = 8.28, CachedInputPrice = 0.0414)]
+[AiClientModel("deepseek-v4-pro", "DeepSeek V4 Pro", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 9.108, OutputPrice = 27.324, CachedInputPrice = 0.3036)]
+[AiClientModel("deepseek-v4-flash", "DeepSeek V4 Flash", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 2.07, OutputPrice = 8.28, CachedInputPrice = 0.0414)]
+[AiClientModel("deepseek-v4-flash-vision-exp", "DeepSeek V4 Flash Vision", Code = "DeepSeek", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 2.07, OutputPrice = 8.28, CachedInputPrice = 0.0414)]
 public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
 {
     #region 属性

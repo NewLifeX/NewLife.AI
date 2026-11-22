@@ -44,7 +44,8 @@ public record AiProviderCapabilities(
 /// <param name="DisplayName">模型显示名称，用于界面展示，如 "GPT-4o"</param>
 /// <param name="Capabilities">该模型支持的能力</param>
 /// <param name="Pricing">该模型的 Token 定价信息，null 表示未知</param>
-public record AiModelInfo(String Model, String DisplayName, AiProviderCapabilities Capabilities, AiModelPricing? Pricing = null) { }
+/// <param name="MaxOutputTokens">最大输出长度（Token 数）。0 表示未知，由更精确的元数据来源补足</param>
+public record AiModelInfo(String Model, String DisplayName, AiProviderCapabilities Capabilities, AiModelPricing? Pricing = null, Int32 MaxOutputTokens = 0) { }
 
 /// <summary>AI 客户端连接选项</summary>
 public class AiClientOptions

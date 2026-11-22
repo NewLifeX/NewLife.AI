@@ -49,6 +49,11 @@ public sealed class AiClientModelAttribute(String model, String displayName) : A
     /// <summary>上下文窗口大小（Token 数）。0 表示未知</summary>
     public Int32 ContextLength { get; set; }
 
+    /// <summary>最大输出长度（Token 数）。0 表示未知。
+    /// 用于运行时钳制 max_tokens：超过模型上限的请求会被截到该值，避免上游 400。
+    /// 按官方规格精确填写，不要按家族规律推断</summary>
+    public Int32 MaxOutputTokens { get; set; }
+
     /// <summary>推理强度选项。逗号分隔的可用值字符串，如 "high,max"（DeepSeek）、"low,medium,high"（OpenAI o3/o4）</summary>
     /// <remarks>
     /// null 或空字符串表示不支持推理强度控制。

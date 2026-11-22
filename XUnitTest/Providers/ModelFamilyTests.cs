@@ -394,7 +394,7 @@ public class ModelFamilyTests
     {
         var caps = ModelFamilyRegistry.Match("hy3");
         Assert.NotNull(caps);
-        Assert.Equal("no_think,think_low,think_high", caps!.ReasoningEfforts);
+        Assert.Equal("no_think,low,high", caps!.ReasoningEfforts);
         Assert.Null(caps.Pricing);
     }
 
@@ -445,10 +445,10 @@ public class ModelFamilyTests
 
     [Theory]
     [DisplayName("GPT家族_对话模型能力推断")]
-    [InlineData("gpt-5.6", true, true, true, 922_000)]
+    [InlineData("gpt-5.6", true, true, true, 1_050_000)]
     [InlineData("gpt-6-astra", true, true, true, 1_050_000)]
     [InlineData("gpt-6.1-sol", true, true, true, 1_050_000)]
-    [InlineData("gpt-5.4-mini", true, true, true, 272_000)]
+    [InlineData("gpt-5.4-mini", true, true, true, 400_000)]
     [InlineData("gpt-5-mini", true, true, true, 400_000)]
     [InlineData("gpt-4.1", false, true, true, 1_048_576)]
     [InlineData("gpt-4o", false, true, true, 131_072)]
@@ -467,6 +467,18 @@ public class ModelFamilyTests
         Assert.Equal(expectFunc, caps.SupportFunction);
         Assert.Equal(expectVision, caps.SupportVision);
         Assert.Equal(expectContext, caps.ContextLength);
+    }
+
+    [Theory]
+    [DisplayName("GPT家族_gpt-5.6/5.4推理强度包含none")]
+    [InlineData("gpt-5.6")]
+    [InlineData("gpt-5.4-mini")]
+    [InlineData("gpt-5.5")]
+    public void Gpt_Efforts_IncludeNone(String modelId)
+    {
+        var caps = ModelFamilyRegistry.Match(modelId);
+        Assert.NotNull(caps);
+        Assert.Contains("none", caps!.ReasoningEfforts!.Split(','));
     }
 
     [Theory]
@@ -499,7 +511,7 @@ public class ModelFamilyTests
         // 家族只提供特性（含推理强度），不含价格
         var g56 = ModelFamilyRegistry.Match("gpt-5.6");
         Assert.NotNull(g56);
-        Assert.Equal("low,medium,high", g56!.ReasoningEfforts);
+        Assert.Equal("none,low,medium,high,xhigh,max", g56!.ReasoningEfforts);
         Assert.Null(g56.Pricing);
 
         // 服务商层（OpenAI 兼容基类）在家族特性上补充通用价格探测
@@ -722,10 +734,11 @@ public class ModelFamilyTests
         Assert.True(claude!.SupportThinking);
         Assert.True(claude.SupportFunction);
         Assert.True(claude.SupportVision);
-        Assert.Equal(200_000, claude.ContextLength);
-        // opus-4-7 旗舰 1M（其余 4-x 保持 200K）
+        Assert.Equal(1_000_000, claude.ContextLength);
+        // opus-4-7 旗舰 1M
         Assert.Equal(1_000_000, ModelFamilyRegistry.Match("claude-opus-4-7")!.ContextLength);
-        Assert.Equal(200_000, ModelFamilyRegistry.Match("claude-opus-4-6")!.ContextLength);
+        // opus-4-6 / sonnet-4-6 已升级到 1M
+        Assert.Equal(1_000_000, ModelFamilyRegistry.Match("claude-opus-4-6")!.ContextLength);
         // Claude 5.x 全系 1M（Opus/Sonnet/Haiku 5.5、Fable 5.2）
         foreach (var id in new[] { "claude-opus-5.5", "claude-sonnet-5.5", "claude-haiku-5.5", "claude-fable-5.2" })
             Assert.Equal(1_000_000, ModelFamilyRegistry.Match(id)!.ContextLength);
@@ -808,7 +821,7 @@ public class ModelFamilyTests
         Assert.True(claude!.SupportThinking);
         Assert.True(claude.SupportFunction);
         Assert.True(claude.SupportVision);
-        Assert.Equal(200_000, claude.ContextLength);
+        Assert.Equal(1_000_000, claude.ContextLength);
         // opus-4-7 旗舰 1M
         Assert.Equal(1_000_000, anthropic.InferModelCapabilities("claude-opus-4-7")!.ContextLength);
 
