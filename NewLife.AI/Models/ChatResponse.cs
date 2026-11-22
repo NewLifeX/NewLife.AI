@@ -19,6 +19,12 @@ public class ChatResponse : IChatResponse
     /// <summary>模型编码</summary>
     public String? Model { get; set; }
 
+    /// <summary>服务端指纹。OpenAI 返回的后端配置标识，可用于排查模型行为漂移</summary>
+    public String? SystemFingerprint { get; set; }
+
+    /// <summary>服务等级。响应实际使用的 service_tier</summary>
+    public String? ServiceTier { get; set; }
+
     /// <summary>消息选择列表</summary>
     public IList<ChatChoice>? Messages { get; set; }
 
@@ -97,9 +103,11 @@ public class ChatResponse : IChatResponse
     {
         var msgs = Messages ??= [];
 
+        // 流式增量始终属于同一个选择项（index=0）。此前复用 msgs.Count 会让每个 delta 递增 index，
+        // OpenAI 客户端会误认为出现多个候选回复
         var choice = new ChatChoice
         {
-            Index = msgs.Count,
+            Index = 0,
             FinishReason = finishReason
         };
         if (content != null || !reasoning.IsNullOrEmpty())
@@ -117,13 +125,23 @@ public class ChatResponse : IChatResponse
     /// <param name="finishReason">结束原因</param>
     /// <returns>新添加的项</returns>
     public ChatChoice AddToolCallDelta(String toolCallId, String toolName, String? arguments = null, FinishReason? finishReason = null)
+        => AddToolCallDelta(toolCallId, toolName, arguments, finishReason, 0);
+
+    /// <summary>添加工具调用增量块。用于透传模式下将 tool_call delta 转换为 OpenAI 兼容的流式块</summary>
+    /// <param name="toolCallId">工具调用编号</param>
+    /// <param name="toolName">工具名称</param>
+    /// <param name="arguments">当前已累积的参数字符串</param>
+    /// <param name="finishReason">结束原因</param>
+    /// <param name="index">工具调用序号。并行工具调用时用于区分同一 choice 内的多个调用</param>
+    /// <returns>新添加的项</returns>
+    public ChatChoice AddToolCallDelta(String toolCallId, String toolName, String? arguments, FinishReason? finishReason, Int32 index)
     {
         var msgs = Messages ??= [];
 
-        // Index 使用 msgs.Count 与 Add/AddDelta 一致（A-57：原硬编码 0，多工具流式块产生多个 Index=0 的 choice）
+        // 流式工具调用同样属于 index=0 的候选回复；工具序号由 ToolCall.Index 表达
         var choice = new ChatChoice
         {
-            Index = msgs.Count,
+            Index = 0,
             FinishReason = finishReason
         };
         choice.Delta = new ChatMessage
@@ -133,7 +151,7 @@ public class ChatResponse : IChatResponse
             [
                 new ToolCall
                 {
-                    Index = 0,
+                    Index = index,
                     Id = toolCallId,
                     Type = "function",
                     Function = new FunctionCall
@@ -166,6 +184,9 @@ public class ChatChoice
 
     /// <summary>结束原因</summary>
     public FinishReason? FinishReason { get; set; }
+
+    /// <summary>对数概率。OpenAI logprobs 字段，保持原始结构透传</summary>
+    public Object? Logprobs { get; set; }
 }
 
 /// <summary>Token用量统计</summary>

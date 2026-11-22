@@ -55,6 +55,12 @@ public class SpeechRequest
     /// <summary>语速倍率。0.25~4.0，默认 1.0</summary>
     public Double? Speed { get; set; }
 
+    /// <summary>音色风格指令。gpt-4o-mini-tts 等模型支持用自然语言描述语气、情绪与节奏</summary>
+    public String? Instructions { get; set; }
+
+    /// <summary>流式返回格式。sse=按事件流返回音频分片，audio=直接返回二进制流。仅 /v1/audio/speech 支持</summary>
+    public String? StreamFormat { get; set; }
+
     /// <summary>采样率。如 24000、16000、8000，默认 24000</summary>
     public Int32? SampleRate { get; set; }
 

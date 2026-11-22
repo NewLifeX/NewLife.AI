@@ -233,6 +233,42 @@ public class ChatOptions : IExtend
     /// </remarks>
     public String? ConversationId { get; set; }
 
+    /// <summary>候选回复数量。仅 OpenAI Chat Completions 生效，默认 1</summary>
+    public Int32? N { get; set; }
+
+    /// <summary>词元偏置。将指定 Token 编号的概率提高或降低（-100~100），仅 OpenAI 兼容协议生效</summary>
+    public IDictionary<String, Int32>? LogitBias { get; set; }
+
+    /// <summary>服务等级。OpenAI 支持 auto/default/flex/priority，用于在成本与延迟之间取舍</summary>
+    public String? ServiceTier { get; set; }
+
+    /// <summary>是否存储对话。OpenAI Responses/Chat Completions 的 store 参数，用于后续检索或蒸馏</summary>
+    public Boolean? Store { get; set; }
+
+    /// <summary>请求元数据。OpenAI 允许最多 16 个键值对，随响应与日志回传</summary>
+    public IDictionary<String, String>? Metadata { get; set; }
+
+    /// <summary>提示缓存键。OpenAI 用于将相同前缀的请求路由到同一缓存节点，提高缓存命中率</summary>
+    public String? PromptCacheKey { get; set; }
+
+    /// <summary>安全标识。OpenAI 用于按最终用户维度做滥用检测，建议传哈希后的用户标识</summary>
+    public String? SafetyIdentifier { get; set; }
+
+    /// <summary>输出模态。如 ["text"] 或 ["text","audio"]，仅支持多模态输出的模型使用</summary>
+    public IList<String>? Modalities { get; set; }
+
+    /// <summary>音频输出配置。如 {"voice":"alloy","format":"wav"}，配合 <see cref="Modalities"/> 使用</summary>
+    public Object? Audio { get; set; }
+
+    /// <summary>输出详略程度。OpenAI GPT-5 系列支持 low/medium/high</summary>
+    public String? Verbosity { get; set; }
+
+    /// <summary>预测输出。OpenAI 预测式解码参数，可显著降低延迟（模型与版本相关）</summary>
+    public Object? Prediction { get; set; }
+
+    /// <summary>联网搜索选项。OpenAI Chat Completions 的 web_search_options 参数</summary>
+    public Object? WebSearchOptions { get; set; }
+
     /// <summary>扩展数据。用于在中间件管道中传递非结构化的自定义上下文</summary>
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();
 

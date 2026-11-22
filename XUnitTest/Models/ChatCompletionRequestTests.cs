@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Text.Json;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Models;
 using NewLife.Serialization;
@@ -12,6 +13,81 @@ namespace XUnitTest.Models;
 [DisplayName("ChatCompletionRequest 单元测试")]
 public class ChatCompletionRequestTests
 {
+    [Fact]
+    [DisplayName("ToChatRequest—SystemTextJson动态字段归一化后可被FastJson正确序列化")]
+    public void ToChatRequest_NormalizesJsonElementFields()
+    {
+        var json = """
+            {
+              "model": "gpt-5",
+              "messages": [ { "role": "user", "content": "你好" } ],
+              "tools": [
+                { "type": "function", "function": { "name": "search", "parameters": { "type": "object", "properties": { "q": { "type": "string" } } } } }
+              ],
+              "tool_choice": { "type": "function", "function": { "name": "search" } },
+              "response_format": { "type": "json_object" },
+              "audio": { "voice": "alloy", "format": "wav" },
+              "prediction": { "type": "content", "content": "预测" },
+              "web_search_options": { "search_context_size": "high" },
+              "seed": 42
+            }
+            """;
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        };
+
+        var native = JsonSerializer.Deserialize<ChatCompletionRequest>(json, options)!;
+        var request = native.ToChatRequest();
+
+        Assert.Equal(42, request.Seed);
+        Assert.Equal("json_object", Assert.IsAssignableFrom<IDictionary<String, Object>>(request.ResponseFormat)["type"]);
+        Assert.Equal("function", Assert.IsAssignableFrom<IDictionary<String, Object>>(request.ToolChoice)["type"]);
+        Assert.Equal("alloy", Assert.IsAssignableFrom<IDictionary<String, Object>>(request.Audio)["voice"]);
+        Assert.Equal("content", Assert.IsAssignableFrom<IDictionary<String, Object>>(request.Prediction)["type"]);
+        Assert.Equal("high", Assert.IsAssignableFrom<IDictionary<String, Object>>(request.WebSearchOptions)["search_context_size"]);
+
+        var body = ChatCompletionRequest.BuildBody(request);
+        var tools = Assert.IsAssignableFrom<IList<Object>>(body["tools"]);
+        var function = Assert.IsAssignableFrom<IDictionary<String, Object>>(Assert.IsAssignableFrom<IDictionary<String, Object>>(tools[0])["function"]);
+        var parameters = Assert.IsAssignableFrom<IDictionary<String, Object>>(function["parameters"]);
+        Assert.Equal("object", parameters["type"]);
+        Assert.Equal("json_object", Assert.IsAssignableFrom<IDictionary<String, Object>>(body["response_format"])["type"]);
+        Assert.Equal("function", Assert.IsAssignableFrom<IDictionary<String, Object>>(body["tool_choice"])["type"]);
+        Assert.Equal("alloy", Assert.IsAssignableFrom<IDictionary<String, Object>>(body["audio"])["voice"]);
+        Assert.Equal(42, body["seed"]);
+    }
+
+    [Fact]
+    [DisplayName("BuildBody—JsonElement工具参数不会序列化为ValueKind")]
+    public void BuildBody_NormalizesJsonElementToolParameters()
+    {
+        var parameters = JsonSerializer.Deserialize<JsonElement>("""{"type":"object","properties":{"q":{"type":"string"}}}""");
+        var request = new ChatRequest
+        {
+            Model = "gpt-5",
+            Tools =
+            [
+                new ChatTool
+                {
+                    Type = "function",
+                    Function = new FunctionDefinition { Name = "search", Parameters = parameters },
+                }
+            ],
+            ToolChoice = JsonSerializer.Deserialize<JsonElement>("""{"type":"function","function":{"name":"search"}}"""),
+        };
+        request.Messages.Add(new ChatMessage { Role = "user", Content = "你好" });
+
+        var body = ChatCompletionRequest.BuildBody(request);
+        var tools = Assert.IsAssignableFrom<IList<Object>>(body["tools"]);
+        var function = Assert.IsAssignableFrom<IDictionary<String, Object>>(Assert.IsAssignableFrom<IDictionary<String, Object>>(tools[0])["function"]);
+        var json = Assert.IsAssignableFrom<IDictionary<String, Object>>(function["parameters"]).ToJson();
+
+        Assert.Contains("\"type\":\"object\"", json);
+        Assert.DoesNotContain("ValueKind", json);
+        Assert.DoesNotContain("ValueKind", Assert.IsAssignableFrom<IDictionary<String, Object>>(body["tool_choice"]).ToJson());
+    }
+
     #region FromChatRequest
     [Fact]
     [DisplayName("FromChatRequest—基本字段映射正确")]

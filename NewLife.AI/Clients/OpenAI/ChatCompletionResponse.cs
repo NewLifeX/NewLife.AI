@@ -27,6 +27,12 @@ public class ChatCompletionResponse : IChatResponse
     /// <summary>模型编码</summary>
     public String? Model { get; set; }
 
+    /// <summary>服务端指纹。OpenAI 返回的后端配置标识</summary>
+    public String? SystemFingerprint { get; set; }
+
+    /// <summary>服务等级。响应实际使用的 service_tier</summary>
+    public String? ServiceTier { get; set; }
+
     /// <summary>回复选择列表</summary>
     public IList<CompletionChoice>? Choices { get; set; }
 
@@ -64,6 +70,7 @@ public class ChatCompletionResponse : IChatResponse
                         Message = choice.Message,
                         Delta = choice.Delta,
                         FinishReason = FinishReasonHelper.Parse(choice.FinishReason),
+                        Logprobs = choice.Logprobs,
                     });
                 }
                 _messages = choices;
@@ -85,6 +92,8 @@ public class ChatCompletionResponse : IChatResponse
         {
             if (_usageDetails == null && Usage != null)
             {
+                var inputAudio = Usage.PromptTokensDetails?.AudioTokens ?? 0;
+                var outputAudio = Usage.CompletionTokensDetails?.AudioTokens ?? 0;
                 _usageDetails = new UsageDetails
                 {
                     InputTokens = Usage.PromptTokens,
@@ -93,6 +102,10 @@ public class ChatCompletionResponse : IChatResponse
                     CachedInputTokens = Usage.ResolveCachedTokens(),
                     CacheCreationTokens = Usage.PromptTokensDetails?.CacheCreationInputTokens ?? 0,
                     ReasoningTokens = Usage.CompletionTokensDetails?.ReasoningTokens ?? 0,
+                    InputAudioTokens = inputAudio,
+                    InputTextTokens = Math.Max(0, Usage.PromptTokens - inputAudio),
+                    OutputAudioTokens = outputAudio,
+                    OutputTextTokens = Math.Max(0, Usage.CompletionTokens - outputAudio),
                 };
             }
             return _usageDetails;
@@ -138,6 +151,8 @@ public class ChatCompletionResponse : IChatResponse
             Object = Object,
             Created = Created > 0 ? Created.ToDateTimeOffset() : DateTimeOffset.UtcNow,
             Model = Model,
+            SystemFingerprint = SystemFingerprint,
+            ServiceTier = ServiceTier,
         };
 
         if (Choices != null)
@@ -151,6 +166,7 @@ public class ChatCompletionResponse : IChatResponse
                     Message = choice.Message,
                     Delta = choice.Delta,
                     FinishReason = FinishReasonHelper.Parse(choice.FinishReason),
+                    Logprobs = choice.Logprobs,
                 });
             }
             response.Messages = choices;
@@ -158,6 +174,8 @@ public class ChatCompletionResponse : IChatResponse
 
         if (Usage != null)
         {
+            var inputAudio = Usage.PromptTokensDetails?.AudioTokens ?? 0;
+            var outputAudio = Usage.CompletionTokensDetails?.AudioTokens ?? 0;
             response.Usage = new UsageDetails
             {
                 InputTokens = Usage.PromptTokens,
@@ -166,6 +184,10 @@ public class ChatCompletionResponse : IChatResponse
                 CachedInputTokens = Usage.ResolveCachedTokens(),
                 CacheCreationTokens = Usage.PromptTokensDetails?.CacheCreationInputTokens ?? 0,
                 ReasoningTokens = Usage.CompletionTokensDetails?.ReasoningTokens ?? 0,
+                InputAudioTokens = inputAudio,
+                InputTextTokens = Math.Max(0, Usage.PromptTokens - inputAudio),
+                OutputAudioTokens = outputAudio,
+                OutputTextTokens = Math.Max(0, Usage.CompletionTokens - outputAudio),
             };
         }
 
@@ -184,6 +206,8 @@ public class ChatCompletionResponse : IChatResponse
             // OpenAI 协议 created 为 Unix 秒；内部 ChatResponse 可能未赋值，此时用当前时间兜底
             Created = ToUnixSeconds(response.Created > DateTimeOffset.MinValue ? response.Created : DateTimeOffset.UtcNow),
             Model = response.Model,
+            SystemFingerprint = response.SystemFingerprint,
+            ServiceTier = response.ServiceTier,
         };
 
         if (response.Messages != null)
@@ -196,6 +220,7 @@ public class ChatCompletionResponse : IChatResponse
                     Index = choice.Index,
                     Message = choice.Message,
                     FinishReason = choice.FinishReason?.ToApiString(),
+                    Logprobs = choice.Logprobs,
                 });
             }
             result.Choices = choices;
@@ -231,6 +256,7 @@ public class ChatCompletionResponse : IChatResponse
                     Index = choice.Index,
                     Delta = choice.Delta,
                     FinishReason = choice.FinishReason?.ToApiString(),
+                    Logprobs = choice.Logprobs,
                 });
             }
             result.Choices = choices;
@@ -266,6 +292,9 @@ public class CompletionChoice
 
     /// <summary>结束原因。stop/length/tool_calls/content_filter</summary>
     public String? FinishReason { get; set; }
+
+    /// <summary>对数概率。请求 logprobs=true 时返回</summary>
+    public Object? Logprobs { get; set; }
 }
 
 /// <summary>OpenAI 令牌用量统计。使用 prompt_tokens/completion_tokens 命名</summary>
@@ -321,13 +350,18 @@ public class CompletionUsage
             {
                 CachedTokens = usage.CachedInputTokens,
                 CacheCreationInputTokens = usage.CacheCreationTokens,
+                AudioTokens = usage.InputAudioTokens,
             },
             PromptCacheHitTokens = usage.CachedInputTokens,
             PromptCacheMissTokens = usage.InputTokens > usage.CachedInputTokens ? usage.InputTokens - usage.CachedInputTokens : 0,
         };
-        // 推理 Token 仅在思考模式模型（o 系列等）返回时携带，避免向不支持的服务商下发 0 值字段
-        if (usage.ReasoningTokens > 0)
-            result.CompletionTokensDetails = new CompletionTokensDetails { ReasoningTokens = usage.ReasoningTokens };
+        // 推理/音频 Token 仅在对应模型返回时携带，避免向不支持的服务商下发 0 值字段
+        if (usage.ReasoningTokens > 0 || usage.OutputAudioTokens > 0)
+            result.CompletionTokensDetails = new CompletionTokensDetails
+            {
+                ReasoningTokens = usage.ReasoningTokens,
+                AudioTokens = usage.OutputAudioTokens,
+            };
         return result;
     }
 }
@@ -340,6 +374,9 @@ public class PromptTokensDetails
 
     /// <summary>创建显式缓存消耗的额外 Token 数（首次命中缓存标记时，按标准价格 125% 计费）</summary>
     public Int32 CacheCreationInputTokens { get; set; }
+
+    /// <summary>音频输入 Token 数。多模态音频模型返回</summary>
+    public Int32 AudioTokens { get; set; }
 }
 
 /// <summary>回复令牌详细信息。包含推理 Token 数</summary>
@@ -347,4 +384,13 @@ public class CompletionTokensDetails
 {
     /// <summary>推理 Token 数。思考模式模型（o 系列等）返回的推理过程 Token 消耗</summary>
     public Int32 ReasoningTokens { get; set; }
+
+    /// <summary>音频输出 Token 数。多模态音频模型返回</summary>
+    public Int32 AudioTokens { get; set; }
+
+    /// <summary>被接受的预测 Token 数。使用 prediction 参数时返回</summary>
+    public Int32 AcceptedPredictionTokens { get; set; }
+
+    /// <summary>被拒绝的预测 Token 数。使用 prediction 参数时返回</summary>
+    public Int32 RejectedPredictionTokens { get; set; }
 }

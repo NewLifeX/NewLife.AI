@@ -34,7 +34,10 @@ public class ChatCompletionRequest : IChatRequest
     /// <summary>流式选项。Stream=true 时附带，请求包含用量统计</summary>
     public IDictionary<String, Object>? StreamOptions { get; set; }
 
-    /// <summary>停止词列表</summary>
+    /// <summary>停止词列表。OpenAI 协议允许单个字符串或字符串数组，入站时由转换器统一为列表</summary>
+#if NET8_0_OR_GREATER
+    [System.Text.Json.Serialization.JsonConverter(typeof(FlexibleStringListConverter))]
+#endif
     public IList<String>? Stop { get; set; }
 
     /// <summary>存在惩罚。-2~2</summary>
@@ -70,6 +73,42 @@ public class ChatCompletionRequest : IChatRequest
 
     /// <summary>是否允许并行工具调用。null=不设置，true=允许，false=禁止</summary>
     public Boolean? ParallelToolCalls { get; set; }
+
+    /// <summary>候选回复数量。仅 OpenAI Chat Completions 生效</summary>
+    public Int32? N { get; set; }
+
+    /// <summary>词元偏置。将指定 Token 编号的概率提高或降低（-100~100）</summary>
+    public IDictionary<String, Int32>? LogitBias { get; set; }
+
+    /// <summary>服务等级。auto/default/flex/priority</summary>
+    public String? ServiceTier { get; set; }
+
+    /// <summary>是否存储对话，供后续检索或蒸馏</summary>
+    public Boolean? Store { get; set; }
+
+    /// <summary>请求元数据。最多 16 个键值对</summary>
+    public IDictionary<String, String>? Metadata { get; set; }
+
+    /// <summary>提示缓存键。相同前缀请求路由到同一缓存节点</summary>
+    public String? PromptCacheKey { get; set; }
+
+    /// <summary>安全标识。按最终用户维度做滥用检测</summary>
+    public String? SafetyIdentifier { get; set; }
+
+    /// <summary>输出模态。如 ["text"] 或 ["text","audio"]</summary>
+    public IList<String>? Modalities { get; set; }
+
+    /// <summary>音频输出配置。如 {"voice":"alloy","format":"wav"}</summary>
+    public Object? Audio { get; set; }
+
+    /// <summary>输出详略程度。GPT-5 系列支持 low/medium/high</summary>
+    public String? Verbosity { get; set; }
+
+    /// <summary>预测输出，用于预测式解码降低延迟</summary>
+    public Object? Prediction { get; set; }
+
+    /// <summary>联网搜索选项</summary>
+    public Object? WebSearchOptions { get; set; }
 
     /// <summary>随机种子。可复现的确定性生成（OpenAI 原生支持，经 Items["Seed"] 透传）</summary>
     public Int32? Seed { get; set; }
@@ -113,16 +152,32 @@ public class ChatCompletionRequest : IChatRequest
             Stop = request.Stop,
             PresencePenalty = request.PresencePenalty,
             FrequencyPenalty = request.FrequencyPenalty,
-            ToolChoice = request.ToolChoice,
+            ToolChoice = JsonValueHelper.Normalize(request.ToolChoice),
             User = request.User,
             EnableThinking = request.EnableThinking,
             Thinking = CreateThinking(request),
             ReasoningEffort = request.ReasoningEffort,
-            ResponseFormat = request.ResponseFormat,
+            ResponseFormat = JsonValueHelper.Normalize(request.ResponseFormat),
             ParallelToolCalls = request.ParallelToolCalls,
             UserId = request.UserId,
             ConversationId = request.ConversationId,
         };
+
+        // OpenAI 原生扩展参数：统一 ChatOptions 或 Items 扩展键
+        var options = request as ChatOptions;
+        var native = request as ChatCompletionRequest;
+        result.N = options?.N ?? native?.N ?? request["N"] as Int32?;
+        result.LogitBias = options?.LogitBias ?? native?.LogitBias ?? request["LogitBias"] as IDictionary<String, Int32>;
+        result.ServiceTier = options?.ServiceTier ?? native?.ServiceTier ?? request["ServiceTier"] as String;
+        result.Store = options?.Store ?? native?.Store ?? request["Store"] as Boolean?;
+        result.Metadata = options?.Metadata ?? native?.Metadata ?? request["Metadata"] as IDictionary<String, String>;
+        result.PromptCacheKey = options?.PromptCacheKey ?? native?.PromptCacheKey ?? request["PromptCacheKey"] as String;
+        result.SafetyIdentifier = options?.SafetyIdentifier ?? native?.SafetyIdentifier ?? request["SafetyIdentifier"] as String;
+        result.Modalities = options?.Modalities ?? native?.Modalities ?? request["Modalities"] as IList<String>;
+        result.Audio = JsonValueHelper.Normalize(options?.Audio ?? native?.Audio ?? request["Audio"]);
+        result.Verbosity = options?.Verbosity ?? native?.Verbosity ?? request["Verbosity"] as String;
+        result.Prediction = JsonValueHelper.Normalize(options?.Prediction ?? native?.Prediction ?? request["Prediction"]);
+        result.WebSearchOptions = JsonValueHelper.Normalize(options?.WebSearchOptions ?? native?.WebSearchOptions ?? request["WebSearchOptions"]);
 
         // 最大生成令牌数：OpenAI 推理模型（o 系列 / gpt-5）要求 max_completion_tokens，其余模型使用 max_tokens
         if (request.MaxTokens != null)
@@ -177,7 +232,7 @@ public class ChatCompletionRequest : IChatRequest
 
         // 转换工具定义
         if (request.Tools != null && request.Tools.Count > 0)
-            result.Tools = request.Tools;
+            result.Tools = JsonValueHelper.NormalizeTools(request.Tools);
 
         return result;
     }
@@ -263,19 +318,48 @@ public class ChatCompletionRequest : IChatRequest
                 {
                     var fn = new Dictionary<String, Object?> { ["name"] = tool.Function.Name };
                     if (tool.Function.Description != null) fn["description"] = tool.Function.Description;
-                    if (tool.Function.Parameters != null) fn["parameters"] = tool.Function.Parameters;
+                    if (tool.Function.Parameters != null) fn["parameters"] = JsonValueHelper.Normalize(tool.Function.Parameters);
                     t["function"] = fn;
                 }
                 tools.Add(t);
             }
             dic["tools"] = tools;
         }
-        if (request.ToolChoice != null) dic["tool_choice"] = request.ToolChoice;
+        if (request.ToolChoice != null) dic["tool_choice"] = JsonValueHelper.Normalize(request.ToolChoice);
         if (request.ReasoningEffort != null) dic["reasoning_effort"] = request.ReasoningEffort;
         if (request.EnableThinking != null) dic["enable_thinking"] = request.EnableThinking.Value;
         if (request is ChatCompletionRequest { Thinking: { } thinking }) dic["thinking"] = thinking;
-        if (request.ResponseFormat != null) dic["response_format"] = request.ResponseFormat;
+        if (request.ResponseFormat != null) dic["response_format"] = JsonValueHelper.Normalize(request.ResponseFormat);
         if (request.ParallelToolCalls != null) dic["parallel_tool_calls"] = request.ParallelToolCalls.Value;
+        // OpenAI 原生参数：优先取统一 ChatOptions / 原生 ChatCompletionRequest，其次取 Items 扩展键（兼容自定义 IChatRequest 实现）
+        var options = request as ChatOptions;
+        var native = request as ChatCompletionRequest;
+        var n = options?.N ?? native?.N ?? request["N"] as Int32?;
+        var logitBias = options?.LogitBias ?? native?.LogitBias ?? request["LogitBias"] as IDictionary<String, Int32>;
+        var serviceTier = options?.ServiceTier ?? native?.ServiceTier ?? request["ServiceTier"] as String;
+        var store = options?.Store ?? native?.Store ?? request["Store"] as Boolean?;
+        var metadata = options?.Metadata ?? native?.Metadata ?? request["Metadata"] as IDictionary<String, String>;
+        var promptCacheKey = options?.PromptCacheKey ?? native?.PromptCacheKey ?? request["PromptCacheKey"] as String;
+        var safetyIdentifier = options?.SafetyIdentifier ?? native?.SafetyIdentifier ?? request["SafetyIdentifier"] as String;
+        var modalities = options?.Modalities ?? native?.Modalities ?? request["Modalities"] as IList<String>;
+        var audio = options?.Audio ?? native?.Audio ?? request["Audio"];
+        var verbosity = options?.Verbosity ?? native?.Verbosity ?? request["Verbosity"] as String;
+        var prediction = options?.Prediction ?? native?.Prediction ?? request["Prediction"];
+        var webSearchOptions = options?.WebSearchOptions ?? native?.WebSearchOptions ?? request["WebSearchOptions"];
+
+        if (n != null) dic["n"] = n.Value;
+        if (logitBias is { Count: > 0 }) dic["logit_bias"] = logitBias;
+        if (serviceTier != null) dic["service_tier"] = serviceTier;
+        if (store != null) dic["store"] = store.Value;
+        if (metadata is { Count: > 0 }) dic["metadata"] = metadata;
+        if (promptCacheKey != null) dic["prompt_cache_key"] = promptCacheKey;
+        if (safetyIdentifier != null) dic["safety_identifier"] = safetyIdentifier;
+        if (modalities is { Count: > 0 }) dic["modalities"] = modalities;
+        if (audio != null) dic["audio"] = JsonValueHelper.Normalize(audio);
+        if (verbosity != null) dic["verbosity"] = verbosity;
+        if (prediction != null) dic["prediction"] = JsonValueHelper.Normalize(prediction);
+        if (webSearchOptions != null) dic["web_search_options"] = JsonValueHelper.Normalize(webSearchOptions);
+        if (native is { StreamOptions: { Count: > 0 } streamOptions }) dic["stream_options"] = streamOptions;
         // OpenAI 原生生成参数：seed / logprobs / top_logprobs（Seed 走一等公民属性，Items 键名兼容旧调用方）
         var seed = request.Seed ?? (request["Seed"] as Int32?);
         if (seed != null) dic["seed"] = seed.Value;
@@ -403,6 +487,8 @@ public class ChatCompletionRequest : IChatRequest
                     Name = msg.Name,
                     ToolCallId = msg.ToolCallId,
                     ReasoningContent = msg.ReasoningContent,
+                    Refusal = msg.Refusal,
+                    Annotations = msg.Annotations,
                     ToolCalls = msg.ToolCalls,
                     Contents = msg.Contents,
                 };
@@ -439,17 +525,34 @@ public class ChatCompletionRequest : IChatRequest
             Stop = Stop,
             PresencePenalty = PresencePenalty,
             FrequencyPenalty = FrequencyPenalty,
-            Tools = Tools,
-            ToolChoice = ToolChoice,
+            Seed = Seed,
+            Tools = JsonValueHelper.NormalizeTools(Tools),
+            ToolChoice = JsonValueHelper.Normalize(ToolChoice),
             User = User,
             EnableThinking = ParseThinking(Thinking) ?? EnableThinking,
             ReasoningEffort = ReasoningEffort,
             UserId = UserId,
             ConversationId = ConversationId,
-            ResponseFormat = ResponseFormat,
+            ResponseFormat = JsonValueHelper.Normalize(ResponseFormat),
             ParallelToolCalls = ParallelToolCalls,
+            N = N,
+            LogitBias = LogitBias,
+            ServiceTier = ServiceTier,
+            Store = Store,
+            Metadata = Metadata,
+            PromptCacheKey = PromptCacheKey,
+            SafetyIdentifier = SafetyIdentifier,
+            Modalities = Modalities,
+            Audio = JsonValueHelper.Normalize(Audio),
+            Verbosity = Verbosity,
+            Prediction = JsonValueHelper.Normalize(Prediction),
+            WebSearchOptions = JsonValueHelper.Normalize(WebSearchOptions),
             Items = Items,
         };
+
+        // logprobs 不属于统一接口，放 Items 供 FromChatRequest/BuildBody 透传上游
+        if (Logprobs != null) req["Logprobs"] = Logprobs;
+        if (TopLogprobs != null) req["TopLogprobs"] = TopLogprobs;
 
         return req;
     }

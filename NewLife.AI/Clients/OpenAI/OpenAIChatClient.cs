@@ -131,14 +131,15 @@ public partial class OpenAIChatClient : OpenAIClientBase,
     public virtual Task<Byte[]> SpeechAsync(String input, String voice, String? model = null, String? responseFormat = null, Double? speed = null, CancellationToken cancellationToken = default)
         => SpeechAsync(new SpeechRequest { Input = input, Voice = voice, Model = model, ResponseFormat = responseFormat, Speed = speed }, cancellationToken);
 
-    /// <summary>流式语音合成。Realtime 模型逐段返回 PCM16 24kHz 单声道，其余模型暂未实现</summary>
+    /// <summary>流式语音合成。Realtime 模型逐段返回 PCM16 24kHz 单声道，其余模型按 SSE 返回音频分片</summary>
     /// <remarks>
     /// Realtime 模型（如 gpt-realtime-2.1-mini）通过 wss://api.openai.com/v1/realtime 实时推送 base64 PCM 分片。
-    /// 非 Realtime 模型通过 SSE 分块 /v1/audio/speech?stream=true 实现，暂未实现时抛出 <see cref="NotSupportedException"/>。
+    /// 非 Realtime 模型走 /v1/audio/speech 的 SSE 流：请求 stream_format=sse，响应事件 speech.audio.delta 携带
+    /// base64 音频分片，speech.audio.done 表示结束。
     /// </remarks>
     /// <param name="request">语音合成请求</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>逐段返回 PCM 音频分片</returns>
+    /// <returns>逐段返回音频分片</returns>
     public virtual IAsyncEnumerable<Byte[]> SpeechStreamAsync(SpeechRequest request, CancellationToken cancellationToken = default)
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
@@ -148,7 +149,37 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         request.Model = model;
         if (IsRealtimeSpeechModel(model)) return RealtimeSpeechStreamAsync(request, model, cancellationToken);
 
-        throw new NotSupportedException("[ISpeechClient] Streaming speech synthesis is not implemented yet");
+        request.StreamFormat ??= "sse";
+        return SpeechSseStreamAsync(request, cancellationToken);
+    }
+
+    /// <summary>通过 /v1/audio/speech 的 SSE 事件流读取音频分片</summary>
+    /// <param name="request">语音合成请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>音频分片序列</returns>
+    private async IAsyncEnumerable<Byte[]> SpeechSseStreamAsync(SpeechRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/audio/speech");
+
+        using var httpResponse = await PostStreamAsync(url, request, null, _options, cancellationToken).ConfigureAwait(false);
+        using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
+        {
+            var data = sse.Data.Trim();
+            if (data.Length == 0) continue;
+            if (data == "[DONE]") break;
+
+            var dic = JsonParser.Decode(data);
+            if (dic == null) continue;
+
+            // speech.audio.delta：{"type":"speech.audio.delta","audio":"<base64>"}
+            var audio = dic["audio"] as String ?? dic["delta"] as String;
+            if (!audio.IsNullOrEmpty())
+                yield return Convert.FromBase64String(audio!);
+
+            if (sse.Event == "speech.audio.done" || dic["type"] as String == "speech.audio.done") break;
+        }
     }
 
     /// <summary>判断指定模型是否支持流式语音合成。Realtime 模型（含 -realtime）返回 true</summary>

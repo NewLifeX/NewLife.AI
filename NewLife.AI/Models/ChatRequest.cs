@@ -53,6 +53,18 @@ public class ChatRequest : ChatOptions, IChatRequest
         request.UserId = options.UserId;
         request.ConversationId = options.ConversationId;
         request.ToolChoice = options.ToolChoice;
+        request.N = options.N;
+        request.LogitBias = options.LogitBias;
+        request.ServiceTier = options.ServiceTier;
+        request.Store = options.Store;
+        request.Metadata = options.Metadata;
+        request.PromptCacheKey = options.PromptCacheKey;
+        request.SafetyIdentifier = options.SafetyIdentifier;
+        request.Modalities = options.Modalities;
+        request.Audio = options.Audio;
+        request.Verbosity = options.Verbosity;
+        request.Prediction = options.Prediction;
+        request.WebSearchOptions = options.WebSearchOptions;
 
         if (options.Tools != null && options.Tools.Count > 0)
         {

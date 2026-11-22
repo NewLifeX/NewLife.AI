@@ -33,11 +33,20 @@ public class TranscriptionRequest
 
     /// <summary>时间戳粒度。<c>word</c>(单词级) 或 <c>segment</c>(片段级)，需配合 verbose_json</summary>
     public IList<String>? TimestampGranularities { get; set; }
+
+    /// <summary>分块策略。长音频按静音或固定时长切块，OpenAI 支持 {"type":"server_vad"} 等</summary>
+    public Object? ChunkingStrategy { get; set; }
+
+    /// <summary>额外返回字段。如 ["logprobs"]</summary>
+    public IList<String>? Include { get; set; }
 }
 
 /// <summary>语音识别响应</summary>
 public class TranscriptionResponse
 {
+    /// <summary>任务类型。transcribe / translate</summary>
+    public String? Task { get; set; }
+
     /// <summary>识别文本（完整）</summary>
     public String? Text { get; set; }
 
@@ -58,6 +67,28 @@ public class TranscriptionResponse
 
     /// <summary>错误信息。失败时返回</summary>
     public String? ErrorMessage { get; set; }
+
+    /// <summary>用量。gpt-4o-transcribe 等模型返回</summary>
+    public TranscriptionUsage? Usage { get; set; }
+}
+
+/// <summary>语音识别用量</summary>
+public class TranscriptionUsage
+{
+    /// <summary>任务类型。transcription / translation</summary>
+    public String? Type { get; set; }
+
+    /// <summary>音频时长（秒）</summary>
+    public Double? Seconds { get; set; }
+
+    /// <summary>输入 Token 数</summary>
+    public Int32 InputTokens { get; set; }
+
+    /// <summary>输出 Token 数</summary>
+    public Int32 OutputTokens { get; set; }
+
+    /// <summary>总 Token 数</summary>
+    public Int32 TotalTokens { get; set; }
 }
 
 /// <summary>识别片段</summary>
