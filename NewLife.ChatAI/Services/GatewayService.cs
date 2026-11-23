@@ -133,8 +133,10 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="appKey">应用密钥</param>
     /// <param name="config">模型配置</param>
     /// <param name="domainMode">是否领域模式。false=纯净转发，仅保留密钥业务角色；true=注入用户/项目信息（领域智能体）</param>
+    /// <param name="includeProject">是否注入项目角色与约束</param>
+    /// <param name="includeUser">是否注入用户基本信息与个性化设置</param>
     /// <returns>上下文消息列表</returns>
-    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true)
+    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true, Boolean includeProject = true, Boolean includeUser = true)
     {
         var messages = new List<AiChatMessage>();
 
@@ -161,8 +163,8 @@ public class GatewayService(UsageService usageService, ModelService modelService
         {
 #if STARCHAT
             var sysMsg = appKey.ProjectId > 0
-                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config)
-                : MessageFlow.BuildSystemMessage(appKey.UserId, config);
+                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config, includeProject: includeProject, includeUser: includeUser)
+                : MessageFlow.BuildSystemMessageForGateway(appKey.UserId, 0, config, includeProject: includeProject, includeUser: includeUser);
 #else
             var sysMsg = MessageFlow.BuildSystemMessage(appKey.UserId, config);
 #endif
@@ -790,13 +792,22 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="conversationId">关联会话编号</param>
     /// <param name="usage">用量统计</param>
     public virtual void RecordUsage(AppKey? appKey, ModelConfig model, Int64 conversationId, UsageDetails? usage)
+        => RecordUsage(appKey, model, conversationId, usage, 0);
+
+    /// <summary>写入用量记录到 UsageRecord 表，并完成费用计算与配额累加</summary>
+    /// <param name="appKey">应用密钥</param>
+    /// <param name="model">模型配置</param>
+    /// <param name="conversationId">关联会话编号</param>
+    /// <param name="usage">用量统计</param>
+    /// <param name="userId">用量归属用户。0=按 AppKey 归属；项目密钥可传解析后的下游用户</param>
+    public virtual void RecordUsage(AppKey? appKey, ModelConfig model, Int64 conversationId, UsageDetails? usage, Int32 userId)
     {
         if (usage == null || model == null) return;
 
         var conv = new Conversation
         {
             Id = conversationId,
-            UserId = appKey?.UserId ?? 0,
+            UserId = userId > 0 ? userId : appKey?.UserId ?? 0,
             AppKeyId = appKey?.Id ?? 0,
         };
         usageService.Record(conv, null, appKey, model, usage, "Gateway");
@@ -849,6 +860,14 @@ public class GatewayService(UsageService usageService, ModelService modelService
             var userContent = ExtractTextContent(lastUserMsg);
             if (userContent.IsNullOrEmpty()) return null;
 
+            // 用户名优先取 GatewayController 解析出的用户头/本地用户；个人密钥缺省回退密钥所有者，项目密钥无用户头时留空
+            var userName = request[MessageFlowForGateway.ConversationUserNameItemKey] as String;
+#if STARCHAT
+            if (userName.IsNullOrEmpty() && appKey.ProjectId <= 0) userName = appKey.UserName;
+#else
+            if (userName.IsNullOrEmpty()) userName = appKey.UserName;
+#endif
+
             var conversation = new Conversation
             {
 #if STARCHAT
@@ -856,7 +875,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
 #else
                 UserId = appKey.UserId,
 #endif
-                UserName = appKey.Name,
+                UserName = userName,
                 AppKeyId = appKey.Id,
                 Title = userContent.Length > 50 ? userContent[..50] + "..." : userContent,
                 ModelId = config.Id,
@@ -894,24 +913,21 @@ public class GatewayService(UsageService usageService, ModelService modelService
             // 提取并保存用户消息中的附件（图片、文档、音频等）
             var attachmentsJson = await SaveGatewayAttachmentsAsync(lastUserMsg).ConfigureAwait(false);
 
+            // 用户名优先取 GatewayController 解析出的用户头/本地用户；个人密钥缺省回退密钥所有者，项目密钥无用户头时留空
+            var userName = request[MessageFlowForGateway.ConversationUserNameItemKey] as String;
+#if STARCHAT
+            if (userName.IsNullOrEmpty() && appKey.ProjectId <= 0) userName = appKey.UserName;
+#else
+            if (userName.IsNullOrEmpty()) userName = appKey.UserName;
+#endif
+
             var existingId = request.ConversationId.ToLong();
 
-            // 复用预创建的会话，补充用量统计
+            // 复用预创建/已合并的会话；未预创建时回退到直接插入
             var conversation = Conversation.FindById(existingId);
-            if (conversation != null)
+            var isNew = conversation == null;
+            if (isNew)
             {
-                conversation.MessageCount = responseContent.IsNullOrEmpty() ? 1 : 2;
-                conversation.InputTokens = usage?.InputTokens ?? 0;
-                conversation.OutputTokens = usage?.OutputTokens ?? 0;
-                conversation.TotalTokens = usage?.TotalTokens ?? 0;
-                conversation.ElapsedMs = usage?.ElapsedMs ?? 0;
-                conversation.LastMessageTime = DateTime.Now;
-                OnConversationSaving(conversation, config, usage);
-                conversation.Update();
-            }
-            else
-            {
-                // 未预创建时回退到直接插入
                 conversation = new Conversation
                 {
 #if STARCHAT
@@ -919,40 +935,51 @@ public class GatewayService(UsageService usageService, ModelService modelService
 #else
                     UserId = appKey.UserId,
 #endif
-                    UserName = appKey.Name,
+                    UserName = userName,
                     AppKeyId = appKey.Id,
                     Title = userContent.Length > 50 ? userContent[..50] + "..." : userContent,
                     ModelId = config.Id,
                     ModelName = config.Name,
                     Source = "Gateway",
                     LastMessageTime = DateTime.Now,
-                    MessageCount = responseContent.IsNullOrEmpty() ? 1 : 2,
-                    InputTokens = usage?.InputTokens ?? 0,
-                    OutputTokens = usage?.OutputTokens ?? 0,
-                    TotalTokens = usage?.TotalTokens ?? 0,
-                    ElapsedMs = usage?.ElapsedMs ?? 0,
                     Enable = true,
                 };
-                OnConversationSaving(conversation, config, usage);
                 conversation.Insert();
             }
-
-            if (conversation == null) return;
-
-            // 创建用户消息
-            var userMsg = new DbChatMessage
+            else
             {
-                ConversationId = conversation.Id,
-                Role = "user",
-                Content = userContent,
-                Attachments = attachmentsJson,
-                //InputTokens = usage?.InputTokens ?? 0,
-                Enable = true,
-            };
-            userMsg.Insert();
+                if (!userName.IsNullOrEmpty()) conversation.UserName = userName;
+                conversation.ModelId = config.Id;
+                conversation.ModelName = config.Name;
+            }
+
+            // 工具循环的后续请求会原样带上同一条用户消息；已有相同内容时不再重复插入
+            var appendUser = true;
+            if (!isNew)
+            {
+                var recent = DbChatMessage.FindAllByConversationIdDesc(conversation.Id, 20);
+                var lastUser = recent.FirstOrDefault(m => "user".Equals(m.Role, StringComparison.OrdinalIgnoreCase));
+                if (lastUser != null && String.Equals(lastUser.Content, userContent, StringComparison.Ordinal))
+                    appendUser = false;
+            }
+
+            if (appendUser)
+            {
+                var userMsg = new DbChatMessage
+                {
+                    ConversationId = conversation.Id,
+                    Role = "user",
+                    Content = userContent,
+                    Attachments = attachmentsJson,
+                    //InputTokens = usage?.InputTokens ?? 0,
+                    Enable = true,
+                };
+                userMsg.Insert();
+            }
 
             // 创建 AI 回复消息
-            if (!responseContent.IsNullOrEmpty())
+            var hasAssistant = !responseContent.IsNullOrEmpty();
+            if (hasAssistant)
             {
                 var assistantMsg = new DbChatMessage
                 {
@@ -970,6 +997,16 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 OnAssistantMessageSaving(assistantMsg, config, usage);
                 assistantMsg.Insert();
             }
+
+            // 会话统计累加（合并会话需要累计历史值）
+            conversation.MessageCount += (appendUser ? 1 : 0) + (hasAssistant ? 1 : 0);
+            conversation.InputTokens += usage?.InputTokens ?? 0;
+            conversation.OutputTokens += usage?.OutputTokens ?? 0;
+            conversation.TotalTokens += usage?.TotalTokens ?? 0;
+            conversation.ElapsedMs += usage?.ElapsedMs ?? 0;
+            conversation.LastMessageTime = DateTime.Now;
+            OnConversationSaving(conversation, config, usage);
+            conversation.Update();
         }
         catch (Exception ex)
         {

@@ -136,8 +136,9 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                 userMessage.Update();
             }
 
-            // 会话
-            if (context.Conversation is Conversation conversation)
+            // 会话（网关会话的统计由 GatewayService.RecordGatewayConversationAsync 统一累计，
+            // 这里若再更新会用桩实体覆盖合并会话的历史累计值）
+            if (context.Conversation is Conversation conversation && !context.Source.HasFlag(ChatFlowSource.Gateway))
             {
                 conversation.LastMessageTime = DateTime.Now;
                 conversation.MessageCount = DbChatMessage.CountByConversationId(conversation.Id);

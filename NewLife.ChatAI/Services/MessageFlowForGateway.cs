@@ -31,6 +31,10 @@ public class MessageFlowForGateway : MessageFlow
     /// <summary>知识检索能力键。GatewayController 按 AppKey.EnableKnowledge 注入</summary>
     public const String EnableKnowledgeItemKey = "__GatewayEnableKnowledge";
 
+    /// <summary>会话用户名键。GatewayController 解析真实用户后注入，供网关会话记录使用；
+    /// 缺省时回退 AppKey.UserName，避免把密钥名称写成用户名</summary>
+    public const String ConversationUserNameItemKey = "__GatewayConversationUserName";
+
     /// <summary>检查上下文中的网关能力开关是否启用。键缺失（Web/渠道请求，或社区版网关）时默认启用，保证既有行为不变</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="key">能力键，取 EnableXxxItemKey 常量</param>

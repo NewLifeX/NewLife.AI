@@ -1926,8 +1926,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="model">模型配置（可选）</param>
     /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
     /// <param name="tracer">追踪器（可选）</param>
+    /// <param name="includeProject">是否注入项目级指令。网关按 AppKey.EnableProjectContext 传入</param>
+    /// <param name="includeUser">是否注入用户信息与个性化。网关按 AppKey.EnableUserProfile 传入</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
-    public static AiChatMessage? BuildSystemMessageForGateway(Int32 userId, Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
+    public static AiChatMessage? BuildSystemMessageForGateway(Int32 userId, Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, Boolean includeProject = true, Boolean includeUser = true)
     {
         using var span = tracer?.NewSpan("ai:BuildSystemMessageForGateway", new { userId, projectId, model?.Name, userHistoryCount });
         var parts = new List<String>();
@@ -1936,13 +1938,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         AddDateAnchor(parts);
 
         // 1. 项目级系统提示词（StarChat 独有；AgentProject 不在 ChatAI 实体，故用条件编译）
-        AddProjectInstruction(parts, projectId);
+        if (includeProject) AddProjectInstruction(parts, projectId);
 
         // 2. 当前用户基础信息（与 BuildSystemMessage 一致）
-        AddUserBasicInfo(parts, userId);
-
         // 3. 个性化定制 + 用户自定义指令（与 BuildSystemMessage 一致）
-        AddUserPersonalization(parts, userId);
+        if (includeUser)
+        {
+            AddUserBasicInfo(parts, userId);
+            AddUserPersonalization(parts, userId);
+        }
 
         // 4. 模型级系统提示词
         AddModelInstruction(parts, model);
