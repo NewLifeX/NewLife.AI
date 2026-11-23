@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using NewLife;
 using NewLife.ChatAI.Entity;
 using XCode.DataAccessLayer;
 
@@ -28,11 +29,27 @@ public class ChatAIWebAppFactory : WebApplicationFactory<Program>
 
         DAL.AddConnStr("ChatAI", chatAi, null, "SQLite");
         DAL.AddConnStr("Membership", membership, null, "SQLite");
+
+        // 关闭本机星尘代理探测：StarAgent 在运行时会返回外网注册中心地址，导致测试宿主登录外部服务
+        Stardust.LocalStarClient.Port = 0;
+
+        // 清空星尘服务地址与凭据，避免 StarFactory 登录外部注册中心
+        var star = Stardust.StarSetting.Current;
+        if (!star.Server.IsNullOrEmpty() || !star.AppKey.IsNullOrEmpty() || !star.Secret.IsNullOrEmpty())
+        {
+            star.Server = null;
+            star.AppKey = null;
+            star.Secret = null;
+            star.Save();
+        }
     }
 
     /// <inheritdoc/>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        // 测试环境：Program 借此跳过星尘平台连接，避免外部登录失败拖垮测试宿主
+        builder.UseEnvironment("Testing");
+
         var projectRoot = FindProjectRoot("NewLife.ChatAI");
         if (projectRoot != null)
             builder.UseContentRoot(projectRoot);
