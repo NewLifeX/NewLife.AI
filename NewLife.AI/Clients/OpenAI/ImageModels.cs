@@ -35,6 +35,33 @@ public class ImageGenerationRequest
 
     /// <summary>用户标识。用于追踪和限流</summary>
     public String? User { get; set; }
+
+    /// <summary>背景。opaque/transparent/auto，gpt-image-1 等模型支持</summary>
+    public String? Background { get; set; }
+
+    /// <summary>内容审核级别。auto/low，gpt-image 系列支持</summary>
+    public String? Moderation { get; set; }
+
+    /// <summary>输出格式。png/jpeg/webp，gpt-image 系列支持</summary>
+    public String? OutputFormat { get; set; }
+
+    /// <summary>输出压缩质量。0~100</summary>
+    public Int32? OutputCompression { get; set; }
+
+    /// <summary>流式返回的中间图数量。gpt-image 系列支持</summary>
+    public Int32? PartialImages { get; set; }
+
+    /// <summary>是否流式返回</summary>
+    public Boolean? Stream { get; set; }
+
+    /// <summary>安全过滤级别。Imagen 等模型支持</summary>
+    public String? SafetyFilterLevel { get; set; }
+
+    /// <summary>人物生成策略。Imagen 支持 allow_adult/dont_allow</summary>
+    public String? PersonGeneration { get; set; }
+
+    /// <summary>随机种子</summary>
+    public Int32? Seed { get; set; }
 }
 
 /// <summary>语音合成请求。兼容 OpenAI /v1/audio/speech 接口格式</summary>
@@ -154,4 +181,7 @@ public class ImageData
 
     /// <summary>图像内容（旧版 content 字段，StarChat 网关兼容）</summary>
     public String? Content { get; set; }
+
+    /// <summary>安全过滤原因。Imagen 等模型被拦截时返回</summary>
+    public String? RaiFilteredReason { get; set; }
 }
