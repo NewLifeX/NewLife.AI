@@ -1,5 +1,4 @@
 ﻿using System.Runtime.CompilerServices;
-using System.Text;
 using NewLife.AI.Models;
 using NewLife.Serialization;
 
@@ -25,7 +24,7 @@ namespace NewLife.AI.Clients.Anthropic;
 [AiClientModel("claude-opus-4-7", "Claude Opus 4.7", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 34.5, OutputPrice = 172.5, CachedInputPrice = 3.45, CacheCreationPrice = 43.125)]
 [AiClientModel("claude-sonnet-4-6", "Claude Sonnet 4.6", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,max", InputPrice = 20.7, OutputPrice = 103.5, CachedInputPrice = 2.07, CacheCreationPrice = 25.875)]
 [AiClientModel("claude-haiku-4-5", "Claude Haiku 4.5", Thinking = true, Vision = true, ContextLength = 200000, MaxOutputTokens = 64000, InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.69, CacheCreationPrice = 8.625)]
-public class AnthropicChatClient : AiClientBase
+public class AnthropicChatClient : AiClientBase, IModelListClient
 {
     #region 属性
     /// <inheritdoc/>
@@ -70,29 +69,14 @@ public class AnthropicChatClient : AiClientBase
 
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        var lastEvent = "";
-        while (!reader.EndOfStream)
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
-            if (line == null) break;
-
-            if (line.StartsWith("event:"))
-            {
-                lastEvent = line.Substring(6).Trim();
-                continue;
-            }
-
-            if (!line.StartsWith("data:")) continue;
-
-            var data = line.Substring(5).Trim();
+            var data = sse.Data.Trim();
             if (data.Length == 0) continue;
 
             // 流式错误：Anthropic 在 event:error 后返回 {"type":"error","error":{"type":"...","message":"..."}}
-            if (lastEvent == "error")
+            if (sse.Event == "error")
             {
                 var errDic = JsonParser.Decode(data);
                 var err = errDic?["error"] as IDictionary<String, Object>;
@@ -100,10 +84,66 @@ public class AnthropicChatClient : AiClientBase
                 throw new HttpRequestException(L.T("[{0}] Streaming error {1}", Name, message));
             }
 
-            var chunk = ParseChunk(data, request, lastEvent);
+            var chunk = ParseChunk(data, request, sse.Event);
             if (chunk != null)
                 yield return chunk;
         }
+    }
+    #endregion
+
+    #region 模型列表
+    /// <summary>获取 Anthropic 当前可用的模型列表</summary>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>模型列表，服务不可用时返回 null</returns>
+    public virtual Task<ModelListResponse?> ListModelsAsync(CancellationToken cancellationToken = default)
+        => ListModelsAsync(null, null, cancellationToken);
+
+    /// <summary>分页获取 Anthropic 模型列表</summary>
+    /// <param name="afterId">上一页最后一条模型编号</param>
+    /// <param name="limit">每页数量（1~1000）</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>模型列表，服务不可用时返回 null</returns>
+    public virtual async Task<ModelListResponse?> ListModelsAsync(String? afterId, Int32? limit, CancellationToken cancellationToken = default)
+    {
+        var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/models");
+        var query = new List<String>();
+        if (limit != null) query.Add($"limit={limit.Value}");
+        if (!afterId.IsNullOrEmpty()) query.Add($"after_id={Uri.EscapeDataString(afterId!)}");
+        if (query.Count > 0) url += "?" + String.Join("&", query);
+
+        var json = await TryGetAsync(url, _options, cancellationToken).ConfigureAwait(false);
+        if (json == null) return null;
+
+        var dic = JsonParser.Decode(json);
+        if (dic == null) return null;
+
+        var response = new ModelListResponse
+        {
+            Object = "list",
+            HasMore = dic.TryGetValue("has_more", out var hasMore) && hasMore.ToBoolean(),
+            FirstId = dic.TryGetValue("first_id", out var firstId) ? firstId as String : null,
+            LastId = dic.TryGetValue("last_id", out var lastId) ? lastId as String : null,
+        };
+
+        if (dic["data"] is IList<Object> dataList)
+        {
+            var items = new List<ModelInfo>(dataList.Count);
+            foreach (var item in dataList)
+            {
+                if (item is not IDictionary<String, Object> d) continue;
+                items.Add(new ModelInfo
+                {
+                    Id = d.TryGetValue("id", out var id) ? id as String : null,
+                    Name = d.TryGetValue("display_name", out var name) ? name as String : null,
+                    Object = d.TryGetValue("type", out var type) ? type as String : "model",
+                    Created = d.TryGetValue("created_at", out var created) ? created.ToDateTime() : default,
+                    OwnedBy = "anthropic",
+                });
+            }
+            response.Data = [.. items];
+        }
+
+        return response;
     }
     #endregion
 
@@ -191,6 +231,40 @@ public class AnthropicChatClient : AiClientBase
         if (!String.IsNullOrEmpty(options.ApiKey))
             request.Headers.Add("x-api-key", options.ApiKey);
         request.Headers.Add("anthropic-version", ApiVersion);
+        if (!options.Beta.IsNullOrEmpty())
+            request.Headers.Add("anthropic-beta", options.Beta);
+    }
+    #endregion
+
+    #region 令牌计数
+    /// <summary>统计请求输入 Token。POST /v1/messages/count_tokens，只发送模型、消息、系统提示与工具相关字段</summary>
+    /// <param name="request">待统计的对话请求</param>
+    /// <param name="model">模型编码；为空时依次取请求、客户端默认模型</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>输入 Token 数</returns>
+    public virtual async Task<Int32> CountTokensAsync(IChatRequest request, String? model = null, CancellationToken cancellationToken = default)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+
+        var native = request as AnthropicRequest ?? AnthropicRequest.FromChatRequest(request);
+        var modelId = !model.IsNullOrEmpty() ? model : !native.Model.IsNullOrEmpty() ? native.Model : _options.Model;
+        if (modelId.IsNullOrEmpty()) throw new ArgumentException(L.T("Model cannot be empty"), nameof(request));
+
+        var body = new Dictionary<String, Object?>
+        {
+            ["model"] = modelId,
+            ["messages"] = native.Messages,
+        };
+        if (native.System != null) body["system"] = native.System;
+        if (native.Tools is { Count: > 0 }) body["tools"] = native.Tools;
+        if (native.ToolChoice != null) body["tool_choice"] = native.ToolChoice;
+        if (native.Thinking != null) body["thinking"] = native.Thinking;
+        if (native.OutputConfig != null) body["output_config"] = native.OutputConfig;
+
+        var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/messages/count_tokens");
+        var json = await PostAsync(url, body, null, _options, cancellationToken).ConfigureAwait(false);
+        var dic = JsonParser.Decode(json);
+        return dic?["input_tokens"].ToInt() ?? 0;
     }
     #endregion
 }

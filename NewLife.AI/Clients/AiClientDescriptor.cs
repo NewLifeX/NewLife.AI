@@ -62,6 +62,9 @@ public class AiClientOptions
     /// <summary>组织编号。部分服务商需要（如 OpenAI）</summary>
     public String? Organization { get; set; }
 
+    /// <summary>Beta 功能标识。Anthropic 等协议通过 anthropic-beta 请求头启用实验特性，多个值逗号分隔</summary>
+    public String? Beta { get; set; }
+
     /// <summary>默认模型编码。客户端每次调用时若未指定模型则使用此值</summary>
     public String? Model { get; set; }
 
