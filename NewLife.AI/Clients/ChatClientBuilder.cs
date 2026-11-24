@@ -155,6 +155,16 @@ public static class ChatClientBuilderExtensions
     public static ChatClientBuilder UseTools(this ChatClientBuilder builder, IToolApprovalProvider approvalProvider, IToolSetting toolSetting, params IToolProvider[] providers)
         => builder.Use(inner => new ToolChatClient(inner, providers) { ApprovalProvider = approvalProvider, ToolSetting = toolSetting });
 
+    /// <summary>添加工具审批中间件，并指定工具调用配置与工具可见性过滤集合</summary>
+    /// <param name="builder">构建器</param>
+    /// <param name="approvalProvider">工具审批提供者</param>
+    /// <param name="toolSetting">工具调用配置</param>
+    /// <param name="selectedTools">工具可见性过滤集合；null 全量，空集合仅系统工具，非空集合系统工具 + 指定工具</param>
+    /// <param name="providers">工具提供者列表</param>
+    /// <returns>构建器（支持链式调用）</returns>
+    public static ChatClientBuilder UseTools(this ChatClientBuilder builder, IToolApprovalProvider approvalProvider, IToolSetting toolSetting, ISet<String>? selectedTools, params IToolProvider[] providers)
+        => builder.Use(inner => new ToolChatClient(inner, providers) { ApprovalProvider = approvalProvider, ToolSetting = toolSetting, SelectedTools = selectedTools });
+
     // ── MEAI 风格 Use*() 工厂方法 ─────────────────────────────────────────
 
     /// <summary>使用 OpenAI 兼容协议客户端作为内层客户端</summary>

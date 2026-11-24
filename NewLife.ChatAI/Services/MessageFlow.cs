@@ -49,6 +49,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>工具提供者集合（DbToolProvider / McpClientService 等），由 DI 解析。供 <see cref="InvokeLlmAsync"/> 使用</summary>
     protected IToolProvider[] ToolProviders = services?.GetServices<IToolProvider>().ToArray() ?? [];
 
+    /// <summary>工具审批提供者。由 DI 解析；为空时不启用工具审批</summary>
+    protected IToolApprovalProvider? ToolApprovalProvider = services?.GetService<IToolApprovalProvider>();
+
     /// <summary>聊天过滤器链（日志、学习、Agent 触发等），由 DI 解析。供 <see cref="InvokeLlmAsync"/> 使用</summary>
     protected IReadOnlyList<IChatFilter> ChatFilters = services?.GetServices<IChatFilter>().ToArray() ?? [];
 
@@ -1648,7 +1651,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var providers = ToolProviders;
         if (providers.Length > 0 && setting.EnableFunctionCalling)
         {
-            clientBuilder = clientBuilder.UseTools((IToolSetting)setting, context.SelectedTools, providers);
+            clientBuilder = ToolApprovalProvider != null
+                ? clientBuilder.UseTools(ToolApprovalProvider, (IToolSetting)setting, context.SelectedTools, providers)
+                : clientBuilder.UseTools((IToolSetting)setting, context.SelectedTools, providers);
 
             // 记录本轮实际注入的工具（与 AI 收到的工具集一致）
             foreach (var p in providers)
