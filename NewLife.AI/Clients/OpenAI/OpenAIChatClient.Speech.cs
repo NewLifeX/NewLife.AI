@@ -189,7 +189,7 @@ public partial class OpenAIChatClient
 
     private static Object BuildRealtimeSessionUpdate(SpeechRequest request, String voice)
     {
-        var instructions = request["instructions"] as String;
+        var instructions = !request.Instructions.IsNullOrEmpty() ? request.Instructions : request["instructions"] as String;
         var sessionInstructions = instructions.IsNullOrEmpty()
             ? ReadAloudInstructions
             : ReadAloudInstructions + " Delivery style requested by the user. It changes only how you speak, never which words you say: " + instructions!.Trim();

@@ -283,5 +283,39 @@ public class OpenAiProtocolDetailTests
         var body = JsonParser.Decode(handler.LastRequestBody!);
         Assert.Equal("sse", body!["stream_format"] as String);
     }
+    [Fact]
+    [DisplayName("OpenAI流式语音_显式audio格式_仍强制SSE事件流")]
+    public async Task SpeechStream_ExplicitAudioFormat_ForcesSse()
+    {
+        const String sse =
+            "event: speech.audio.delta\ndata: {\"type\":\"speech.audio.delta\",\"audio\":\"AQID\"}\n\n" +
+            "event: speech.audio.done\ndata: {\"type\":\"speech.audio.done\"}\n\n";
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
+        using var client = CreateClient(handler, "tts-1");
+
+        var chunks = new List<Byte[]>();
+        await foreach (var chunk in client.SpeechStreamAsync(new SpeechRequest { Input = "hi", Voice = "alloy", Model = "tts-1", StreamFormat = "audio" }))
+            chunks.Add(chunk);
+
+        Assert.Single(chunks);
+        Assert.Equal(new Byte[] { 1, 2, 3 }, chunks[0]);
+        var body = JsonParser.Decode(handler.LastRequestBody!);
+        Assert.Equal("sse", body!["stream_format"] as String);
+    }
+
+    [Fact]
+    [DisplayName("OpenAI非流式语音_清除stream_format_避免返回SSE正文")]
+    public async Task Speech_NonStream_ClearsStreamFormat()
+    {
+        var audio = new Byte[] { 0xFF, 0xFB };
+        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(audio) });
+        using var client = CreateClient(handler, "tts-1");
+
+        var result = await client.SpeechAsync(new SpeechRequest { Input = "hi", Voice = "alloy", Model = "tts-1", StreamFormat = "sse" });
+
+        Assert.Equal(audio, result);
+        var body = JsonParser.Decode(handler.LastRequestBody!);
+        Assert.False(body!.ContainsKey("stream_format"));
+    }
     #endregion
 }

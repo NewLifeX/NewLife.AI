@@ -114,6 +114,9 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         request.Model = model;
         if (IsRealtimeSpeechModel(model)) return await RealtimeSpeechAsync(request, cancellationToken).ConfigureAwait(false);
 
+        // 非流式合成必须返回音频二进制；即使调用方误填 stream_format，也不能让服务端改回 SSE 事件流
+        request.StreamFormat = null;
+
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（原手动判 /v1 逻辑收敛于此）
         var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/audio/speech");
 
@@ -149,7 +152,7 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         request.Model = model;
         if (IsRealtimeSpeechModel(model)) return RealtimeSpeechStreamAsync(request, model, cancellationToken);
 
-        request.StreamFormat ??= "sse";
+        request.StreamFormat = "sse";
         return SpeechSseStreamAsync(request, cancellationToken);
     }
 
@@ -182,10 +185,10 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         }
     }
 
-    /// <summary>判断指定模型是否支持流式语音合成。Realtime 模型（含 -realtime）返回 true</summary>
+    /// <summary>判断指定模型是否支持流式语音合成。Realtime 走 WebSocket，其余模型走 /v1/audio/speech 的 SSE 事件流</summary>
     /// <param name="modelId">要判断的模型编码或 null（将使用当前客户端默认模型）</param>
-    /// <returns>支持流式合成返回 true</returns>
-    public virtual Boolean SupportsSpeechStreaming(String? modelId) => IsRealtimeSpeechModel(ResolveSpeechModel(modelId));
+    /// <returns>均返回 true，具体路由由模型名称决定</returns>
+    public virtual Boolean SupportsSpeechStreaming(String? modelId) => !ResolveSpeechModel(modelId).IsNullOrEmpty();
 
     /// <summary>解析语音合成模型：请求指定 → 客户端默认模型 → <see cref="DefaultSpeechModel"/></summary>
     /// <param name="modelId">请求中的模型编码，可为空</param>
