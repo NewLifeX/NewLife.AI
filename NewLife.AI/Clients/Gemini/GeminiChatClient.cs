@@ -1,6 +1,6 @@
 ﻿using System.Runtime.CompilerServices;
-using System.Text;
 using NewLife.AI.Clients.OpenAI;
+using NewLife.AI.Embedding;
 using NewLife.AI.Models;
 using NewLife.Serialization;
 
@@ -28,7 +28,7 @@ namespace NewLife.AI.Clients.Gemini;
 [AiClientModel("gemini-3-flash-preview", "Gemini 3 Flash", Thinking = true, Vision = true, InputPrice = 3.45, OutputPrice = 20.7, CachedInputPrice = 0.345)]
 // 图像代表（历史 Gemini 2.5 由模型元数据表承载）
 [AiClientModel("imagen-4.0-generate-001", "Imagen 4", ImageGeneration = true, FunctionCalling = false, InputPrice = 0.276)]
-public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
+public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient, IEmbeddingClient
 {
     #region 属性
     /// <inheritdoc/>
@@ -63,26 +63,17 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
 
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        while (!reader.EndOfStream)
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
-            if (line == null) break;
-
-            // 兼容 data: 与 data: （部分服务商省略空格）
-            if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
-
-            var data = line.Substring(5).Trim();
+            var data = sse.Data.Trim();
             if (data.Length == 0) continue;
 
             // 流式错误识别（Gemini error 对象格式 {"error":{...}}），避免静默吞掉
             EnsureNoStreamError(data, Name);
 
             IChatResponse? chunk = null;
-            try { chunk = ParseChunk(data, request, null); }
+            try { chunk = ParseChunk(data, request, sse.Event); }
             catch (Exception ex) { LogParseChunkError(data, ex); }
             if (chunk != null)
                 yield return chunk;
@@ -102,21 +93,33 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
 
-        var apiKey = _options.ApiKey;
-        var endpoint = _options.GetEndpoint(DefaultEndpoint).TrimEnd('/');
         var model = request.Model ?? _options.Model ?? "imagen-4.0-generate-001";
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（v1beta），避免双路径
-        var url = CombineApiUrl(endpoint, $"/v1beta/models/{model}:predict") + $"?key={apiKey}";
+        var url = BuildApiUrl($"/v1beta/models/{model}:predict");
 
         var count = (request.N ?? 0) > 0 ? request.N!.Value : 1;
+        var parameters = new Dictionary<String, Object?>
+        {
+            ["sampleCount"] = count,
+            ["aspectRatio"] = MapAspectRatio(request.Size),
+        };
+        if (!request.NegativePrompt.IsNullOrEmpty()) parameters["negativePrompt"] = request.NegativePrompt;
+        if (request.Seed != null) parameters["seed"] = request.Seed.Value;
+        if (!request.PersonGeneration.IsNullOrEmpty()) parameters["personGeneration"] = request.PersonGeneration;
+        if (!request.SafetyFilterLevel.IsNullOrEmpty()) parameters["safetyFilterLevel"] = request.SafetyFilterLevel;
+        if (!request.OutputFormat.IsNullOrEmpty() || request.OutputCompression != null)
+        {
+            parameters["outputOptions"] = new Dictionary<String, Object?>
+            {
+                ["mimeType"] = request.OutputFormat.IsNullOrEmpty() ? null : $"image/{request.OutputFormat}",
+                ["compressionQuality"] = request.OutputCompression,
+            };
+        }
+
         var body = new
         {
             instances = new[] { new { prompt = request.Prompt ?? "" } },
-            parameters = new
-            {
-                sampleCount = count,
-                aspectRatio = request.Size ?? "1:1",
-            },
+            parameters,
         };
 
         var json = await PostAsync(url, body, null, _options, cancellationToken).ConfigureAwait(false);
@@ -130,6 +133,36 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
     public virtual Task<ImageGenerationResponse?> EditImageAsync(ImageEditsRequest request, CancellationToken cancellationToken = default)
         => throw new NotSupportedException(L.T("Gemini Imagen API does not support image editing (inpainting); use OpenAI or DashScope instead"));
 
+    /// <summary>统计请求输入 Token。POST /v1beta/models/{model}:countTokens，只发送内容、系统指令与工具相关字段</summary>
+    /// <param name="request">待统计的对话请求</param>
+    /// <param name="model">模型编码；为空时依次取请求、客户端默认模型</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>总 Token 数</returns>
+    public virtual async Task<Int32> CountTokensAsync(IChatRequest request, String? model = null, CancellationToken cancellationToken = default)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+
+        var native = request as GeminiRequest ?? GeminiRequest.FromChatRequest(request);
+        var modelId = !model.IsNullOrEmpty() ? model : !native.Model.IsNullOrEmpty() ? native.Model : _options.Model;
+        if (modelId.IsNullOrEmpty()) throw new ArgumentException(L.T("Model cannot be empty"), nameof(request));
+
+        var name = modelId!.StartsWith("models/") ? modelId.Substring(7) : modelId;
+        var url = BuildApiUrl($"/v1beta/models/{name}:countTokens");
+
+        var body = new Dictionary<String, Object?>
+        {
+            ["contents"] = native.Contents,
+        };
+        if (native.SystemInstruction != null) body["systemInstruction"] = native.SystemInstruction;
+        if (native.Tools is { Count: > 0 }) body["tools"] = native.Tools;
+        if (native.ToolConfig != null) body["toolConfig"] = native.ToolConfig;
+        if (native.SafetySettings is { Count: > 0 }) body["safetySettings"] = native.SafetySettings;
+
+        var json = await PostAsync(url, body, null, _options, cancellationToken).ConfigureAwait(false);
+        var dic = JsonParser.Decode(json);
+        return dic?["totalTokens"].ToInt() ?? 0;
+    }
+
     /// <summary>获取 Gemini 账号可用的模型列表</summary>
     /// <remarks>
     /// 端点：GET /v1beta/models?key={apiKey}
@@ -137,12 +170,21 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
     /// </remarks>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>模型列表，服务不可用时返回 null</returns>
-    public virtual async Task<ModelListResponse?> ListModelsAsync(CancellationToken cancellationToken = default)
+    public virtual Task<ModelListResponse?> ListModelsAsync(CancellationToken cancellationToken = default)
+        => ListModelsAsync(null, null, cancellationToken);
+
+    /// <summary>分页获取 Gemini 模型列表</summary>
+    /// <param name="pageToken">下一页令牌</param>
+    /// <param name="pageSize">每页数量</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>模型列表，服务不可用时返回 null</returns>
+    public virtual async Task<ModelListResponse?> ListModelsAsync(String? pageToken, Int32? pageSize, CancellationToken cancellationToken = default)
     {
-        var apiKey = _options.ApiKey;
-        var endpoint = _options.GetEndpoint(DefaultEndpoint).TrimEnd('/');
-        // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（v1beta）
-        var url = CombineApiUrl(endpoint, "/v1beta/models") + $"?key={apiKey}";
+        var url = BuildApiUrl("/v1beta/models");
+        var query = new List<String>();
+        if (pageSize != null) query.Add($"pageSize={pageSize.Value}");
+        if (!pageToken.IsNullOrEmpty()) query.Add($"pageToken={Uri.EscapeDataString(pageToken!)}");
+        if (query.Count > 0) url += "?" + String.Join("&", query);
 
         var json = await TryGetAsync(url, _options, cancellationToken).ConfigureAwait(false);
         if (json == null) return null;
@@ -150,7 +192,11 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
         var dic = JsonParser.Decode(json);
         if (dic == null) return null;
 
-        var response = new ModelListResponse { Object = "list" };
+        var response = new ModelListResponse
+        {
+            Object = "list",
+            NextPageToken = dic.TryGetValue("nextPageToken", out var next) ? next as String : null,
+        };
 
         if (dic["models"] is IList<Object> modelList)
         {
@@ -161,6 +207,8 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
 
                 var name = d["name"] as String ?? "";
                 var id = name.StartsWith("models/") ? name.Substring(7) : name;
+                var methods = d.TryGetValue("supportedGenerationMethods", out var sm) ? sm as IList<Object> : null;
+                var supportsGenerate = methods == null || methods.Any(x => (x as String).EqualIgnoreCase("generateContent"));
 
                 items.Add(new ModelInfo
                 {
@@ -168,6 +216,8 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
                     Name = d["displayName"] as String ?? id,
                     Object = "model",
                     OwnedBy = "google",
+                    ContextLength = d.TryGetValue("inputTokenLimit", out var il) ? il.ToInt() : 0,
+                    SupportFunction = supportsGenerate,
                 });
             }
             response.Data = [.. items];
@@ -177,15 +227,120 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
     }
     #endregion
 
+    #region 嵌入向量
+    private EmbeddingClientMetadata? _embeddingMetadata;
+
+    /// <summary>嵌入客户端元数据</summary>
+    public EmbeddingClientMetadata Metadata => _embeddingMetadata ??=
+        new EmbeddingClientMetadata(Name, _options.GetEndpoint(DefaultEndpoint), _options.Model);
+
+    /// <summary>生成嵌入向量。单条走 :embedContent，多条走 :batchEmbedContents</summary>
+    /// <param name="request">嵌入请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>嵌入响应</returns>
+    public virtual async Task<EmbeddingResponse> GenerateAsync(EmbeddingRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        if (request.Input == null || request.Input.Count == 0) throw new ArgumentException(L.T("Input cannot be empty"), nameof(request));
+
+        var model = request.Model ?? _options.Model ?? "text-embedding-004";
+        var name = model.StartsWith("models/") ? model : $"models/{model}";
+
+        if (request.Input.Count == 1)
+        {
+            var body = new Dictionary<String, Object?>
+            {
+                ["model"] = name,
+                ["content"] = new Dictionary<String, Object?>
+                {
+                    ["parts"] = new[] { new Dictionary<String, Object?> { ["text"] = request.Input[0] } },
+                },
+            };
+            if (request.Dimensions != null) body["outputDimensionality"] = request.Dimensions.Value;
+
+            var json = await PostAsync(BuildApiUrl($"/v1beta/{name}:embedContent"), body, null, _options, cancellationToken).ConfigureAwait(false);
+            return ParseEmbeddingResponse(json, model);
+        }
+        else
+        {
+            var requests = request.Input.Select(text => new Dictionary<String, Object?>
+            {
+                ["model"] = name,
+                ["content"] = new Dictionary<String, Object?>
+                {
+                    ["parts"] = new[] { new Dictionary<String, Object?> { ["text"] = text } },
+                },
+                ["outputDimensionality"] = request.Dimensions,
+            }).ToList();
+            var body = new Dictionary<String, Object?> { ["requests"] = requests };
+
+            var json = await PostAsync(BuildApiUrl($"/v1beta/{name}:batchEmbedContents"), body, null, _options, cancellationToken).ConfigureAwait(false);
+            return ParseEmbeddingResponse(json, model);
+        }
+    }
+
+    /// <summary>解析 Gemini 嵌入响应</summary>
+    /// <param name="json">响应 JSON</param>
+    /// <param name="model">模型编码</param>
+    /// <param name="count">输入条数</param>
+    /// <returns>嵌入响应</returns>
+    private static EmbeddingResponse ParseEmbeddingResponse(String json, String model)
+    {
+        var dic = JsonParser.Decode(json) ?? throw new InvalidOperationException(L.T("Unable to parse embedding API response"));
+        var items = new List<EmbeddingItem>();
+
+        if (dic.TryGetValue("embedding", out var embedding) && embedding is IDictionary<String, Object> single)
+            items.Add(BuildEmbeddingItem(single, 0));
+        else if (dic.TryGetValue("embeddings", out var embeddings) && embeddings is IList<Object> list)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (list[i] is IDictionary<String, Object> item)
+                    items.Add(BuildEmbeddingItem(item, i));
+            }
+        }
+
+        return new EmbeddingResponse
+        {
+            Model = model,
+            Data = items,
+            Usage = new EmbeddingUsage { PromptTokens = 0, TotalTokens = 0 },
+        };
+    }
+
+    private static EmbeddingItem BuildEmbeddingItem(IDictionary<String, Object> dic, Int32 index)
+    {
+        var item = new EmbeddingItem { Index = index };
+        if (dic.TryGetValue("values", out var values) && values is IList<Object> list)
+        {
+            var vector = new Single[list.Count];
+            for (var i = 0; i < list.Count; i++)
+                vector[i] = (Single)list[i].ToDouble();
+            item.Embedding = vector;
+        }
+        return item;
+    }
+    #endregion
+
     #region 辅助
     /// <summary>构建请求地址。子类可重写此方法根据请求参数动态调整路径（如不同模型使用不同端点）</summary>
     protected override String BuildUrl(IChatRequest request)
     {
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（v1/v1beta）
         if (request.Stream)
-            return CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), $"/v1/models/{request.Model}:streamGenerateContent") + $"?alt=sse&key={_options.ApiKey}";
+            return BuildApiUrl($"/v1beta/models/{request.Model}:streamGenerateContent?alt=sse");
         else
-            return CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), $"/v1/models/{request.Model}:generateContent") + $"?key={_options.ApiKey}";
+            return BuildApiUrl($"/v1beta/models/{request.Model}:generateContent");
+    }
+
+    /// <summary>设置 Gemini 认证请求头。官方推荐 x-goog-api-key，避免密钥出现在 URL 与访问日志中</summary>
+    /// <param name="request">HTTP 请求</param>
+    /// <param name="chatRequest">对话请求</param>
+    /// <param name="options">连接选项</param>
+    protected override void SetHeaders(HttpRequestMessage request, IChatRequest? chatRequest, AiClientOptions options)
+    {
+        if (!options.ApiKey.IsNullOrEmpty())
+            request.Headers.Add("x-goog-api-key", options.ApiKey);
     }
 
     /// <summary>构建 Gemini 请求体</summary>
@@ -235,10 +390,31 @@ public class GeminiChatClient : AiClientBase, IImageClient, IModelListClient
             {
                 B64Json = b64,
                 Url = b64 != null ? $"data:{mime};base64,{b64}" : null,
+                RaiFilteredReason = d.TryGetValue("raiFilteredReason", out var reason) ? reason as String : null,
             });
         }
         resp.Data = [.. items];
         return resp;
+    }
+
+    /// <summary>将 OpenAI 尺寸（1024x1024 / 1792*1024）映射为 Imagen 支持的宽高比</summary>
+    /// <param name="size">尺寸字符串，可为已带冒号的宽高比</param>
+    /// <returns>Imagen aspectRatio，如 1:1/16:9/9:16</returns>
+    private static String MapAspectRatio(String? size)
+    {
+        if (size.IsNullOrEmpty()) return "1:1";
+        if (size!.IndexOf(':') >= 0) return size;
+
+        var parts = size.Split(['x', 'X', '*'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 || !Int32.TryParse(parts[0], out var width) || !Int32.TryParse(parts[1], out var height) || width <= 0 || height <= 0)
+            return "1:1";
+
+        var ratio = (Double)width / height;
+        if (ratio > 1.5) return "16:9";
+        if (ratio > 1.1) return "4:3";
+        if (ratio < 0.67) return "9:16";
+        if (ratio < 0.9) return "3:4";
+        return "1:1";
     }
 
     #endregion
