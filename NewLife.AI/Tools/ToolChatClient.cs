@@ -51,6 +51,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>工具审批提供者。设置后在每次工具执行前请求审批，未设置时直接执行</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
+    /// <summary>工具结果外部化存储。设置后超长结果会写盘，上下文只保留指针；未设置或保存失败时回退为头尾截断</summary>
+    public IToolResultStorage? ResultStorage { get; set; }
+
     /// <summary>本次请求的工具可见性过滤集合。null 表示全量；空集合仅保留系统工具；非空集合保留系统工具 + 指定工具。
     /// 由 <see cref="GetMergedTools"/> 传入各 <see cref="IToolProvider.GetTools"/>，实现会话级工具范围控制</summary>
     public ISet<String>? SelectedTools { get; set; }
@@ -216,7 +219,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 if (tc.Function == null) continue;
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
-                CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iterations + 1);
+                CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iterations + 1, request);
             }
 
             // 连续失败检测：整轮所有工具均失败时递增，任一成功则归零。达到升级阈值时注入警告消息
@@ -536,7 +539,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 if (tc.Function == null) continue;
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
-                var evt = CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iteration + 1);
+                var evt = CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iteration + 1, request);
                 if (evt != null)
                     yield return new ChatResponse { ToolCallEvents = [evt] };
             }
@@ -592,10 +595,11 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <param name="roundSummaries">本轮工具调用摘要</param>
     /// <param name="sessionDedupKeys">请求级跨轮去重键集合</param>
     /// <param name="round">当前 LLM 轮次（从 1 开始），随事件传给上层用于历史回放</param>
+    /// <param name="request">当前请求，用于读取会话编号做工具结果隔离</param>
     /// <returns>流式需产出的事件数据；无 LLM 受众占位等场景调用方无需 yield 时返回 null 由调用方决定</returns>
     private ToolCallEventInfo? CollectToolResult(List<ChatMessage> workMessages, Dictionary<String, IToolResult> dedupCache,
         ToolCall tc, IToolResult toolResult, Dictionary<String, IToolResult> toolResults, List<ToolCallSummary> roundSummaries,
-        HashSet<String> sessionDedupKeys, Int32 round)
+        HashSet<String> sessionDedupKeys, Int32 round, IChatRequest? request)
     {
         var name = tc.Function!.Name;
 
@@ -627,11 +631,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
         // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
         var llmContent = GetLlmContent(toolResult, name);
+        var llmResult = TruncateResult(llmContent, tc.Id, name, request?.ConversationId);
         workMessages.Add(new ChatMessage
         {
             Role = "tool",
             ToolCallId = tc.Id,
-            Content = TruncateResult(llmContent)
+            Content = llmResult
         });
 
         // SSE 事件数据（流式方 yield）：取用户内容（不截断——ToolResultMaxChars 仅控制发给 AI 的内容长度，
@@ -640,7 +645,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         var eventType = toolResult.IsError ? "error" : "done";
         // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
         // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
-        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, TruncateResult(llmContent), round);
+        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, llmResult, round);
     }
 
     /// <summary>累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）。
@@ -1334,15 +1339,23 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         };
 
     /// <summary>按 <see cref="ToolSetting"/> 的 ToolResultMaxChars 截断过长结果，防止撑满 LLM Context Window。
-    /// 头尾预览策略（保留首尾各半）：避免盲截只留头部丢失位于结果尾部的结论性信息（SQL 汇总、搜索结论常在末尾）</summary>
+    /// 头尾预览策略（保留首尾各半）：避免盲截只留头部丢失位于结果尾部的结论性信息（SQL 汇总、搜索结论常在末尾）。
+    /// 配置了 <see cref="ResultStorage"/> 时，超长结果先完整写盘，上下文只保留预览与回读指针</summary>
     /// <param name="result">工具原始返回文本</param>
+    /// <param name="toolCallId">工具调用编号，用于外部化后回读</param>
+    /// <param name="toolName">工具名称</param>
+    /// <param name="conversationId">会话编号，用于隔离外部化结果</param>
     /// <returns>截断后的文本，不超限时原样返回</returns>
-    private String? TruncateResult(String? result)
+    private String? TruncateResult(String? result, String? toolCallId, String? toolName, String? conversationId)
     {
         var maxResultChars = ToolSetting?.ToolResultMaxChars ?? 0;
-        if (maxResultChars <= 0 || result == null) return result;
+        if (maxResultChars <= 0 || result == null || result.Length <= maxResultChars) return result;
 
-        return TruncatePreview(result, maxResultChars);
+        var preview = TruncatePreview(result, maxResultChars);
+        if (ResultStorage == null || toolCallId.IsNullOrEmpty() || conversationId.IsNullOrEmpty()) return preview;
+
+        var pointer = ResultStorage.Save(conversationId, toolCallId, toolName ?? "tool", result);
+        return pointer == null ? preview : preview + "\n\n" + pointer.ToPromptText();
     }
 
     #endregion
