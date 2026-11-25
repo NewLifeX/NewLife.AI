@@ -27,6 +27,10 @@ public class AspNetMcpServer : McpServer
     /// <summary>可选 Bearer 令牌。配置后所有 MCP 请求需带 Authorization: Bearer &lt;token&gt;；未配置则开放</summary>
     public String? AuthToken { get; set; }
 
+    /// <summary>可选自定义令牌校验器。返回 true 表示放行；与 <see cref="AuthToken"/> 同时配置时满足任一即可</summary>
+    /// <remarks>用于接入网关 AppKey 等动态凭证，避免为多用户场景配置共享静态令牌。仅配置校验器时保持开放模式，但请求一旦携带令牌就必须通过校验。</remarks>
+    public Func<HttpContext, String, Boolean>? TokenValidator { get; set; }
+
     /// <summary>legacy SSE 会话队列。sessionId → 待推送消息通道</summary>
     private readonly ConcurrentDictionary<String, Channel<String>> _sseQueues = new();
 
@@ -171,17 +175,26 @@ public class AspNetMcpServer : McpServer
         SetResponse = (key, value) => context.Response.Headers[key] = value,
     };
 
-    /// <summary>校验 Bearer 令牌。未配置 AuthToken 时直接放行</summary>
+    /// <summary>校验 Bearer 令牌。未配置令牌与校验器时直接放行；仅配置校验器时允许匿名，但携带令牌必须有效</summary>
     /// <param name="context">HTTP 上下文</param>
     /// <returns>true 表示通过；false 表示已写 401 响应</returns>
     private Boolean CheckAuth(HttpContext context)
     {
-        if (AuthToken.IsNullOrEmpty()) return true;
+        var requireToken = !AuthToken.IsNullOrEmpty();
+        if (!requireToken && TokenValidator == null) return true;
 
         var auth = context.Request.Headers.Authorization.ToString();
-        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
-            auth.AsSpan(7).Trim().SequenceEqual(AuthToken))
+        if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        {
+            var token = auth[7..].Trim();
+            if (TokenValidator != null && TokenValidator(context, token)) return true;
+            if (requireToken && token.AsSpan().SequenceEqual(AuthToken)) return true;
+        }
+        else if (!requireToken && auth.Length == 0)
+        {
+            // 兼容原有开放模式：未配置静态令牌时允许匿名；一旦携带 Authorization 头（即使不是 Bearer），必须通过校验
             return true;
+        }
 
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         context.Response.Headers.WWWAuthenticate = "Bearer";
