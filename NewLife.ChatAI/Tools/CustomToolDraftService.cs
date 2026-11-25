@@ -142,7 +142,7 @@ operation结构：{"method":"GET或POST","path":"相对路径","queryParams":{"�
         return $"需求：{intent.Trim()}{context}";
     }
 
-    private static CustomToolDraft ParseDraft(String? text)
+    internal static CustomToolDraft ParseDraft(String? text)
     {
         if (text.IsNullOrWhiteSpace()) throw new InvalidOperationException(Localization.Translate("AI returned an empty draft"));
 
