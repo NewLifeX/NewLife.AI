@@ -128,6 +128,20 @@ public class SkillActivationHandlerTests
         Assert.Equal(0, ctx.SkillId);
     }
 
+    [Fact]
+    [DisplayName("系统技能命中触发词时不作为主技能")]
+    public void ResolveSkillByContent_SystemSkillMatched_NotPrimary()
+    {
+        var system = new Skill { Id = 1, Code = "sys", Name = "系统技能", Content = "系统", IsSystem = true, Enable = true, Triggers = "测试" };
+        var normal = new Skill { Id = 2, Code = "normal", Name = "普通技能", Content = "普通", IsSystem = false, Enable = true, Triggers = "测试", Sort = 10 };
+        var handler = new ExposedSkillActivationHandler(new TestableSkillService([system, normal]));
+        var ctx = BuildContext();
+
+        handler.ExposedResolveSkillByContent(ctx, "测试一下");
+
+        Assert.Equal(2, ctx.SkillId);
+    }
+
     #endregion
 
     // ── 工厂方法 ──────────────────────────────────────────────────────────
@@ -192,6 +206,9 @@ public class SkillActivationHandlerTests
         : SkillService(NewLife.ChatAI.ChatSetting.Current, Logger.Null)
     {
         public override IList<Skill> GetAllSkills(String? category = null) =>
+            skills.Where(e => e.Enable).OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
+
+        protected override IList<Skill> GetAllEnabledSkillsForTriggerMatch() =>
             skills.Where(e => e.Enable).OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
     }
 

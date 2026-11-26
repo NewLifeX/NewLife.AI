@@ -127,32 +127,77 @@ public class SkillService(IChatSetting chatSetting, ILog log)
     #endregion
 
     #region 系统提示词构建
-    /// <summary>构建技能系统提示词。按优先级拼接：系统技能 → 会话激活技能 → 消息@引用技能</summary>
-    /// <param name="conversationSkillId">会话当前激活的技能编号</param>
-    /// <param name="messageContent">用户消息内容（用于解析@引用）</param>
-    /// <param name="selectedTools">用于收集消息中 @ToolName 引用的工具名称集合；为 null 时就是不收集</param>
-    /// <param name="skillCollector">用于收集本轮实际注入的技能名称（Code/Name 格式）；为 null 时不收集</param>
-    /// <returns>拼接后的技能提示词，无技能时返回 null</returns>
-    public String? BuildSkillPrompt(Int32 conversationSkillId, String? messageContent, ISet<String>? selectedTools = null, ICollection<String>? skillCollector = null)
+    /// <summary>解析消息中所有 @技能名 引用（跳过 @工具名）。用于把显式引用的技能加入会话技能包</summary>
+    /// <param name="content">用户消息内容</param>
+    /// <returns>被引用的技能列表，按出现顺序去重</returns>
+    public IList<Skill> ResolveReferencedSkills(String? content)
     {
-        var parts = new List<String>();
-        var injectedSkillIds = new HashSet<Int32>();
+        var result = new List<Skill>();
+        if (content.IsNullOrEmpty()) return result;
 
-        var systemSkills = GetSystemSkills();
-        foreach (var skill in systemSkills)
+        var ids = new HashSet<Int32>();
+        var matches = Regex.Matches(content, @"@([\w\u4e00-\u9fff]+)");
+        foreach (Match match in matches)
         {
-            if (!skill.Content.IsNullOrWhiteSpace() && injectedSkillIds.Add(skill.Id))
-            {
-                var resolved = ResolveReferences(skill.Content, 0, [], selectedTools);
-                parts.Add(resolved);
-                skillCollector?.Add($"{skill.Code}/{skill.Name}");
-            }
+            var name = match.Groups[1].Value;
+            var tool = NativeTool.FindByNameOrDisplayName(name);
+            if (tool is { Enable: true }) continue;
+
+            var skill = FindSkillByName(name);
+            if (skill != null && skill.Enable && !skill.IsSystem && !skill.Content.IsNullOrWhiteSpace() && ids.Add(skill.Id))
+                result.Add(skill);
         }
 
+        return result;
+    }
+
+    /// <summary>解析消息中第一个 @技能名 引用（跳过 @工具名）。用于会话尚未绑定主技能时把显式引用的技能提升为会话主技能</summary>
+    /// <param name="content">用户消息内容</param>
+    /// <returns>第一个被引用的技能；没有时返回 null</returns>
+    public Skill? ResolveReferencedSkill(String? content) => ResolveReferencedSkills(content).FirstOrDefault();
+
+    /// <summary>按名称、编码或 code/name 组合串查找技能</summary>
+    /// <param name="nameOrCode">技能名称、编码，或历史消息里记录的 code/name</param>
+    /// <returns>技能；未找到返回 null</returns>
+    public Skill? ResolveSkill(String? nameOrCode)
+    {
+        if (nameOrCode.IsNullOrEmpty()) return null;
+
+        var name = nameOrCode.Trim();
+        var skill = FindSkillByName(name);
+        if (skill != null) return skill;
+
+        var idx = name.IndexOf('/');
+        if (idx > 0)
+        {
+            skill = FindSkillByName(name[..idx]);
+            if (skill != null) return skill;
+
+            skill = FindSkillByName(name[(idx + 1)..]);
+        }
+
+        return skill;
+    }
+
+    /// <summary>构建会话级稳定技能提示词。主技能在前，会话辅助技能其次，命中的系统技能最后，用于头部 system</summary>
+    /// <param name="conversationSkillId">会话当前激活的主技能编号</param>
+    /// <param name="historyUserText">上下文中的用户消息合集，用于系统技能触发词判定；为空时带触发词的系统技能不注入</param>
+    /// <param name="selectedTools">用于收集技能内容中 @ToolName 引用的工具名称集合；为 null 时就是不收集</param>
+    /// <param name="skillCollector">用于收集本轮实际注入的技能名称（Code/Name 格式）；为 null 时不收集</param>
+    /// <param name="injectedSkillIds">已注入的技能 ID 集合，供后续 @引用去重；为 null 时内部新建</param>
+    /// <param name="sessionSkillIds">会话内已激活的辅助技能（@引用/触发命中），按顺序追加在主技能之后；为 null 时只注入主技能与系统技能</param>
+    /// <returns>拼接后的技能提示词，无技能时返回 null</returns>
+    public String? BuildStableSkillPrompt(Int32 conversationSkillId, String? historyUserText, ISet<String>? selectedTools = null, ICollection<String>? skillCollector = null, ISet<Int32>? injectedSkillIds = null, IEnumerable<Int32>? sessionSkillIds = null)
+    {
+        var parts = new List<String>();
+        var injected = injectedSkillIds ?? new HashSet<Int32>();
+        var stickySkillIds = sessionSkillIds == null ? null : new HashSet<Int32>(sessionSkillIds);
+
+        // 主技能在前：它决定本会话的角色与主要流程
         if (conversationSkillId > 0)
         {
             var skill = GetSkillById(conversationSkillId);
-            if (skill != null && skill.Enable && !skill.Content.IsNullOrWhiteSpace() && injectedSkillIds.Add(skill.Id))
+            if (skill != null && skill.Enable && !skill.Content.IsNullOrWhiteSpace() && injected.Add(skill.Id))
             {
                 var resolved = ResolveReferences(skill.Content, 0, [], selectedTools);
                 parts.Add(FormatSkillContent(skill, resolved));
@@ -160,13 +205,75 @@ public class SkillService(IChatSetting chatSetting, ILog log)
             }
         }
 
-        if (!messageContent.IsNullOrEmpty())
+        // 会话辅助技能：@引用或触发命中后长期保留，避免每轮在尾部来回变化
+        if (sessionSkillIds != null)
         {
-            var referencedParts = ResolveMessageReferences(messageContent, selectedTools, skillCollector, injectedSkillIds);
-            if (referencedParts != null)
-                parts.AddRange(referencedParts);
+            foreach (var id in sessionSkillIds)
+            {
+                if (id <= 0 || id == conversationSkillId) continue;
+                var skill = GetSkillById(id);
+                if (skill == null || !skill.Enable || skill.IsSystem || skill.Content.IsNullOrWhiteSpace() || !injected.Add(skill.Id)) continue;
+
+                var resolved = ResolveReferences(skill.Content, 0, [], selectedTools);
+                parts.Add(FormatSkillContent(skill, resolved));
+                skillCollector?.Add($"{skill.Code}/{skill.Name}");
+            }
         }
 
+        // 系统技能最后。无触发词视为常驻（如愿景理念）；有触发词的命中时注入，命中过则跟随会话技能包粘滞，避免触发消息滑出窗口后掉出头部
+        foreach (var skill in GetSystemSkills())
+        {
+            if (skill.Content.IsNullOrWhiteSpace() || !injected.Add(skill.Id)) continue;
+            if (!skill.Triggers.IsNullOrWhiteSpace()
+                && (stickySkillIds == null || !stickySkillIds.Contains(skill.Id))
+                && (historyUserText.IsNullOrEmpty() || !TriggerMatcher.IsMatched(historyUserText, skill.Triggers))) continue;
+
+            var resolved = ResolveReferences(skill.Content, 0, [], selectedTools);
+            parts.Add(resolved);
+            skillCollector?.Add($"{skill.Code}/{skill.Name}");
+        }
+
+        return JoinWithBudget(parts);
+    }
+
+    /// <summary>构建轮次级技能提示词。只解析消息中的 @技能名 引用，用于尾部动态段</summary>
+    /// <param name="messageContent">用户消息内容（用于解析 @引用）</param>
+    /// <param name="selectedTools">用于收集消息中 @ToolName 引用的工具名称集合；为 null 时就是不收集</param>
+    /// <param name="skillCollector">用于收集本轮实际注入的技能名称（Code/Name 格式）；为 null 时不收集</param>
+    /// <param name="injectedSkillIds">已注入的技能 ID 集合，用于跨来源去重；为 null 时不做去重</param>
+    /// <returns>拼接后的技能提示词，无引用时返回 null</returns>
+    public String? BuildReferencedSkillPrompt(String? messageContent, ISet<String>? selectedTools = null, ICollection<String>? skillCollector = null, ISet<Int32>? injectedSkillIds = null)
+    {
+        if (messageContent.IsNullOrEmpty()) return null;
+
+        var parts = ResolveMessageReferences(messageContent, selectedTools, skillCollector, injectedSkillIds);
+        return parts == null ? null : JoinWithBudget(parts);
+    }
+
+    /// <summary>构建技能系统提示词。按优先级拼接：系统技能 → 会话激活技能 → 消息@引用技能</summary>
+    /// <remarks>兼容入口，供不区分头尾的调用方使用；新代码优先用 <see cref="BuildStableSkillPrompt"/> 与 <see cref="BuildReferencedSkillPrompt"/></remarks>
+    /// <param name="conversationSkillId">会话当前激活的技能编号</param>
+    /// <param name="messageContent">用户消息内容（用于解析@引用，同时作为系统技能触发词文本）</param>
+    /// <param name="selectedTools">用于收集消息中 @ToolName 引用的工具名称集合；为 null 时就是不收集</param>
+    /// <param name="skillCollector">用于收集本轮实际注入的技能名称（Code/Name 格式）；为 null 时不收集</param>
+    /// <returns>拼接后的技能提示词，无技能时返回 null</returns>
+    public String? BuildSkillPrompt(Int32 conversationSkillId, String? messageContent, ISet<String>? selectedTools = null, ICollection<String>? skillCollector = null)
+    {
+        var injected = new HashSet<Int32>();
+        var stable = BuildStableSkillPrompt(conversationSkillId, messageContent, selectedTools, skillCollector, injected);
+        var refs = BuildReferencedSkillPrompt(messageContent, selectedTools, skillCollector, injected);
+
+        if (stable.IsNullOrEmpty()) return refs;
+        if (refs.IsNullOrEmpty()) return stable;
+
+        return stable + "\n\n" + refs;
+    }
+
+    /// <summary>拼接技能片段并应用总预算</summary>
+    /// <param name="parts">技能片段列表</param>
+    /// <returns>拼接结果；无片段时返回 null</returns>
+    private String? JoinWithBudget(List<String> parts)
+    {
         if (parts.Count == 0) return null;
 
         var result = String.Join("\n\n", parts);
