@@ -81,6 +81,15 @@ public class ToolRegistry : IToolProvider
         return _aliases.TryGetValue(name, out var target) ? target : name;
     }
 
+    /// <summary>判断工具名或别名是否已注册</summary>
+    /// <param name="name">工具名或别名</param>
+    /// <returns>已注册返回 true</returns>
+    public Boolean Contains(String name)
+    {
+        if (String.IsNullOrEmpty(name)) return false;
+        return TryGetHandler(name, out _);
+    }
+
     /// <summary>已注册的工具名别名。键为别名，值为目标工具名</summary>
     public IReadOnlyDictionary<String, String> Aliases => _aliases;
 
@@ -427,9 +436,10 @@ public class ToolRegistry : IToolProvider
         // 特性声明的别名：只做服务端路由/历史归一化，不进入 LLM Schema
         if (!String.IsNullOrWhiteSpace(attr?.Aliases))
         {
-            foreach (var alias in attr!.Aliases.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var item in attr!.Aliases.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
-                if (!alias.EqualIgnoreCase(toolName)) AddToolAlias(alias, toolName);
+                var alias = item.Trim();
+                if (!alias.IsNullOrEmpty() && !alias.EqualIgnoreCase(toolName)) AddToolAlias(alias, toolName);
             }
         }
     }

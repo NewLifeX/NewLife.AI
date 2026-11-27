@@ -92,6 +92,7 @@ public static class ChatAIExtensions
         {
             registry.AddTools<HolidayToolService>();
             registry.AddTools<BuiltinToolService>();
+            registry.AddTools<ToolDispatchToolService>();
             registry.AddTools<NetworkToolService>();
             registry.AddTools<CurrentUserTool>();
             registry.AddTools<WidgetToolService>();
