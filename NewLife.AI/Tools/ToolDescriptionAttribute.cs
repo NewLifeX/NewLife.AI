@@ -43,6 +43,9 @@ public sealed class ToolDescriptionAttribute : Attribute
     /// <summary>助手输出触发词。以英文短语为源文，逗号分隔；AI 上一轮回复命中任一触发词时可自动激活该工具</summary>
     public String? AssistantTriggers { get; set; }
 
+    /// <summary>工具别名。逗号分隔，仅服务端路由与历史工具名归一化使用，不进入 LLM Schema</summary>
+    public String? Aliases { get; set; }
+
     /// <summary>是否启用。false 时同步到配置表后将保持禁用状态，可用于临时下线工具</summary>
     public Boolean Enable { get; set; } = true;
 

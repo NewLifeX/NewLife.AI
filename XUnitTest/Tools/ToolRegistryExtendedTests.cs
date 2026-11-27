@@ -123,6 +123,17 @@ public class ToolRegistryExtendedTests
     }
 
     [Fact]
+    [DisplayName("AddTools—特性 Aliases 自动注册别名")]
+    public void AddTools_AttributeAliases_Registers()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new AliasToolService());
+
+        Assert.Equal("search_resources", registry.ResolveName("search_knowledge"));
+        Assert.Contains("search_knowledge", registry.Aliases.Keys);
+    }
+
+    [Fact]
     [DisplayName("InvokeAsync—未注册工具错误信息含相近工具建议")]
     public async Task InvokeAsync_UnknownTool_MessageContainsSuggestion()
     {
@@ -203,6 +214,16 @@ public class ToolRegistryExtendedTests
     }
 
     // ── LLM 数组参数兼容 ──────────────────────────────────────────────────
+
+    /// <summary>测试用别名工具服务，验证 ToolDescription.Aliases 自动注册</summary>
+    private sealed class AliasToolService
+    {
+        /// <summary>正式名 search_resources，历史别名 search_knowledge</summary>
+        [ToolDescription("search_resources", Aliases = "search_knowledge")]
+        [DisplayName("资源检索")]
+        [Description("测试用资源检索工具")]
+        public String SearchResources() => "ok";
+    }
 
     /// <summary>测试用数组参数工具服务，验证 LLM 将 String[] 以 JSON 字符串形式传递时的兼容性</summary>
     private sealed class ArrayParamToolService

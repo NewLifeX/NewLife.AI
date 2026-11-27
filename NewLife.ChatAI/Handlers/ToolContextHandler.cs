@@ -24,8 +24,9 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="skillService">技能服务（可为 null）</param>
 /// <param name="chatSetting">对话配置（读取 <see cref="ChatSetting.ToolSlotLimit"/>）</param>
 /// <param name="localEmbedder">本地文本向量化器；不为 null 时启用向量语义排名补位</param>
+/// <param name="toolRegistry">工具注册表；用于把历史记录中的旧工具名别名解析为新工具名</param>
 [ChatHandlerOrder(Before = 100)]
-public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null) : ChatHandlerBase
+public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null) : ChatHandlerBase
 {
     /// <inheritdoc/>
     public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
@@ -56,7 +57,16 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         // @引用激活（最高优先级）：解析历史用户消息中的 @工具名，直接加入 SelectedTools
         var allToolNames = providers.SelectMany(p => p.GetTools(null) ?? [])
             .Select(t => t.Function?.Name)
-            .OfType<String>();
+            .OfType<String>()
+            .ToList();
+        // 别名也参与 @引用匹配，最后统一解析成正式工具名
+        if (toolRegistry != null)
+        {
+            foreach (var alias in toolRegistry.Aliases.Keys)
+            {
+                if (!allToolNames.Contains(alias, StringComparer.OrdinalIgnoreCase)) allToolNames.Add(alias);
+            }
+        }
         var atReferenced = ToolDiscoveryProvider.ExtractReferencedTools(userText, allToolNames);
         foreach (var n in atReferenced)
             context.SelectedTools.Add(n);
@@ -124,6 +134,15 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
 
         // 获取全量工具列表（null=不过滤）用于总数判断
         var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).ToList();
+
+        // 旧工具名统一解析成正式名，避免历史 ToolNames / tool_call 里的别名把已改名的工具挡在 Schema 外
+        if (toolRegistry != null && context.SelectedTools.Count > 0)
+        {
+            var normalized = context.SelectedTools.Select(toolRegistry.ResolveName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            context.SelectedTools.Clear();
+            foreach (var name in normalized) context.SelectedTools.Add(name);
+        }
+
         var threshold = chatSetting.ToolSlotLimit;
 
         // 全量模式：工具总数未超过仓位（或阈值 ≤ 0 表示无限制），直接全量加入 SelectedTools，不注入目录
