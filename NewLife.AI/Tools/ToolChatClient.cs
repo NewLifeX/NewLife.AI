@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NewLife.AI.Clients;
+using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
 using NewLife.Collections;
@@ -845,6 +846,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         {
             // 折叠后重新计量；仍超硬预算则继续走下方截断（单组超大结果等场景）
             estimated = TokenEstimator.EstimateTokens(workMessages) + toolsTokens;
+            MarkBudgetFlag(request, ChatContextKeys.Compacted);
             WriteLog("Context is near budget (estimated {0:N0} tokens, budget {1:N0}); collapsed earlier tool steps and continuing", estimated, maxInput);
         }
 
@@ -854,13 +856,23 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         // ③ 超硬预算：先尝试截断消息内容（只截不删，保持 assistant-tool 配对完整），截到预算内则继续循环
         if (TokenEstimator.TryTruncateToBudget(workMessages, maxInput - toolsTokens))
         {
+            MarkBudgetFlag(request, ChatContextKeys.HardTruncated);
             WriteLog("Context budget is near {0:N0} tokens (estimated {1:N0}); truncated tool results and continuing the tool loop", maxInput, estimated);
             return false;
         }
 
         StopReason = ToolLoopStopReason.ContextLimit;
+        MarkBudgetFlag(request, ChatContextKeys.EarlyTruncated);
         WriteLog("Context budget reached {0:N0} tokens (estimated {1:N0}) and cannot be reduced further; aborting the tool loop", maxInput, estimated);
         return true;
+    }
+
+    /// <summary>记录本轮上下文预算降级标记。写在共享数据字典里，随请求快照落库</summary>
+    /// <param name="request">原始请求，从中取对话上下文</param>
+    /// <param name="key">标记键</param>
+    private static void MarkBudgetFlag(IChatRequest? request, String key)
+    {
+        if (request?["IChatContext"] is IChatContext context) context[key] = true;
     }
 
     /// <summary>折叠早期已消费工具调用步骤。将"最早且已被后续回复消费"的工具步组 [assistant(tool_calls) + 其 tool 结果]

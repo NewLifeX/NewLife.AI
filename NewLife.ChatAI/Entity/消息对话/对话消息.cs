@@ -55,12 +55,52 @@ public partial class ChatMessage
     public String? Content { get => _Content; set { if (OnPropertyChanging("Content", value)) { _Content = value; OnPropertyChanged("Content"); } } }
 
     private String? _ThinkingContent;
-    /// <summary>思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）</summary>
+    /// <summary>思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）</summary>
     [DisplayName("思考内容")]
-    [Description("思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）")]
+    [Description("思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）")]
     [DataObjectField(false, false, true, -1)]
-    [BindColumn("ThinkingContent", "思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）", "", ItemType = "markdown", ShowIn = "Auto,-List,-Search")]
+    [BindColumn("ThinkingContent", "思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）", "", ItemType = "markdown", ShowIn = "Auto,-List,-Search")]
     public String? ThinkingContent { get => _ThinkingContent; set { if (OnPropertyChanging("ThinkingContent", value)) { _ThinkingContent = value; OnPropertyChanged("ThinkingContent"); } } }
+
+    private String? _SystemHead;
+    /// <summary>系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求</summary>
+    [DisplayName("系统提示词头")]
+    [Description("系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("SystemHead", "系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求", "", ItemType = "markdown", ShowIn = "Auto,-List,-Search")]
+    public String? SystemHead { get => _SystemHead; set { if (OnPropertyChanging("SystemHead", value)) { _SystemHead = value; OnPropertyChanged("SystemHead"); } } }
+
+    private String? _SystemMiddle;
+    /// <summary>系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接</summary>
+    [DisplayName("系统提示词中段")]
+    [Description("系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("SystemMiddle", "系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接", "", ItemType = "markdown", ShowIn = "Auto,-List,-Search")]
+    public String? SystemMiddle { get => _SystemMiddle; set { if (OnPropertyChanging("SystemMiddle", value)) { _SystemMiddle = value; OnPropertyChanged("SystemMiddle"); } } }
+
+    private String? _SystemTail;
+    /// <summary>系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）</summary>
+    [DisplayName("系统提示词尾")]
+    [Description("系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("SystemTail", "系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）", "", ItemType = "markdown", ShowIn = "Auto,-List,-Search")]
+    public String? SystemTail { get => _SystemTail; set { if (OnPropertyChanging("SystemTail", value)) { _SystemTail = value; OnPropertyChanged("SystemTail"); } } }
+
+    private String? _Tools;
+    /// <summary>工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求</summary>
+    [DisplayName("工具定义")]
+    [Description("工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("Tools", "工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求", "", ItemType = "json", ShowIn = "Auto,-List,-Search")]
+    public String? Tools { get => _Tools; set { if (OnPropertyChanging("Tools", value)) { _Tools = value; OnPropertyChanged("Tools"); } } }
+
+    private String? _ContextMeta;
+    /// <summary>请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源</summary>
+    [DisplayName("请求元数据")]
+    [Description("请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("ContextMeta", "请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源", "", ItemType = "json", ShowIn = "Auto,-List,-Search")]
+    public String? ContextMeta { get => _ContextMeta; set { if (OnPropertyChanging("ContextMeta", value)) { _ContextMeta = value; OnPropertyChanged("ContextMeta"); } } }
 
     private NewLife.AI.Models.ThinkingMode _ThinkingMode;
     /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
@@ -240,6 +280,11 @@ public partial class ChatMessage
             "Role" => _Role,
             "Content" => _Content,
             "ThinkingContent" => _ThinkingContent,
+            "SystemHead" => _SystemHead,
+            "SystemMiddle" => _SystemMiddle,
+            "SystemTail" => _SystemTail,
+            "Tools" => _Tools,
+            "ContextMeta" => _ContextMeta,
             "ThinkingMode" => _ThinkingMode,
             "Attachments" => _Attachments,
             "SkillNames" => _SkillNames,
@@ -271,6 +316,11 @@ public partial class ChatMessage
                 case "Role": _Role = Convert.ToString(value); break;
                 case "Content": _Content = Convert.ToString(value); break;
                 case "ThinkingContent": _ThinkingContent = Convert.ToString(value); break;
+                case "SystemHead": _SystemHead = Convert.ToString(value); break;
+                case "SystemMiddle": _SystemMiddle = Convert.ToString(value); break;
+                case "SystemTail": _SystemTail = Convert.ToString(value); break;
+                case "Tools": _Tools = Convert.ToString(value); break;
+                case "ContextMeta": _ContextMeta = Convert.ToString(value); break;
                 case "ThinkingMode": _ThinkingMode = (NewLife.AI.Models.ThinkingMode)value.ToInt(); break;
                 case "Attachments": _Attachments = Convert.ToString(value); break;
                 case "SkillNames": _SkillNames = Convert.ToString(value); break;
@@ -374,8 +424,23 @@ public partial class ChatMessage
         /// <summary>内容。Markdown格式文本</summary>
         public static readonly Field Content = FindByName("Content");
 
-        /// <summary>思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）</summary>
+        /// <summary>思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）</summary>
         public static readonly Field ThinkingContent = FindByName("ThinkingContent");
+
+        /// <summary>系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求</summary>
+        public static readonly Field SystemHead = FindByName("SystemHead");
+
+        /// <summary>系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接</summary>
+        public static readonly Field SystemMiddle = FindByName("SystemMiddle");
+
+        /// <summary>系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）</summary>
+        public static readonly Field SystemTail = FindByName("SystemTail");
+
+        /// <summary>工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求</summary>
+        public static readonly Field Tools = FindByName("Tools");
+
+        /// <summary>请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源</summary>
+        public static readonly Field ContextMeta = FindByName("ContextMeta");
 
         /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
         public static readonly Field ThinkingMode = FindByName("ThinkingMode");
@@ -455,8 +520,23 @@ public partial class ChatMessage
         /// <summary>内容。Markdown格式文本</summary>
         public const String Content = "Content";
 
-        /// <summary>思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）</summary>
+        /// <summary>思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）</summary>
         public const String ThinkingContent = "ThinkingContent";
+
+        /// <summary>系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求</summary>
+        public const String SystemHead = "SystemHead";
+
+        /// <summary>系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接</summary>
+        public const String SystemMiddle = "SystemMiddle";
+
+        /// <summary>系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）</summary>
+        public const String SystemTail = "SystemTail";
+
+        /// <summary>工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求</summary>
+        public const String Tools = "Tools";
+
+        /// <summary>请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源</summary>
+        public const String ContextMeta = "ContextMeta";
 
         /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
         public const String ThinkingMode = "ThinkingMode";

@@ -588,13 +588,21 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 #endif
                 if (storedDtos != null && storedDtos.Count > 0)
                 {
+                    // 工具轮会展开成多条 AI 消息，统一标记来源消息编号，供请求快照采集历史窗口
+                    var before = messages.Count;
                     AddToolRoundMessages(messages, storedDtos, msg);
+                    for (var i = before; i < messages.Count; i++)
+                        messages[i].Items[ChatContextKeys.DbMessageId] = msg.Id;
                     continue;
                 }
             }
 
             var histMsg = BuildHistoryMessage(msg);
-            if (histMsg != null) messages.Add(histMsg);
+            if (histMsg != null)
+            {
+                histMsg.Items[ChatContextKeys.DbMessageId] = msg.Id;
+                messages.Add(histMsg);
+            }
         }
 
         // 提示缓存断点必须在追加任何每轮临时内容之前标记当前 user 消息，
@@ -697,7 +705,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="messages">目标消息列表</param>
     /// <param name="calls">工具调用列表</param>
     /// <param name="msg">来源消息实体</param>
-    private static void AddToolRoundMessages(IList<AiChatMessage> messages, IList<ToolCallDto> calls, DbChatMessage msg)
+    internal static void AddToolRoundMessages(IList<AiChatMessage> messages, IList<ToolCallDto> calls, DbChatMessage msg)
     {
         var content = ChatErrorExplainService.StripErrorBlock(msg.Content) ?? String.Empty;
         var thinking = msg.ThinkingContent ?? String.Empty;
@@ -1151,6 +1159,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var budget = ResolveTokenBudget(context, model);
         if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
 
+        PrepareCapture(context, budget.InputBudget);
         var request = ChatRequest.Create(contextMessages, context.Options, stream: true);
         request["IChatContext"] = context;
         // 供 ToolChatClient 逐轮守卫（估算+内容截断）使用；-1 表示不限制
@@ -1310,6 +1319,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var budget = ResolveTokenBudget(context, model);
         if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
 
+        PrepareCapture(context, budget.InputBudget);
         var request = ChatRequest.Create(contextMessages, context.Options, stream: false);
         request["IChatContext"] = context;
         request["MaxInputTokens"] = budget.InputBudget;
@@ -1465,10 +1475,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             }
         }
 
-        // 2) 尾部：轮次级动态段追加到请求末尾
-        var tail = String.Join("\n\n", context.TailSegments);
-        if (tail.IsNullOrEmpty()) return;
+        // 记录头部全文并打标记，供请求快照采集；避免多条前置 system 时把中段误判为头部
+        if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
+        {
+            messages[0].Items[ChatContextKeys.IsHead] = true;
+            context[ChatContextKeys.SystemHead] = messages[0].Content as String;
+        }
 
+        // 2) 尾部：轮次级动态段追加到请求末尾
         var lastUserIndex = -1;
         for (var i = messages.Count - 1; i >= 0; i--)
         {
@@ -1479,6 +1493,23 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             }
         }
 
+        // 逻辑尾部 = 已在末尾的 system（三明治/澄清）+ TailSegments。
+        // hoisted 协议会把尾部并入 user 正文，过滤器无法从 messages 分离，这里记录逻辑值供快照兜底
+        var tailParts = new List<String>();
+        if (lastUserIndex >= 0)
+        {
+            for (var i = lastUserIndex + 1; i < messages.Count; i++)
+            {
+                if (messages[i].Role.EqualIgnoreCase("system") && messages[i].Content is String s && !s.IsNullOrEmpty())
+                    tailParts.Add(s);
+            }
+        }
+        var tailSegments = String.Join("\n\n", context.TailSegments);
+        if (!tailSegments.IsNullOrEmpty()) tailParts.Add(tailSegments);
+        context[ChatContextKeys.SystemTail] = String.Join("\n\n", tailParts);
+
+        if (tailSegments.IsNullOrEmpty()) return;
+
         var model = context.ModelConfig as ModelConfig;
         if (IsHoistedSystemProtocol(model))
         {
@@ -1487,15 +1518,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // 稳定前缀到 user 消息之前为止（该消息本身已被改写）。
             context["CachePrefixCount"] = lastUserIndex >= 0 ? lastUserIndex : messages.Count;
             if (lastUserIndex >= 0)
-                AppendUserText(messages[lastUserIndex], tail);
+                AppendUserText(messages[lastUserIndex], tailSegments);
             else
-                messages.Add(new AiChatMessage { Role = "user", Content = tail });
+                messages.Add(new AiChatMessage { Role = "user", Content = tailSegments });
         }
         else
         {
             // OpenAI/DeepSeek 等：尾部 system 保持原位，当前 user 消息仍在稳定前缀内
             context["CachePrefixCount"] = lastUserIndex >= 0 ? lastUserIndex + 1 : messages.Count;
-            messages.Add(new AiChatMessage { Role = "system", Content = tail });
+            messages.Add(new AiChatMessage { Role = "system", Content = tailSegments });
         }
     }
 
@@ -1655,6 +1686,30 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         using var span = tracer?.NewSpan("security:guard-refusal", new { content.Length });
         span?.SetError(new InvalidOperationException(L.T("Secrecy directive trigger pattern detected in AI reply")), content.Length > 300 ? content[..300] : content);
+    }
+
+    /// <summary>准备请求快照采集。把标记写入 Options.Items，确保 ChatRequest.Create / MergeToolOptions 全程共享同一字典，
+    /// 过滤器采集到的头尾、历史窗口与工具定义能回到上下文供持久化</summary>
+    /// <param name="context">对话上下文</param>
+    /// <param name="inputBudget">输入预算（Token）</param>
+    private static void PrepareCapture(IChatContext context, Int32 inputBudget)
+    {
+        var items = context.Items;
+        var options = context.Options;
+        if (options != null && !ReferenceEquals(options.Items, items))
+        {
+            // 保留调用方已写入的选项项，再改为共享同一字典：过滤器/工具层/持久化层读写的是同一份装配事实
+            if (options.Items != null && options.Items.Count > 0)
+            {
+                foreach (var item in options.Items)
+                    items[item.Key] = item.Value;
+            }
+            options.Items = items;
+        }
+
+        items[ChatContextKeys.Capture] = true;
+        items[ChatContextKeys.CurrentUserMessageId] = context.UserMessage?.Id ?? 0;
+        items[ChatContextKeys.InputBudget] = inputBudget;
     }
 
     /// <summary>在 rawClient 上组装过滤器链 + 工具层，构建完整管道客户端，并将实际注入的工具名写入 context.AvailableToolNames</summary>

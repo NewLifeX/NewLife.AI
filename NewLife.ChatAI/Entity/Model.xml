@@ -83,7 +83,12 @@
         <Column Name="ConversationId" DataType="Int64" Map="Conversation@Id@$@Title" Description="会话。所属会话" />
         <Column Name="Role" DataType="String" Description="角色。User=用户, Assistant=AI助手" />
         <Column Name="Content" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="内容。Markdown格式文本" />
-        <Column Name="ThinkingContent" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="思考内容。role=assistant时存AI推理过程；role=user时存本轮注入的系统上下文全文（含技能提示词与记忆注入，调试用）" />
+        <Column Name="ThinkingContent" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="思考内容。role=assistant时存AI推理过程；role=user时仅历史旧数据保留系统上下文快照（新数据改存 SystemHead/SystemMiddle/SystemTail）" />
+        <Column Name="SystemHead" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="系统提示词头。role=user时存本轮请求首条 system 最终全文（基础提示词+技能+卡片风格+制品清单+守密指令），用于重建请求" />
+        <Column Name="SystemMiddle" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="系统提示词中段。role=user时存头部与历史之间的 system 段（压缩摘要+durable context），按请求顺序拼接" />
+        <Column Name="SystemTail" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="系统提示词尾。role=user时存本轮请求末尾 system 全文（记忆/知识/痛觉/任务恢复/工具目录/三明治引导）" />
+        <Column Name="Tools" DataType="String" ItemType="json" ShowIn="Auto,-List,-Search" Length="-1" Description="工具定义。role=user时存本轮实际注入的工具定义 JSON（OpenAI tools 数组），用于重建请求" />
+        <Column Name="ContextMeta" DataType="String" ItemType="json" ShowIn="Auto,-List,-Search" Length="-1" Description="请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源" />
         <Column Name="ThinkingMode" DataType="Int32" Description="思考模式。Auto=0自动, Think=1思考, Fast=2快速" Type="NewLife.AI.Models.ThinkingMode" />
         <Column Name="Attachments" DataType="String" ShowIn="Auto,-List,-Search" Length="500" Description="附件列表。存储魔方附件ID数组" />
         <Column Name="SkillNames" DataType="String" Length="2000" Description="技能列表。本轮激活的技能名称，多个逗号分隔" />

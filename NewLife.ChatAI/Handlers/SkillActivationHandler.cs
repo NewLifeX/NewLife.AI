@@ -165,7 +165,12 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         var skillToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         var stablePrompt = skillService.BuildStableSkillPrompt(context.SkillId, historyUserText, skillToolNames, skillNames, injectedSkillIds, sessionSkillIds);
         if (!stablePrompt.IsNullOrWhiteSpace())
+        {
             context.SystemSegments.Add(stablePrompt.Trim());
+#if STARCHAT
+            NewLife.StarChat.Services.Evolution.PromptAssemblyLog.Record(context, "skill", "skill-pack", true, "injected", stablePrompt.Length, "head");
+#endif
+        }
         context["SkillToolNames"] = skillToolNames;
 
         // 用户消息追加技能名称与可用工具
@@ -221,7 +226,7 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
     }
 
     /// <summary>基于用户消息内容自动匹配技能。所有命中技能加入 ActivatedSkills，取 Sort 最高者为当前 SkillId（不覆盖已有显式选择）。
-    /// 仅匹配非系统技能（IsSystem=false），系统技能无条件注入 prompt 不参与门控</summary>
+    /// 仅匹配非系统技能（IsSystem=false）；系统技能由 <see cref="SkillService.BuildStableSkillPrompt"/> 按触发词或常驻规则注入，不参与主技能竞争</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="lastUserContent">最后一条用户消息文本</param>
     protected virtual void ResolveSkillByContent(IChatContext context, String? lastUserContent)
@@ -281,7 +286,7 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
     /// <returns>技能目录文本；无可列技能时返回空字符串</returns>
     protected virtual String BuildSkillCatalog(SkillService svc)
     {
-        // 系统技能（IsSystem=true）已由 BuildSkillPrompt 无条件注入全文，目录只列可激活技能，避免重复广告
+        // 系统技能（IsSystem=true）由头部提示词按触发词或常驻规则注入全文，目录只列可激活技能，避免重复广告
         var allSkills = svc.GetAllSkills().Where(e => !e.IsSystem).ToList();
         if (allSkills.Count == 0) return String.Empty;
 

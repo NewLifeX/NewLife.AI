@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
+using NewLife.AI.Filters;
 using NewLife.AI.Tools;
 using NewLife.Caching;
 using NewLife.ChatAI.Filters;
@@ -79,6 +80,9 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatHandler, LearningHandler>();         // 4. OnBefore 注入记忆 / OnAfter 自学习分析（火焰即忘）
         services.AddSingleton<IChatHandler, UsageRecordHandler>();      // 5. OnAfter 用量入库
         services.AddSingleton<IChatHandler, PersistMessageHandler>();   // 6. OnAfter 最后落库消息/会话
+
+        // 请求快照过滤器：必须位于过滤器链最后一环，采集工具装配完成后的头/中/尾 system、历史窗口与工具定义
+        services.AddSingleton<IChatFilter, ContextSnapshotFilter>();
 
         // Web UI 主调用链：收集全部已注册的 IChatHandler，按 [ChatHandlerOrder] 特性构建有序视图
         // TryAdd 语义：上层项目已注册时不重复注册
