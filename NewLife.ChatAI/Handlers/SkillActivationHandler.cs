@@ -160,10 +160,13 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
             AddSessionSkill(skill.Id);
         }
 
-        // 主技能 + 会话辅助技能 + 命中的系统技能 → 头部（会话级稳定）
-        var stablePrompt = skillService.BuildStableSkillPrompt(context.SkillId, historyUserText, context.SelectedTools, skillNames, injectedSkillIds, sessionSkillIds);
+        // 主技能 + 会话辅助技能 + 命中的系统技能 → 头部（会话级稳定）。
+        // 技能里的 @工具 单独收集，交给 ToolContextHandler 按“用户 @ > 技能 @ > 匹配”的顺序占位。
+        var skillToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        var stablePrompt = skillService.BuildStableSkillPrompt(context.SkillId, historyUserText, skillToolNames, skillNames, injectedSkillIds, sessionSkillIds);
         if (!stablePrompt.IsNullOrWhiteSpace())
             context.SystemSegments.Add(stablePrompt.Trim());
+        context["SkillToolNames"] = skillToolNames;
 
         // 用户消息追加技能名称与可用工具
         if (skillNames.Count > 0 && context.UserMessage is DbChatMessage userMessage)

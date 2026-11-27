@@ -1,5 +1,9 @@
-﻿using NewLife.AI.Tools;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using NewLife.AI.Tools;
 using NewLife.Collections;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Services;
 
@@ -53,10 +57,11 @@ public class ToolDiscoveryProvider
                 // 截断过长描述
                 if (desc.Length > 80) desc = desc[..80] + "...";
 
-                // 注意：此处不输出参数名。带参数签名（如 @foo(a,b)）会被 LLM 视为可直接 tool_call 的函数定义，
-                // 导致 AI 在工具 schema 尚未注入的情况下发起调用，参数残缺出错。纯名称+描述格式使 AI
-                // 仅在文本中 @引用，由服务端在下一轮按需注入完整 schema。
-                sb.AppendLine($"- @{name}：{desc}");
+                // 只输出参数名（必填保持原名，可选带 ?），不输出类型和完整 Schema。
+                // 参数名能帮助模型识别“这个工具要填什么”，完整定义仍由 @ 激活 / search_resources(detail=full) + call_tool 提供。
+                var parameters = GetParameterNames(func.Parameters);
+                var paramText = parameters.Count > 0 ? $"（参数：{String.Join(", ", parameters)}）" : "";
+                sb.AppendLine($"- @{name}：{desc}{paramText}");
                 hasAny = true;
             }
         }
@@ -68,6 +73,49 @@ public class ToolDiscoveryProvider
         }
 
         return sb.Return(true);
+    }
+
+    /// <summary>从参数 Schema 中提取参数名，必填保持原名，可选加 ?；解析失败时返回空列表</summary>
+    /// <param name="parameters">参数 Schema 对象或 JSON 字符串</param>
+    /// <returns>参数名列表，最多 12 个</returns>
+    private static IList<String> GetParameterNames(Object? parameters)
+    {
+        var result = new List<String>();
+        if (parameters == null) return result;
+
+        try
+        {
+            var json = parameters is String text ? text : parameters.ToJson();
+            if (json.IsNullOrEmpty()) return result;
+
+            var dic = JsonParser.Decode(json);
+            if (dic == null || !dic.TryGetValue("properties", out var value)) return result;
+
+            var props = value as IDictionary<String, Object?>;
+            if (props == null) return result;
+
+            var required = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+            if (dic.TryGetValue("required", out var req) && req is IEnumerable<Object> requiredItems)
+            {
+                foreach (var item in requiredItems)
+                {
+                    var name = item?.ToString();
+                    if (!name.IsNullOrEmpty()) required.Add(name);
+                }
+            }
+
+            foreach (var name in props.Keys.Take(12))
+            {
+                if (name.IsNullOrEmpty()) continue;
+                result.Add(required.Contains(name) ? name : name + "?");
+            }
+        }
+        catch
+        {
+            // 参数 Schema 解析失败时只显示工具名和描述，不影响目录生成
+        }
+
+        return result;
     }
 
     /// <summary>从工具目录中提取被引用的工具名称。解析消息文本中的 @ToolName 模式</summary>

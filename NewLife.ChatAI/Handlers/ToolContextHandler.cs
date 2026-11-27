@@ -54,12 +54,12 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         var userText = BuildTriggerText(messages, "user");
         var assistantText = BuildTriggerText(messages, "assistant");
 
-        // @引用激活（最高优先级）：解析历史用户消息中的 @工具名，直接加入 SelectedTools
+        // 工具选择优先级：用户消息 @ > 技能 @ > 历史 @/匹配 > 系统工具 > 向量补位
+        // 当前用户消息的 @ 引用最高优先级，避免被技能包或触发词抢先占满仓位
         var allToolNames = providers.SelectMany(p => p.GetTools(null) ?? [])
             .Select(t => t.Function?.Name)
             .OfType<String>()
             .ToList();
-        // 别名也参与 @引用匹配，最后统一解析成正式工具名
         if (toolRegistry != null)
         {
             foreach (var alias in toolRegistry.Aliases.Keys)
@@ -67,9 +67,24 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                 if (!allToolNames.Contains(alias, StringComparer.OrdinalIgnoreCase)) allToolNames.Add(alias);
             }
         }
+
+        var currentUserContent = context.UserMessage?.Content
+            ?? messages.LastOrDefault(m => m.Role == "user")?.Content as String;
+        var currentAtReferenced = ToolDiscoveryProvider.ExtractReferencedTools(currentUserContent, allToolNames);
+        foreach (var n in currentAtReferenced)
+            context.SelectedTools.Add(n);
+
+        // 历史用户消息中的 @工具引用：当前消息已处理，这里补齐历史轮次
         var atReferenced = ToolDiscoveryProvider.ExtractReferencedTools(userText, allToolNames);
         foreach (var n in atReferenced)
             context.SelectedTools.Add(n);
+
+        // 技能内容里的 @工具（主技能 + 会话技能包 + 系统技能），由 SkillActivationHandler 预先收集
+        if (context["SkillToolNames"] is ISet<String> skillToolNames)
+        {
+            foreach (var n in skillToolNames)
+                context.SelectedTools.Add(n);
+        }
 
         // 助手回复中的 @工具名：兑现"在回复里 @ 即可激活"的承诺，下一轮注入完整 Schema
         var atReferencedByAssistant = ToolDiscoveryProvider.ExtractReferencedTools(assistantText, allToolNames);
