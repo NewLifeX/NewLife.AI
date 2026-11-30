@@ -2,12 +2,15 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Agents;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using Xunit;
 
 namespace XUnitTest.Agents;
@@ -121,5 +124,152 @@ public class TaskLoopTests
         var cont = await evaluator.EvaluateAsync(new TaskEvaluationContext { Output = "still working" });
         Assert.False(cont.IsDone);
         Assert.Contains("DONE", cont.Feedback);
+    }
+
+    [Fact]
+    [DisplayName("LLM 评委：DONE 判定完成，CONTINUE 作为反馈")]
+    public async Task LlmJudge_ParsesVerdict()
+    {
+        var evaluator = new LlmJudgeEvaluator((prompt, output, cancellationToken) =>
+            Task.FromResult(output.Contains("ok") ? "DONE" : "CONTINUE 还需要补充"));
+
+        var done = await evaluator.EvaluateAsync(new TaskEvaluationContext { Output = "ok" });
+        Assert.True(done.IsDone);
+
+        var cont = await evaluator.EvaluateAsync(new TaskEvaluationContext { Output = "not yet" });
+        Assert.False(cont.IsDone);
+        Assert.Contains("还需要补充", cont.Feedback);
+    }
+
+    [Fact]
+    [DisplayName("组合评估器：全部通过才算完成")]
+    public async Task Composite_RequireAll()
+    {
+        var yes = new DelegateTaskEvaluator((context, cancellationToken) => new ValueTask<TaskEvaluation>(TaskEvaluation.Done("yes")));
+        var no = new DelegateTaskEvaluator((context, cancellationToken) => new ValueTask<TaskEvaluation>(TaskEvaluation.Continue("no")));
+        var all = new CompositeEvaluator(yes, no);
+
+        var result = await all.EvaluateAsync(new TaskEvaluationContext());
+        Assert.False(result.IsDone);
+        Assert.Contains("no", result.Feedback);
+
+        var any = new CompositeEvaluator(yes, no) { RequireAll = false };
+        var anyResult = await any.EvaluateAsync(new TaskEvaluationContext());
+        Assert.True(anyResult.IsDone);
+    }
+
+    [Fact]
+    [DisplayName("任务循环：等待审批时停止，审批响应后重跑同一轮")]
+    public async Task WaitingForApproval_StopsAndResumesSameIteration()
+    {
+        var store = new InMemoryTaskCheckpointStore();
+        var options = new TaskLoopOptions
+        {
+            MaxIterations = 5,
+            TaskId = "approval-task",
+            CheckpointStore = store,
+        };
+
+        var evaluatorCalls = 0;
+        var evaluator = new DelegateTaskEvaluator((context, cancellationToken) =>
+        {
+            evaluatorCalls++;
+            return new ValueTask<TaskEvaluation>(TaskEvaluation.Done("ok"));
+        });
+
+        var first = new TaskLoop((messages, cancellationToken) =>
+        {
+            var response = Final("waiting");
+            response.ToolRun = new ToolRunResult
+            {
+                StopReason = ToolLoopStopReason.WaitingForApproval,
+                PendingApprovals =
+                [
+                    new ToolApprovalRequest { Id = "approval-1", ToolCallId = "c1", ToolName = "test_tool" },
+                ],
+            };
+            return Task.FromResult<IChatResponse>(response);
+        })
+        {
+            Options = options,
+        };
+
+        var firstSteps = new List<TaskStep>();
+        await foreach (var step in first.RunAsync("goal", "system", evaluator))
+            firstSteps.Add(step);
+
+        Assert.Single(firstSteps);
+        Assert.Equal(TaskLoopStopReason.WaitingForApproval, firstSteps[0].StopReason);
+        Assert.Equal(0, evaluatorCalls);
+
+        var checkpoint = await store.LoadAsync("approval-task");
+        Assert.NotNull(checkpoint);
+        Assert.Equal(TaskLoopStopReason.WaitingForApproval, checkpoint!.StopReason);
+        Assert.Single(checkpoint.PendingApprovals);
+
+        options.ApprovalResponses =
+        [
+            new ToolApprovalResponse { RequestId = "approval-1", Approved = true },
+        ];
+
+        var second = new TaskLoop((messages, cancellationToken) => Task.FromResult<IChatResponse>(Final("done")))
+        {
+            Options = options,
+        };
+
+        var secondSteps = new List<TaskStep>();
+        await foreach (var step in second.RunAsync("goal", "system", evaluator))
+            secondSteps.Add(step);
+
+        Assert.Single(secondSteps);
+        Assert.Equal(1, secondSteps[0].Iteration);
+        Assert.Equal(TaskLoopStopReason.Completed, secondSteps[0].StopReason);
+        Assert.Equal(1, evaluatorCalls);
+    }
+
+    [Fact]
+    [DisplayName("长任务集成：编译/测试失败后带反馈重跑，第二次通过")]
+    public async Task ProcessExitEvaluator_RetriesAfterFailure()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "nlai-task-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            String fileName;
+            String arguments;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                var script = Path.Combine(directory, "check.cmd");
+                File.WriteAllText(script, "@echo off\r\nif exist \"%~dp0marker.txt\" exit /b 0\r\necho first failure>\"%~dp0marker.txt\"\r\nexit /b 1\r\n");
+                fileName = "cmd.exe";
+                arguments = "/c \"" + script + "\"";
+            }
+            else
+            {
+                var script = Path.Combine(directory, "check.sh");
+                File.WriteAllText(script, "#!/bin/sh\nif [ -f \"$(dirname \"$0\")/marker.txt\" ]; then exit 0; fi\ntouch \"$(dirname \"$0\")/marker.txt\"\nexit 1\n");
+                fileName = "/bin/sh";
+                arguments = script;
+            }
+
+            var evaluator = new ProcessExitEvaluator(fileName, arguments) { TimeoutSeconds = 30 };
+            var loop = new TaskLoop((messages, cancellationToken) => Task.FromResult<IChatResponse>(Final("attempt")))
+            {
+                Options = new TaskLoopOptions { MaxIterations = 3, MaxConsecutiveNoProgress = 0 },
+            };
+
+            var steps = new List<TaskStep>();
+            await foreach (var step in loop.RunAsync("goal", null, evaluator))
+                steps.Add(step);
+
+            Assert.Equal(2, steps.Count);
+            Assert.False(steps[0].Evaluation?.IsDone);
+            Assert.Contains("exit code", steps[0].Evaluation?.Feedback);
+            Assert.Equal(TaskLoopStopReason.Completed, steps[^1].StopReason);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
     }
 }

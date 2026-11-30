@@ -120,7 +120,8 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                     var checkpoint = NewLife.StarChat.Entity.AgentTaskCheckpoint.FindByTaskId($"conv_{assistantMsg.ConversationId}_msg_{assistantMsg.Id}");
                     if (checkpoint != null)
                     {
-                        checkpoint.Status = context.HasError ? 3 : 2;
+                        var waitingApproval = (context["ToolStopReason"] as String) == "WaitingForApproval";
+                        checkpoint.Status = context.HasError ? 3 : waitingApproval ? 1 : 2;
                         checkpoint.Update();
                     }
                 }

@@ -27,6 +27,12 @@ public enum TaskLoopStopReason
 
     /// <summary>执行出错</summary>
     Error,
+
+    /// <summary>运行预算用尽</summary>
+    BudgetExhausted,
+
+    /// <summary>等待人工审批。审批响应写入 <see cref="TaskLoopOptions.ApprovalResponses"/> 后可从检查点恢复</summary>
+    WaitingForApproval,
 }
 
 /// <summary>任务循环选项</summary>
@@ -50,6 +56,12 @@ public class TaskLoopOptions
     /// <summary>任务编号。设置后配合 <see cref="CheckpointStore"/> 保存/恢复进度</summary>
     public String? TaskId { get; set; }
 
+    /// <summary>智能体编号。写入检查点，供宿主任务表映射</summary>
+    public Int32 AgentId { get; set; }
+
+    /// <summary>会话编号。写入检查点，供宿主任务表映射</summary>
+    public Int64 ConversationId { get; set; }
+
     /// <summary>任务检查点存储。为 null 时不保存进度</summary>
     public ITaskCheckpointStore? CheckpointStore { get; set; }
 
@@ -58,6 +70,15 @@ public class TaskLoopOptions
 
     /// <summary>任务自定义状态（计划、待办、产物清单等），会随检查点保存</summary>
     public IDictionary<String, Object?> State { get; set; } = new Dictionary<String, Object?>();
+
+    /// <summary>是否延迟工具审批。默认 false；开启后内层 <see cref="ToolChatClient"/> 在需要审批时结束本轮并保存待审批单</summary>
+    public Boolean DeferApprovals { get; set; }
+
+    /// <summary>待审批工具调用。从检查点恢复时由 <see cref="TaskCheckpoint.PendingApprovals"/> 自动填充</summary>
+    public IList<ToolApprovalRequest> PendingApprovals { get; set; } = [];
+
+    /// <summary>审批响应。宿主在用户批准/拒绝后写入，再从检查点恢复任务</summary>
+    public IList<ToolApprovalResponse> ApprovalResponses { get; set; } = [];
 
     /// <summary>检查点保存失败时的回调。为 null 时忽略保存异常，不中断任务</summary>
     public Action<Exception>? OnCheckpointError { get; set; }
@@ -188,6 +209,9 @@ public class TaskLoop
     /// <summary>任务循环选项</summary>
     public TaskLoopOptions Options { get; set; } = new();
 
+    /// <summary>工具审批提供者。需要配合 <see cref="TaskLoopOptions.DeferApprovals"/> 使用</summary>
+    public IToolApprovalProvider? ApprovalProvider { get; set; }
+
     /// <summary>使用自定义 Agent 执行委托构造任务循环</summary>
     /// <param name="runAgent">执行一轮 Agent 的委托；返回本轮模型响应</param>
     public TaskLoop(Func<IList<ChatMessage>, CancellationToken, Task<IChatResponse>> runAgent)
@@ -205,7 +229,14 @@ public class TaskLoop
 
         _runAgent = async (messages, cancellationToken) =>
         {
-            using var toolClient = new ToolChatClient(client, providers) { ToolSetting = toolSetting };
+            using var toolClient = new ToolChatClient(client, providers)
+            {
+                ToolSetting = toolSetting,
+                ApprovalProvider = ApprovalProvider,
+                DeferApprovals = Options.DeferApprovals,
+                PendingApprovals = Options.PendingApprovals,
+                ApprovalResponses = Options.ApprovalResponses,
+            };
             return await toolClient.GetResponseAsync(ChatRequest.Create(messages, Options.ChatOptions), cancellationToken).ConfigureAwait(false);
         };
     }
@@ -266,18 +297,27 @@ public class TaskLoop
 
                 if (checkpoint.StopReason != null)
                 {
-                    yield return new TaskStep
+                    // 等待审批的任务：有审批响应时重跑同一轮，让内层工具循环先执行已审批的调用
+                    if (checkpoint.StopReason == TaskLoopStopReason.WaitingForApproval && Options.ApprovalResponses.Count > 0)
                     {
-                        Iteration = checkpoint.Iteration,
-                        Output = checkpoint.LastOutput,
-                        ToolRun = checkpoint.LastToolRun,
-                        Evaluation = checkpoint.LastEvaluation,
-                        StopReason = checkpoint.StopReason,
-                        TotalModelCalls = totalModelCalls,
-                        TotalToolCalls = totalToolCalls,
-                        Elapsed = Elapsed(),
-                    };
-                    yield break;
+                        startIteration = checkpoint.Iteration > 0 ? checkpoint.Iteration : 1;
+                        Options.PendingApprovals = checkpoint.PendingApprovals;
+                    }
+                    else
+                    {
+                        yield return new TaskStep
+                        {
+                            Iteration = checkpoint.Iteration,
+                            Output = checkpoint.LastOutput,
+                            ToolRun = checkpoint.LastToolRun,
+                            Evaluation = checkpoint.LastEvaluation,
+                            StopReason = checkpoint.StopReason,
+                            TotalModelCalls = totalModelCalls,
+                            TotalToolCalls = totalToolCalls,
+                            Elapsed = Elapsed(),
+                        };
+                        yield break;
+                    }
                 }
             }
         }
@@ -307,6 +347,9 @@ public class TaskLoop
                 {
                     TaskId = taskId,
                     Goal = goal,
+                    AgentId = Options.AgentId,
+                    ConversationId = Options.ConversationId,
+                    MaxIterations = maxIterations,
                     SystemPrompt = systemPrompt,
                     Iteration = current,
                     Messages = messages.ToList(),
@@ -318,6 +361,7 @@ public class TaskLoop
                     TotalToolCalls = totalToolCalls,
                     ElapsedMs = (Int64)Elapsed().TotalMilliseconds,
                     State = Options.State,
+                    PendingApprovals = currentStep.ToolRun?.PendingApprovals?.ToList() ?? Options.PendingApprovals,
                 }, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -358,6 +402,33 @@ public class TaskLoop
                 if (!output.IsNullOrEmpty())
                     messages.Add(new ChatMessage { Role = "assistant", Content = output });
 
+                var currentStep = new TaskStep
+                {
+                    Iteration = current,
+                    Output = output,
+                    ToolRun = toolRun,
+                    TotalModelCalls = totalModelCalls,
+                    TotalToolCalls = totalToolCalls,
+                    Elapsed = Elapsed(),
+                };
+
+                // 内层工具循环的终止原因优先决定任务是否继续：等待审批/取消/预算耗尽时不再调用评估器
+                if (toolRun?.StopReason == ToolLoopStopReason.WaitingForApproval)
+                {
+                    currentStep.StopReason = TaskLoopStopReason.WaitingForApproval;
+                    return (currentStep, true);
+                }
+                if (toolRun?.StopReason == ToolLoopStopReason.Cancelled)
+                {
+                    currentStep.StopReason = TaskLoopStopReason.Cancelled;
+                    return (currentStep, true);
+                }
+                if (toolRun?.StopReason == ToolLoopStopReason.BudgetExhausted)
+                {
+                    currentStep.StopReason = TaskLoopStopReason.BudgetExhausted;
+                    return (currentStep, true);
+                }
+
                 var evaluation = await evaluator.EvaluateAsync(new TaskEvaluationContext
                 {
                     Goal = goal,
@@ -367,16 +438,7 @@ public class TaskLoop
                     ToolRun = toolRun,
                 }, cancellationToken).ConfigureAwait(false);
 
-                var currentStep = new TaskStep
-                {
-                    Iteration = current,
-                    Output = output,
-                    ToolRun = toolRun,
-                    Evaluation = evaluation,
-                    TotalModelCalls = totalModelCalls,
-                    TotalToolCalls = totalToolCalls,
-                    Elapsed = Elapsed(),
-                };
+                currentStep.Evaluation = evaluation;
 
                 if (evaluation.IsDone)
                 {
@@ -565,5 +627,94 @@ public class ProcessExitEvaluator : ITaskEvaluator
 
         return TaskEvaluation.Continue(
             $"Command failed with exit code {process.ExitCode}: {FileName} {Arguments}\n{details}");
+    }
+}
+
+/// <summary>LLM 评委评估器。用另一个模型判断本轮输出是否达成目标，适合主观任务</summary>
+/// <remarks>
+/// 评委返回的首行以 DONE/PASS/YES/完成/通过 开头视为完成，其余内容作为下一轮反馈。
+/// 只建议用于无法用编译、测试等确定性信号判断的任务；确定性任务优先使用 <see cref="ProcessExitEvaluator"/>。
+/// </remarks>
+public class LlmJudgeEvaluator : ITaskEvaluator
+{
+    private readonly Func<String, String, CancellationToken, Task<String>> _judge;
+
+    /// <summary>评委提示词。第一个参数是提示词，第二个参数是本轮输出</summary>
+    public String Prompt { get; set; } = "判断下面的任务输出是否已经达成目标。只回答一行：DONE 或 CONTINUE + 原因。";
+
+    /// <summary>使用评委委托构造</summary>
+    /// <param name="judge">评委委托：输入提示词与本轮输出，返回判断文本</param>
+    public LlmJudgeEvaluator(Func<String, String, CancellationToken, Task<String>> judge)
+    {
+        _judge = judge ?? throw new ArgumentNullException(nameof(judge));
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<TaskEvaluation> EvaluateAsync(TaskEvaluationContext context, CancellationToken cancellationToken = default)
+    {
+        var output = context.Output ?? "";
+        var verdict = await _judge(Prompt, output, cancellationToken).ConfigureAwait(false);
+        var text = verdict?.Trim() ?? "";
+
+        var firstLine = text.Split('\n')[0].Trim();
+        var done = firstLine.StartsWith("DONE", StringComparison.OrdinalIgnoreCase)
+            || firstLine.StartsWith("PASS", StringComparison.OrdinalIgnoreCase)
+            || firstLine.StartsWith("YES", StringComparison.OrdinalIgnoreCase)
+            || firstLine.StartsWith("完成", StringComparison.Ordinal)
+            || firstLine.StartsWith("通过", StringComparison.Ordinal);
+
+        if (done) return TaskEvaluation.Done(text);
+
+        return TaskEvaluation.Continue(text.IsNullOrEmpty()
+            ? "The judge did not confirm completion. Continue working toward the task goal."
+            : text);
+    }
+}
+
+/// <summary>组合评估器。把多个评估器组合成一个结论</summary>
+public class CompositeEvaluator : ITaskEvaluator
+{
+    /// <summary>子评估器列表</summary>
+    public IList<ITaskEvaluator> Evaluators { get; } = [];
+
+    /// <summary>是否要求全部通过。true=全部完成才算完成；false=任一完成即完成。默认 true</summary>
+    public Boolean RequireAll { get; set; } = true;
+
+    /// <summary>使用子评估器构造</summary>
+    /// <param name="evaluators">子评估器</param>
+    public CompositeEvaluator(params ITaskEvaluator[] evaluators)
+    {
+        if (evaluators != null)
+        {
+            foreach (var evaluator in evaluators)
+            {
+                if (evaluator != null) Evaluators.Add(evaluator);
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<TaskEvaluation> EvaluateAsync(TaskEvaluationContext context, CancellationToken cancellationToken = default)
+    {
+        if (Evaluators.Count == 0) return TaskEvaluation.Done("No evaluators configured");
+
+        var results = new List<TaskEvaluation>(Evaluators.Count);
+        foreach (var evaluator in Evaluators)
+            results.Add(await evaluator.EvaluateAsync(context, cancellationToken).ConfigureAwait(false));
+
+        if (RequireAll)
+        {
+            var failed = results.Where(r => !r.IsDone).ToList();
+            if (failed.Count == 0) return TaskEvaluation.Done("All evaluators passed");
+
+            var feedback = String.Join("\n", failed.Select(r => r.Feedback.IsNullOrEmpty() ? r.Reason : r.Feedback));
+            return TaskEvaluation.Continue(feedback.IsNullOrEmpty() ? "One or more evaluators did not pass" : feedback);
+        }
+
+        var passed = results.FirstOrDefault(r => r.IsDone);
+        if (passed != null) return TaskEvaluation.Done(passed.Reason);
+
+        var allFeedback = String.Join("\n", results.Select(r => r.Feedback.IsNullOrEmpty() ? r.Reason : r.Feedback).Where(r => !r.IsNullOrEmpty()));
+        return TaskEvaluation.Continue(allFeedback.IsNullOrEmpty() ? "No evaluator passed" : allFeedback);
     }
 }

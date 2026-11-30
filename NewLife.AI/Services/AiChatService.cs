@@ -172,6 +172,7 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
                 ToolLoopStopReason.BudgetExhausted => "⚠️ 本次运行预算已用尽，任务未能完成。请缩小任务范围或提高预算后重试。",
                 ToolLoopStopReason.MaxConsecutiveErrors => "⚠️ 工具连续失败，任务已停止。请检查工具配置或换一种方式后重试。",
                 ToolLoopStopReason.WaitingForApproval => "⚠️ 任务正在等待人工审批，批准后可继续。",
+                ToolLoopStopReason.Cancelled => "⚠️ 任务已取消，未继续执行。",
                 _ => EmptyResponseNote,
             };
             if (!note.IsNullOrEmpty())

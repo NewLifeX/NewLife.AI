@@ -1293,6 +1293,23 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 yield return await BuildErrorEventAsync(context, "TOOL_CONSECUTIVE_ERRORS", L.T("Tool calls failed repeatedly; the task was stopped. Check the tool configuration or try a different approach."), null, cancellationToken).ConfigureAwait(false);
                 yield break;
             }
+
+            if (tcc.StopReason == ToolLoopStopReason.WaitingForApproval)
+            {
+                // 不是错误：任务进入暂停态，保存检查点并等待用户审批
+                context["ToolStopReason"] = nameof(ToolLoopStopReason.WaitingForApproval);
+                log?.Warn("Tool loop is waiting for human approval");
+                yield return ChatStreamEvent.ContentDelta("\n\n> 任务已暂停，等待人工审批。批准后会自动继续。");
+                yield return ChatStreamEvent.MessageDone(lastUsage, finishReason: lastFinishReason);
+                yield break;
+            }
+
+            if (tcc.StopReason == ToolLoopStopReason.Cancelled)
+            {
+                log?.Warn("Tool loop was cancelled");
+                yield return await BuildErrorEventAsync(context, "TOOL_CANCELLED", L.T("The task was cancelled before it could finish."), null, cancellationToken).ConfigureAwait(false);
+                yield break;
+            }
         }
 
         // 仅当 LLM 返回有效 usage 时才发送 MessageDone（含 Token 统计），
