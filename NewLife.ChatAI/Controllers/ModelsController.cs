@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Models;
 using NewLife.ChatAI.Services;
@@ -15,8 +15,8 @@ public class ModelsController(ChatApplicationService chatService) : ChatApiContr
     public async Task<ActionResult<ModelInfoDto[]>> QueryAsync(CancellationToken cancellationToken)
     {
         var user = ManageProvider.User;
-        var roleIds = user?.Roles?.Select(e => e.ID).ToArray() ?? [];
-        var departmentId = user?.DepartmentID ?? 0;
+        var roleIds = user?.Roles?.Select(e => e.Id).ToArray() ?? [];
+        var departmentId = user?.DepartmentId ?? 0;
 
         var result = await chatService.GetModelsAsync(roleIds, departmentId, cancellationToken).ConfigureAwait(false);
         return Ok(result);

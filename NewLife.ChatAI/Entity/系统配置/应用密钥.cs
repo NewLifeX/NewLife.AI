@@ -182,19 +182,19 @@ public partial class AppKey
             {
                 case "Id": _Id = value.ToInt(); break;
                 case "UserId": _UserId = value.ToInt(); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "Secret": _Secret = Convert.ToString(value); break;
-                case "Models": _Models = Convert.ToString(value); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "Secret": _Secret = value?.ToString(); break;
+                case "Models": _Models = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "ExpireTime": _ExpireTime = value.ToDateTime(); break;
-                case "SystemPrompt": _SystemPrompt = Convert.ToString(value); break;
+                case "SystemPrompt": _SystemPrompt = value?.ToString(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

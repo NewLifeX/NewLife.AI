@@ -32,7 +32,7 @@ public partial class Skill
     public Int32 Id { get => _Id; set { if (OnPropertyChanging("Id", value)) { _Id = value; OnPropertyChanged("Id"); } } }
 
     private Int32 _UserId;
-    /// <summary>用户。0=全局，>0=个人技能。开源版仅支持全局技能</summary>
+    /// <summary>用户。0=全局，&gt;0=个人技能。开源版仅支持全局技能</summary>
     [DisplayName("用户")]
     [Description("用户。0=全局，>0=个人技能。开源版仅支持全局技能")]
     [DataObjectField(false, false, false, 0)]
@@ -40,7 +40,7 @@ public partial class Skill
     public Int32 UserId { get => _UserId; set { if (OnPropertyChanging("UserId", value)) { _UserId = value; OnPropertyChanged("UserId"); } } }
 
     private Int32 _ProjectId;
-    /// <summary>项目。0=个人/系统，>0=该项目专属技能。开源版仅支持全局技能</summary>
+    /// <summary>项目。0=个人/系统，&gt;0=该项目专属技能。开源版仅支持全局技能</summary>
     [DisplayName("项目")]
     [Description("项目。0=个人/系统，>0=该项目专属技能。开源版仅支持全局技能")]
     [DataObjectField(false, false, false, 0)]
@@ -266,27 +266,27 @@ public partial class Skill
                 case "Id": _Id = value.ToInt(); break;
                 case "UserId": _UserId = value.ToInt(); break;
                 case "ProjectId": _ProjectId = value.ToInt(); break;
-                case "Code": _Code = Convert.ToString(value); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "Icon": _Icon = Convert.ToString(value); break;
-                case "Category": _Category = Convert.ToString(value); break;
-                case "Description": _Description = Convert.ToString(value); break;
-                case "Content": _Content = Convert.ToString(value); break;
-                case "Triggers": _Triggers = Convert.ToString(value); break;
+                case "Code": _Code = value?.ToString(); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "Icon": _Icon = value?.ToString(); break;
+                case "Category": _Category = value?.ToString(); break;
+                case "Description": _Description = value?.ToString(); break;
+                case "Content": _Content = value?.ToString(); break;
+                case "Triggers": _Triggers = value?.ToString(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "IsSystem": _IsSystem = value.ToBoolean(); break;
                 case "IsPrimary": _IsPrimary = value.ToBoolean(); break;
                 case "Version": _Version = value.ToInt(); break;
-                case "CreateUser": _CreateUser = Convert.ToString(value); break;
+                case "CreateUser": _CreateUser = value?.ToString(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
-                case "UpdateUser": _UpdateUser = Convert.ToString(value); break;
+                case "UpdateUser": _UpdateUser = value?.ToString(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }
@@ -362,10 +362,10 @@ public partial class Skill
         /// <summary>编号</summary>
         public static readonly Field Id = FindByName("Id");
 
-        /// <summary>用户。0=全局，>0=个人技能。开源版仅支持全局技能</summary>
+        /// <summary>用户。0=全局，&gt;0=个人技能。开源版仅支持全局技能</summary>
         public static readonly Field UserId = FindByName("UserId");
 
-        /// <summary>项目。0=个人/系统，>0=该项目专属技能。开源版仅支持全局技能</summary>
+        /// <summary>项目。0=个人/系统，&gt;0=该项目专属技能。开源版仅支持全局技能</summary>
         public static readonly Field ProjectId = FindByName("ProjectId");
 
         /// <summary>编码。英文标识，唯一，如coder、translator</summary>
@@ -440,10 +440,10 @@ public partial class Skill
         /// <summary>编号</summary>
         public const String Id = "Id";
 
-        /// <summary>用户。0=全局，>0=个人技能。开源版仅支持全局技能</summary>
+        /// <summary>用户。0=全局，&gt;0=个人技能。开源版仅支持全局技能</summary>
         public const String UserId = "UserId";
 
-        /// <summary>项目。0=个人/系统，>0=该项目专属技能。开源版仅支持全局技能</summary>
+        /// <summary>项目。0=个人/系统，&gt;0=该项目专属技能。开源版仅支持全局技能</summary>
         public const String ProjectId = "ProjectId";
 
         /// <summary>编码。英文标识，唯一，如coder、translator</summary>

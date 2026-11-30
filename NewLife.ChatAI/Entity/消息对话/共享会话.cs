@@ -165,16 +165,16 @@ public partial class SharedConversation
             {
                 case "Id": _Id = value.ToLong(); break;
                 case "ConversationId": _ConversationId = value.ToLong(); break;
-                case "ShareToken": _ShareToken = Convert.ToString(value); break;
-                case "SnapshotTitle": _SnapshotTitle = Convert.ToString(value); break;
+                case "ShareToken": _ShareToken = value?.ToString(); break;
+                case "SnapshotTitle": _SnapshotTitle = value?.ToString(); break;
                 case "SnapshotMessageId": _SnapshotMessageId = value.ToLong(); break;
                 case "ExpireTime": _ExpireTime = value.ToDateTime(); break;
-                case "CreateUser": _CreateUser = Convert.ToString(value); break;
+                case "CreateUser": _CreateUser = value?.ToString(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
                 default: base[name] = value; break;
             }

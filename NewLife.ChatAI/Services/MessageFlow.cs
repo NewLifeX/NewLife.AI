@@ -2058,7 +2058,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             sb.Append($"当前用户：{user.DisplayName}（{user.Name}）");
             var roles = user.Roles;
             if (roles?.Length > 0) sb.Append($"，角色：{roles.Join(",")}");
-            var dept = Department.FindByID(user.DepartmentID);
+            var dept = Department.FindByID(user.DepartmentId);
             if (dept != null) sb.Append($"，部门：{dept.Name}");
 
             parts.Add(sb.Return(true));

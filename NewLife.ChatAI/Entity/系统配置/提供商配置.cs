@@ -245,27 +245,27 @@ public partial class ProviderConfig
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "Code": _Code = Convert.ToString(value); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "Provider": _Provider = Convert.ToString(value); break;
-                case "Endpoint": _Endpoint = Convert.ToString(value); break;
-                case "ApiKey": _ApiKey = Convert.ToString(value); break;
-                case "ApiProtocol": _ApiProtocol = Convert.ToString(value); break;
-                case "Organization": _Organization = Convert.ToString(value); break;
-                case "ModelFilter": _ModelFilter = Convert.ToString(value); break;
+                case "Code": _Code = value?.ToString(); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "Provider": _Provider = value?.ToString(); break;
+                case "Endpoint": _Endpoint = value?.ToString(); break;
+                case "ApiKey": _ApiKey = value?.ToString(); break;
+                case "ApiProtocol": _ApiProtocol = value?.ToString(); break;
+                case "Organization": _Organization = value?.ToString(); break;
+                case "ModelFilter": _ModelFilter = value?.ToString(); break;
                 case "ModelLimit": _ModelLimit = value.ToInt(); break;
                 case "PriceFactor": _PriceFactor = Convert.ToDecimal(value); break;
-                case "RoleIds": _RoleIds = Convert.ToString(value); break;
-                case "DepartmentIds": _DepartmentIds = Convert.ToString(value); break;
+                case "RoleIds": _RoleIds = value?.ToString(); break;
+                case "DepartmentIds": _DepartmentIds = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

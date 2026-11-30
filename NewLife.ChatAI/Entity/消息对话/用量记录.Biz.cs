@@ -20,10 +20,10 @@ public partial class UsageRecord : Entity<UsageRecord>
         //var df = Meta.Factory.AdditionalFields;
         //df.Add(nameof(UserId));
 
-        // 拦截器 UserInterceptor、TimeInterceptor、IPInterceptor
-        Meta.Interceptors.Add<TimeInterceptor>();
-        Meta.Interceptors.Add(new IPInterceptor { AllowEmpty = false });
-        Meta.Interceptors.Add<TraceInterceptor>();
+        // 拦截器 UserFilter、TimeFilter、IPFilter
+        Meta.Filters.Add<TimeFilter>();
+        Meta.Filters.Add(new IPFilter { AllowEmpty = false });
+        Meta.Filters.Add<TraceFilter>();
     }
 
     /// <summary>验证并修补数据，返回验证结果，或者通过抛出异常的方式提示验证失败。</summary>

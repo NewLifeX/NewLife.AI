@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using NewLife.Data;
 using NewLife.Serialization;
 using XCode;
@@ -29,7 +29,7 @@ public class ChatApplicationService
 
         var entity = new Conversation
         {
-            UserId = user.ID,
+            UserId = user.Id,
             UserName = user + "",
             Title = title,
             ModelId = request.ModelId,
@@ -295,7 +295,7 @@ public class ChatApplicationService
     public Task<ShareLinkDto?> CreateShareLinkAsync(Int64 conversationId, CreateShareRequest request, IUser user, CancellationToken cancellationToken)
     {
         var conversation = Conversation.FindById(conversationId);
-        if (conversation == null || conversation.UserId != user.ID) return Task.FromResult<ShareLinkDto?>(null);
+        if (conversation == null || conversation.UserId != user.Id) return Task.FromResult<ShareLinkDto?>(null);
 
         // 获取当前最后一条消息的编号作为快照截止点
         var snapshotMessageId = ChatMessage.FindLastByConversationId(conversationId)?.Id ?? 0;
@@ -313,7 +313,7 @@ public class ChatApplicationService
             SnapshotTitle = conversation.Title,
             SnapshotMessageId = snapshotMessageId,
             ExpireTime = expireTime,
-            CreateUserID = user.ID,
+            CreateUserID = user.Id,
             CreateUser = user.DisplayName ?? user.Name,
         };
         entity.Insert();

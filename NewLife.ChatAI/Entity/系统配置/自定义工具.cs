@@ -266,29 +266,29 @@ public partial class CustomTool
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "DisplayName": _DisplayName = Convert.ToString(value); break;
-                case "Description": _Description = Convert.ToString(value); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "DisplayName": _DisplayName = value?.ToString(); break;
+                case "Description": _Description = value?.ToString(); break;
                 case "ConnectorKind": _ConnectorKind = value.ToInt(); break;
                 case "ConnectorId": _ConnectorId = value.ToInt(); break;
                 case "ToolType": _ToolType = value.ToInt(); break;
-                case "Parameters": _Parameters = Convert.ToString(value); break;
-                case "Operation": _Operation = Convert.ToString(value); break;
+                case "Parameters": _Parameters = value?.ToString(); break;
+                case "Operation": _Operation = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
-                case "Triggers": _Triggers = Convert.ToString(value); break;
-                case "AssistantTriggers": _AssistantTriggers = Convert.ToString(value); break;
-                case "RoleIds": _RoleIds = Convert.ToString(value); break;
-                case "DepartmentIds": _DepartmentIds = Convert.ToString(value); break;
-                case "ProjectIds": _ProjectIds = Convert.ToString(value); break;
+                case "Triggers": _Triggers = value?.ToString(); break;
+                case "AssistantTriggers": _AssistantTriggers = value?.ToString(); break;
+                case "RoleIds": _RoleIds = value?.ToString(); break;
+                case "DepartmentIds": _DepartmentIds = value?.ToString(); break;
+                case "ProjectIds": _ProjectIds = value?.ToString(); break;
                 case "Source": _Source = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

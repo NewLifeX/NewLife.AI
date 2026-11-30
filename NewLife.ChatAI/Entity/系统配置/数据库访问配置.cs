@@ -191,21 +191,21 @@ public partial class DbAccessConfig
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "ConnName": _ConnName = Convert.ToString(value); break;
-                case "DbType": _DbType = Convert.ToString(value); break;
-                case "ConnString": _ConnString = Convert.ToString(value); break;
-                case "WhiteTables": _WhiteTables = Convert.ToString(value); break;
-                case "BlackTables": _BlackTables = Convert.ToString(value); break;
-                case "RoleIds": _RoleIds = Convert.ToString(value); break;
+                case "ConnName": _ConnName = value?.ToString(); break;
+                case "DbType": _DbType = value?.ToString(); break;
+                case "ConnString": _ConnString = value?.ToString(); break;
+                case "WhiteTables": _WhiteTables = value?.ToString(); break;
+                case "BlackTables": _BlackTables = value?.ToString(); break;
+                case "RoleIds": _RoleIds = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

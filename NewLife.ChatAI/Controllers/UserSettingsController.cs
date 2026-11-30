@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 using NewLife.ChatAI.Services;
 using NewLife.Cube;
 using NewLife.ChatAI.Models;
@@ -25,7 +25,7 @@ public class UserSettingsController(ChatApplicationService chatService) : ChatAp
         if (user != null)
         {
             var allIds = new List<Int32>();
-            if (user.RoleID > 0) allIds.Add(user.RoleID);
+            if (user.RoleId > 0) allIds.Add(user.RoleId);
             var extraIds = user.RoleIds?.SplitAsInt();
             if (extraIds?.Length > 0)
             {
@@ -50,8 +50,8 @@ public class UserSettingsController(ChatApplicationService chatService) : ChatAp
 
         // 部门
         String? department = null;
-        if (user?.DepartmentID > 0)
-            department = Department.FindByID(user.DepartmentID)?.Name;
+        if (user?.DepartmentId > 0)
+            department = Department.FindByID(user.DepartmentId)?.Name;
 
         return Ok(new UserProfileDto(
             nickname,

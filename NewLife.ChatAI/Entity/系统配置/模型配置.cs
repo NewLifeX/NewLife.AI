@@ -336,9 +336,9 @@ public partial class ModelConfig
             {
                 case "Id": _Id = value.ToInt(); break;
                 case "ProviderId": _ProviderId = value.ToInt(); break;
-                case "Code": _Code = Convert.ToString(value); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "UpstreamModel": _UpstreamModel = Convert.ToString(value); break;
+                case "Code": _Code = value?.ToString(); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "UpstreamModel": _UpstreamModel = value?.ToString(); break;
                 case "ContextLength": _ContextLength = value.ToInt(); break;
                 case "SupportThinking": _SupportThinking = value.ToBoolean(); break;
                 case "SupportFunction": _SupportFunction = value.ToBoolean(); break;
@@ -349,23 +349,23 @@ public partial class ModelConfig
                 case "SupportVideo": _SupportVideo = value.ToBoolean(); break;
                 case "SupportEmbedding": _SupportEmbedding = value.ToBoolean(); break;
                 case "SupportRerank": _SupportRerank = value.ToBoolean(); break;
-                case "ReasoningEfforts": _ReasoningEfforts = Convert.ToString(value); break;
+                case "ReasoningEfforts": _ReasoningEfforts = value?.ToString(); break;
                 case "EnablePromptCache": _EnablePromptCache = value.ToBoolean(); break;
-                case "SystemPrompt": _SystemPrompt = Convert.ToString(value); break;
-                case "Settings": _Settings = Convert.ToString(value); break;
-                case "RoleIds": _RoleIds = Convert.ToString(value); break;
-                case "DepartmentIds": _DepartmentIds = Convert.ToString(value); break;
+                case "SystemPrompt": _SystemPrompt = value?.ToString(); break;
+                case "Settings": _Settings = value?.ToString(); break;
+                case "RoleIds": _RoleIds = value?.ToString(); break;
+                case "DepartmentIds": _DepartmentIds = value?.ToString(); break;
                 case "ModelTime": _ModelTime = value.ToDateTime(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "Locked": _Locked = value.ToBoolean(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }
