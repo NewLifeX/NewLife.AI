@@ -46,6 +46,16 @@ public interface IMessageFlow
     /// <returns>流式事件序列</returns>
     IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, Int32 userId, CancellationToken cancellationToken);
 
+    /// <summary>编辑用户消息后流式重发，可同时更新附件</summary>
+    /// <param name="messageId">待编辑的用户消息编号</param>
+    /// <param name="newContent">新内容</param>
+    /// <param name="attachmentIds">编辑后的附件编号列表；null 表示保留原附件，空列表表示移除全部附件</param>
+    /// <param name="userId">当前用户编号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件序列</returns>
+    IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, CancellationToken cancellationToken)
+        => EditAndResendStreamAsync(messageId, newContent, userId, cancellationToken);
+
     /// <summary>停止指定消息的生成</summary>
     /// <param name="messageId">消息编号</param>
     /// <param name="cancellationToken">取消令牌</param>

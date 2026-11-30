@@ -10,7 +10,8 @@ public record CreateConversationRequest(String? Title, Int32 ModelId);
 public record UpdateConversationRequest(String? Title, Int32 ModelId, String? CardStyle);
 
 /// <summary>编辑消息请求</summary>
-public record EditMessageRequest(String Content);
+/// <remarks>AttachmentIds 为 null 表示保留原附件；空数组表示移除全部附件；非空数组为编辑后的附件编号列表</remarks>
+public record EditMessageRequest(String Content, IReadOnlyList<String>? AttachmentIds = null);
 
 /// <summary>反馈请求</summary>
 public record FeedbackRequest(FeedbackType Type, String? Reason);

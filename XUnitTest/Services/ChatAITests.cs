@@ -372,6 +372,31 @@ public class ChatAITests
     }
 
     [Fact]
+    [DisplayName("编辑用户消息: 支持替换、清空与保留附件")]
+    public async Task EditMessageUpdatesAttachments()
+    {
+        var service = new InMemoryChatApplicationService();
+        var conv = await service.CreateConversationAsync(new CreateConversationRequest(null, 0), CancellationToken.None);
+
+        await foreach (var _ in service.StreamMessageAsync(conv.Id, new SendMessageRequest("原始消息", ThinkingMode.Auto, null), CancellationToken.None)) { }
+
+        var messages = await service.GetMessagesAsync(conv.Id, CancellationToken.None);
+        var userMsg = messages.First(e => e.Role == "user");
+
+        var edited = await service.EditMessageAsync(userMsg.Id, new EditMessageRequest("新内容", ["1", "2", "2", "0"]), CancellationToken.None);
+        Assert.NotNull(edited);
+        Assert.Equal("[1,2]", edited.Attachments);
+
+        var preserved = await service.EditMessageAsync(userMsg.Id, new EditMessageRequest("再次编辑"), CancellationToken.None);
+        Assert.NotNull(preserved);
+        Assert.Equal("[1,2]", preserved.Attachments);
+
+        var cleared = await service.EditMessageAsync(userMsg.Id, new EditMessageRequest("清空附件", []), CancellationToken.None);
+        Assert.NotNull(cleared);
+        Assert.Null(cleared.Attachments);
+    }
+
+    [Fact]
     public async Task RegenerateUpdatesAssistantMessage()
     {
         var service = new InMemoryChatApplicationService();

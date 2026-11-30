@@ -108,13 +108,23 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
     }
 
-    /// <summary>编辑用户消息并流式重新发送。依次：更新消息内容 → 删除后续所有消息 → 构建上下文 → 委托管道生成</summary>
+    /// <summary>编辑用户消息并流式重新发送（保留原附件）</summary>
     /// <param name="messageId">用户消息编号</param>
     /// <param name="newContent">编辑后的内容</param>
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>SSE 事件流</returns>
-    public virtual async IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public virtual IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, Int32 userId, CancellationToken cancellationToken)
+        => EditAndResendStreamAsync(messageId, newContent, null, userId, cancellationToken);
+
+    /// <summary>编辑用户消息并流式重新发送。依次：更新消息内容 → 删除后续所有消息 → 构建上下文 → 委托管道生成</summary>
+    /// <param name="messageId">用户消息编号</param>
+    /// <param name="newContent">编辑后的内容</param>
+    /// <param name="attachmentIds">编辑后的附件编号列表；null 表示保留原附件，空列表表示移除全部附件</param>
+    /// <param name="userId">当前用户编号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>SSE 事件流</returns>
+    public virtual async IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // Step 1: 验证参数与准备
         var flow = CreateFlowContext(messageId, "user", null, null, userId);
@@ -126,9 +136,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield break;
         }
 
-        // 更新消息内容
+        // 更新消息内容与附件
         var userMessage = flow.UserMessage!;
         userMessage.Content = newContent;
+        if (attachmentIds != null) userMessage.Attachments = NormalizeAttachments(attachmentIds);
         userMessage.Update();
 
         // 预分配 AI 回复消息（正文由 PersistMessageHandler/后台兜底事后写入）
@@ -145,6 +156,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
         await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, null, cancellationToken).ConfigureAwait(false))
             yield return ev;
+    }
+
+    /// <summary>规范化附件编号列表。去重去非法值；空列表返回 null，表示移除全部附件</summary>
+    /// <param name="attachmentIds">附件编号列表</param>
+    /// <returns>JSON 数组字符串或 null</returns>
+    private static String? NormalizeAttachments(IReadOnlyList<String> attachmentIds)
+    {
+        var ids = attachmentIds.Select(e => e.ToLong()).Where(e => e > 0).Distinct().ToArray();
+        return ids.Length > 0 ? ids.ToJson() : null;
     }
 
     /// <summary>流式重新生成 AI 回复。替换当前 AI 回复并通过 SSE 事件流返回新内容</summary>

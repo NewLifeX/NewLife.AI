@@ -240,9 +240,19 @@ public class ChatApplicationService
         if (conv == null || conv.UserId != userId) return Task.FromResult<MessageDto?>(null);
 
         entity.Content = request.Content;
+        if (request.AttachmentIds != null) entity.Attachments = NormalizeAttachments(request.AttachmentIds);
         entity.Update();
 
         return Task.FromResult<MessageDto?>(ToMessageDto(entity));
+    }
+
+    /// <summary>规范化附件编号列表。去重去非法值；空列表返回 null，表示移除全部附件</summary>
+    /// <param name="attachmentIds">附件编号列表</param>
+    /// <returns>JSON 数组字符串或 null</returns>
+    private static String? NormalizeAttachments(IReadOnlyList<String> attachmentIds)
+    {
+        var ids = attachmentIds.Select(e => e.ToLong()).Where(e => e > 0).Distinct().ToArray();
+        return ids.Length > 0 ? ids.ToJson() : null;
     }
 
     #endregion
