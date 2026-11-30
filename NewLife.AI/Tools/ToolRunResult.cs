@@ -1,3 +1,4 @@
+using NewLife.AI.Agents;
 using NewLife.AI.Models;
 
 namespace NewLife.AI.Tools;
@@ -51,6 +52,12 @@ public class ToolRunResult
 
     /// <summary>各轮工具调用摘要</summary>
     public IList<ToolCallSummary> Steps { get; set; } = [];
+
+    /// <summary>运行结束时的完整工作消息。用于长任务续跑、完成钩子续接和审批恢复</summary>
+    public IList<ChatMessage> Messages { get; set; } = [];
+
+    /// <summary>等待人工审批的工具调用。非空时终止原因为 <see cref="ToolLoopStopReason.WaitingForApproval"/></summary>
+    public IList<ToolApprovalRequest> PendingApprovals { get; set; } = [];
 
     /// <summary>出错时的错误摘要</summary>
     public String? Error { get; set; }

@@ -1,3 +1,5 @@
+using NewLife.AI.Agents;
+
 namespace NewLife.AI.Tools;
 
 /// <summary>工具权限档位。遵循代码强制原则，由 <see cref="IToolTierProvider.GetToolTier"/> 返回，不依赖提示词约束</summary>
@@ -27,6 +29,21 @@ public interface IToolApprovalProvider
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>审批结果</returns>
     Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default);
+}
+
+/// <summary>可选接口：支持“先记录、后审批”的延迟审批提供者。长任务在等待人工审批时先结束当前请求，审批通过后再从检查点恢复</summary>
+/// <remarks>
+/// 实现方负责持久化审批单并通知审批人，不在本次请求内等待结果。
+/// <see cref="ToolChatClient"/> 在 <c>DeferApprovals=true</c> 时调用本接口；返回 null 表示无法延迟，退回当场审批。
+/// </remarks>
+public interface IDeferredToolApprovalProvider : IToolApprovalProvider
+{
+    /// <summary>创建审批单并通知审批人，不等待审批结果</summary>
+    /// <param name="toolName">工具名称</param>
+    /// <param name="argumentsJson">参数 JSON 字符串</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>审批请求；无法延迟审批时返回 null</returns>
+    Task<ToolApprovalRequest?> CreateApprovalRequestAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default);
 }
 
 /// <summary>可选接口：支持三档权限分类的工具审批提供者。与 <see cref="IToolApprovalProvider"/> 组合使用</summary>

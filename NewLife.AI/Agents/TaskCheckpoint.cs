@@ -15,6 +15,9 @@ public class ToolApprovalRequest
     /// <summary>工具名称</summary>
     public String ToolName { get; set; } = "";
 
+    /// <summary>模型分配的工具调用编号。恢复时按此编号与 assistant(tool_calls) 配对</summary>
+    public String? ToolCallId { get; set; }
+
     /// <summary>工具参数</summary>
     public String? Arguments { get; set; }
 
@@ -46,6 +49,15 @@ public class TaskCheckpoint
 
     /// <summary>任务目标</summary>
     public String Goal { get; set; } = "";
+
+    /// <summary>智能体编号。宿主映射到自己的任务表时使用</summary>
+    public Int32 AgentId { get; set; }
+
+    /// <summary>会话编号。宿主映射到自己的会话表时使用</summary>
+    public Int64 ConversationId { get; set; }
+
+    /// <summary>最大任务轮数。用于宿主展示进度条</summary>
+    public Int32 MaxIterations { get; set; }
 
     /// <summary>系统提示词</summary>
     public String? SystemPrompt { get; set; }
