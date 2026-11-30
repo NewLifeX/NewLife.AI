@@ -218,6 +218,10 @@ public class ToolChatClientRobustnessTests
             chunk.AddToolCallDelta($"call_{i}", "ok_tool", "{}", FinishReason.ToolCalls);
             inner.EnqueueStream(chunk);
         }
+        // 满轮后移除工具声明，再做一次强制回答
+        var final = new ChatResponse { Object = "chat.completion.chunk" };
+        final.AddDelta("最终回答", null, FinishReason.Stop);
+        inner.EnqueueStream(final);
 
         using var client = new ToolChatClient(inner, provider)
         {
@@ -234,10 +238,11 @@ public class ToolChatClientRobustnessTests
             chunks.Add(chunk);
         }
 
-        // 满轮后置位（原实现静默退出不置位，与同步不一致）：3 轮流式请求、3 轮工具全部执行
+        // 满轮后置位（原实现静默退出不置位，与同步不一致）：3 轮工具请求 + 1 次强制回答
         Assert.Equal(ToolLoopStopReason.MaxIterations, client.StopReason);
-        Assert.Equal(3, inner.Requests.Count);
+        Assert.Equal(4, inner.Requests.Count);
         Assert.Equal(3, provider.Calls.Count);
+        Assert.True(inner.Requests[3].Tools == null || inner.Requests[3].Tools!.Count == 0);
     }
 
     [Fact]

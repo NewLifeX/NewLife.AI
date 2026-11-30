@@ -1,0 +1,57 @@
+using NewLife.AI.Models;
+
+namespace NewLife.AI.Tools;
+
+/// <summary>工具循环运行预算。各上限为 0 或负数时表示不限制该项</summary>
+/// <remarks>
+/// 预算是“运行级”控制，不是“单轮”控制：模型调用数、工具调用总数、运行时长分别统计。
+/// 单次调用的重复上限由 <see cref="MaxRepeatedCalls"/> 控制，达到后只拒绝本次调用，循环继续。
+/// </remarks>
+public class RunBudget
+{
+    /// <summary>模型调用次数上限。包含首次调用和最后的强制回答调用</summary>
+    public Int32 MaxModelCalls { get; set; }
+
+    /// <summary>工具调用总数上限。一次模型响应里可以有多个工具调用，按实际调用个数统计</summary>
+    public Int32 MaxToolCalls { get; set; }
+
+    /// <summary>运行时长上限。超过后不再发起新的模型或工具调用</summary>
+    public TimeSpan MaxDuration { get; set; }
+
+    /// <summary>同名同参工具调用的最大次数。默认 2；0 或负数表示不限制</summary>
+    public Int32 MaxRepeatedCalls { get; set; } = 2;
+
+    /// <summary>连续失败轮次上限。连续整轮所有工具都失败达到此数后终止；0 或负数表示不限制</summary>
+    public Int32 MaxConsecutiveErrorRounds { get; set; } = 6;
+
+    /// <summary>是否没有任何限制</summary>
+    public Boolean IsEmpty => MaxModelCalls <= 0 && MaxToolCalls <= 0 && MaxDuration <= TimeSpan.Zero && MaxRepeatedCalls <= 0 && MaxConsecutiveErrorRounds <= 0;
+}
+
+/// <summary>一次工具循环的运行结果。随响应返回，避免调用方依赖客户端实例上的可变状态</summary>
+public class ToolRunResult
+{
+    /// <summary>结束原因</summary>
+    public ToolLoopStopReason StopReason { get; set; } = ToolLoopStopReason.Completed;
+
+    /// <summary>模型调用次数</summary>
+    public Int32 ModelCalls { get; set; }
+
+    /// <summary>实际执行的工具调用次数</summary>
+    public Int32 ToolCalls { get; set; }
+
+    /// <summary>被拒绝或跳过的工具调用次数（重复、失败拦截、预算不足等）</summary>
+    public Int32 RejectedCalls { get; set; }
+
+    /// <summary>累计 Token 用量</summary>
+    public UsageDetails? Usage { get; set; }
+
+    /// <summary>总耗时</summary>
+    public TimeSpan Elapsed { get; set; }
+
+    /// <summary>各轮工具调用摘要</summary>
+    public IList<ToolCallSummary> Steps { get; set; } = [];
+
+    /// <summary>出错时的错误摘要</summary>
+    public String? Error { get; set; }
+}

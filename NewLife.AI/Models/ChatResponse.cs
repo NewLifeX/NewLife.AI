@@ -1,5 +1,6 @@
 ﻿using System.Runtime.Serialization;
 using NewLife.AI.Clients;
+using NewLife.AI.Tools;
 
 namespace NewLife.AI.Models;
 
@@ -33,6 +34,10 @@ public class ChatResponse : IChatResponse
 
     /// <summary>令牌用量统计</summary>
     public UsageDetails? Usage { get; set; }
+
+    /// <summary>工具循环运行结果。由 <c>ToolChatClient</c> 在循环结束时附加，供调用方读取终止原因、调用计数和耗时</summary>
+    [IgnoreDataMember]
+    public ToolRunResult? ToolRun { get; set; }
     #endregion
 
     #region 便捷属性
