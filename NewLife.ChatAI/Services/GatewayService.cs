@@ -330,12 +330,16 @@ public class GatewayService(UsageService usageService, ModelService modelService
     #endregion
 
     #region 协议格式化
+    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls = false)
+        => ConvertEventToChunk(evt, model, hasToolCalls, 0);
+
     /// <summary>将 ChatStreamEvent 转换为 OpenAI 兼容的 ChatResponse 流式块</summary>
     /// <param name="evt">管道事件</param>
     /// <param name="model">模型编码</param>
     /// <param name="hasToolCalls">本轮是否已发出工具调用事件；仅在 evt 未携带 finish_reason 时作为回退依据</param>
+    /// <param name="toolIndex">工具调用序号。并行调用时按编号分配，避免所有调用挤在 index=0</param>
     /// <returns>ChatResponse；不需要输出的事件返回 null</returns>
-    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls = false)
+    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls, Int32 toolIndex)
     {
         var chunk = new ChatResponse
         {
@@ -353,13 +357,13 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 chunk.AddDelta(null, evt.Content);
                 return chunk;
             case "tool_call_start":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Arguments);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Arguments, null, toolIndex);
                 return chunk;
             case "tool_call_done":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, FinishReason.ToolCalls);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, FinishReason.ToolCalls, toolIndex);
                 return chunk;
             case "tool_call_error":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls, toolIndex);
                 return chunk;
             case "message_done":
                 // 优先使用 MessageFlow 携带的真实 finish_reason（LLM 最终轮返回值），
@@ -373,6 +377,13 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 return null;
         }
     }
+
+    /// <summary>协议流式块是否需要跳过工具调用开始帧。Gemini/Ollama 的函数调用必须一次性完整下发，空参数 start 会让客户端先执行一次空调用</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="eventType">内部事件类型</param>
+    /// <returns>需要跳过时返回 true</returns>
+    internal static Boolean SkipToolCallStart(GatewayProtocol protocol, String? eventType) =>
+        eventType == "tool_call_start" && protocol is GatewayProtocol.Gemini or GatewayProtocol.Ollama or GatewayProtocol.OllamaGenerate;
 
     /// <summary>将流式块按协议格式转换为 SSE 事件字符串列表</summary>
     /// <param name="chunk">内部统一流式块</param>
@@ -655,9 +666,11 @@ public class GatewayService(UsageService usageService, ModelService modelService
         if (msg == null) return null;
 
         var created = FormatOllamaTime(chunk.Created > DateTimeOffset.MinValue ? chunk.Created : DateTimeOffset.UtcNow);
+        var delta = msg.Delta;
 
-        // 结束帧：message_done 事件携带 finish_reason
-        if (msg.FinishReason != null)
+        // 结束帧：message_done 事件携带 finish_reason 且没有工具调用增量。
+        // 工具调用块同样带 finish_reason，但必须先输出 message.tool_calls（done=false），否则客户端永远收不到工具参数
+        if (msg.FinishReason != null && delta?.ToolCalls is not { Count: > 0 })
         {
             var frame = new Dictionary<String, Object?>
             {
@@ -674,7 +687,6 @@ public class GatewayService(UsageService usageService, ModelService modelService
             return JsonSerializer.Serialize(frame, SnakeCaseOptions);
         }
 
-        var delta = msg.Delta;
         if (delta == null) return null;
 
         // 内容帧：generate 风格 response / thinking 为顶级字段
@@ -953,9 +965,10 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 conversation.ModelName = config.Name;
             }
 
-            // 工具循环的后续请求会原样带上同一条用户消息；已有相同内容时不再重复插入
+            // 客户端工具循环会把同一用户消息连同 assistant/tool 历史再次发来，此时不再重复插入用户消息；
+            // 用户消息若位于请求末尾（真实新消息），即使内容与上一条相同也必须插入，避免把"再说一次/继续"吞掉
             var appendUser = true;
-            if (!isNew)
+            if (!isNew && request.Messages is { Count: > 0 } requestMessages && !ReferenceEquals(requestMessages[^1], lastUserMsg))
             {
                 var recent = DbChatMessage.FindAllByConversationIdDesc(conversation.Id, 20);
                 var lastUser = recent.FirstOrDefault(m => "user".Equals(m.Role, StringComparison.OrdinalIgnoreCase));

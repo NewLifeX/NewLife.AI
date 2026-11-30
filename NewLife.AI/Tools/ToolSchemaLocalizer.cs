@@ -1,4 +1,5 @@
 ﻿using System.Collections;
+using NewLife.AI.Clients;
 using NewLife.AI.Models;
 
 namespace NewLife.AI.Tools;
@@ -89,6 +90,8 @@ public static class ToolSchemaLocalizer
     /// <returns>翻译后的节点；没有变化时返回原对象</returns>
     private static Object? LocalizeSchema(Object? value)
     {
+        // 网关/System.Text.Json 入站的工具参数可能是 JsonElement，先归一化才能遍历与回写
+        value = JsonValueHelper.Normalize(value);
         if (value is IDictionary<String, Object?> dic) return LocalizeDictionary(dic);
         if (value is IDictionary table) return LocalizeDictionary(table);
         if (value is IList<Object?> list) return LocalizeList(list);

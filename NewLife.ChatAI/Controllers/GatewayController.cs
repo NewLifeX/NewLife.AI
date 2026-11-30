@@ -12,6 +12,7 @@ using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Filters;
 using NewLife.ChatAI.Models;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Controllers;
 
@@ -116,6 +117,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="model">模型编码</param>
     /// <returns>模型对象；不存在或无权访问时返回对应错误</returns>
     [HttpGet("v1/models/{model}")]
+    [HttpGet("v1/models/{*model}")]
     public IActionResult GetModel(String model)
     {
         var authKey = GetAuthKey();
@@ -595,6 +597,13 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     ResponseFormat = body.TryGetValue("response_format", out var rfObj) ? rfObj?.ToString() : null,
                     User = body.TryGetValue("user", out var userObj) ? userObj?.ToString() : null,
                     NegativePrompt = body.TryGetValue("negative_prompt", out var npObj) ? npObj?.ToString() : null,
+                    Background = body.TryGetValue("background", out var bgObj) ? bgObj?.ToString() : null,
+                    Moderation = body.TryGetValue("moderation", out var mdObj) ? mdObj?.ToString() : null,
+                    OutputFormat = body.TryGetValue("output_format", out var ofObj) ? ofObj?.ToString() : null,
+                    OutputCompression = body.TryGetValue("output_compression", out var ocObj) ? ocObj?.ToInt() : null,
+                    SafetyFilterLevel = body.TryGetValue("safety_filter_level", out var sfObj) ? sfObj?.ToString() : null,
+                    PersonGeneration = body.TryGetValue("person_generation", out var pgObj) ? pgObj?.ToString() : null,
+                    Seed = body.TryGetValue("seed", out var sdObj) ? sdObj?.ToInt() : null,
                 };
                 var response = await nativeClient.TextToImageAsync(imageRequest, cancellationToken).ConfigureAwait(false);
                 return Ok(NormalizeImageGenerationResponse(response, prompt!));
@@ -625,6 +634,23 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         }
     }
 
+    /// <summary>解析 JSON 文本为对象；非法 JSON 原样返回，交给上游返回可读错误而不是网关 500</summary>
+    /// <param name="text">JSON 文本</param>
+    /// <returns>解析后的对象；空文本返回 null</returns>
+    private static Object? DecodeJsonOrText(String? text)
+    {
+        if (text.IsNullOrEmpty()) return null;
+
+        try
+        {
+            return (Object?)JsonParser.Decode(text) ?? text;
+        }
+        catch
+        {
+            return text;
+        }
+    }
+
     /// <summary>将图像生成响应规范化为 OpenAI /v1/images/generations 结构</summary>
     /// <param name="response">各服务商图像响应</param>
     /// <param name="prompt">原始提示词</param>
@@ -635,11 +661,16 @@ public class GatewayController(GatewayService gatewayService, ModelService model
             ? new DateTimeOffset(response.Created.ToUniversalTime()).ToUnixTimeSeconds()
             : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        var data = response?.Data?.Select(item => new Dictionary<String, Object?>
+        var data = response?.Data?.Select(item =>
         {
-            ["url"] = item.Url,
-            ["b64_json"] = item.B64Json,
-            ["revised_prompt"] = item.RevisedPrompt ?? prompt,
+            var dic = new Dictionary<String, Object?>
+            {
+                ["url"] = item.Url,
+                ["b64_json"] = item.B64Json,
+                ["revised_prompt"] = item.RevisedPrompt ?? prompt,
+            };
+            if (!item.RaiFilteredReason.IsNullOrEmpty()) dic["rai_filtered_reason"] = item.RaiFilteredReason;
+            return dic;
         }).ToList();
 
         if (data == null || data.Count == 0)
@@ -907,6 +938,8 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 ResponseFormat = form["response_format"].FirstOrDefault(),
                 Temperature = Double.TryParse(form["temperature"].FirstOrDefault(), out var t) ? t : null,
                 TimestampGranularities = granularities.Count > 0 ? granularities.ToArray() : null,
+                ChunkingStrategy = DecodeJsonOrText(form["chunking_strategy"].FirstOrDefault()),
+                Include = form["include[]"].Count > 0 ? form["include[]"].ToArray() : form["include"].Count > 0 ? form["include"].ToArray() : null,
             };
             var resp = await tc.TranscribeAsync(req, cancellationToken).ConfigureAwait(false);
 
@@ -1178,6 +1211,10 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 UsageDetails? lastUsage = null;
                 // 记录本轮是否发出过工具调用事件，供 ConvertEventToChunk 决定 message_done 是否输出 finish_reason
                 var hasToolCalls = false;
+                // 最终轮真实 finish_reason，供 Anthropic 编码器输出正确的 stop_reason
+                String? lastFinishReason = null;
+                // 并行工具调用的 OpenAI index：按首次出现顺序分配，避免多个调用挤在 index=0
+                var toolIndexes = new Dictionary<String, Int32>(StringComparer.Ordinal);
                 await foreach (var ev in gatewayMessageFlow.StreamGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false))
                 {
                     if (enableRecording)
@@ -1188,6 +1225,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                             thinkingBuilder!.Append(ev.Content);
                     }
                     if (ev.Usage != null) lastUsage = ev.Usage;
+                    if (ev.Type == "message_done" && !ev.FinishReason.IsNullOrEmpty()) lastFinishReason = ev.FinishReason;
 
                     if (ev.Type == "tool_call_start" || ev.Type == "tool_call_done" || ev.Type == "tool_call_error")
                         hasToolCalls = true;
@@ -1204,11 +1242,21 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     }
                     else
                     {
-                        var chunk = GatewayService.ConvertEventToChunk(ev, request.Model ?? config.Code, hasToolCalls);
-                        if (chunk != null)
+                        // Gemini/Ollama 的工具调用必须一次性完整下发，跳过空参数 start，只输出带完整参数的 done
+                        if (!GatewayService.SkipToolCallStart(protocol, ev.Type))
                         {
-                            chunk.Id ??= responseId;
-                            await WriteStreamChunkAsync(chunk, protocol, includeUsage, cancellationToken).ConfigureAwait(false);
+                            var toolIndex = 0;
+                            if (!ev.ToolCallId.IsNullOrEmpty() && !toolIndexes.TryGetValue(ev.ToolCallId!, out toolIndex))
+                            {
+                                toolIndex = toolIndexes.Count;
+                                toolIndexes[ev.ToolCallId!] = toolIndex;
+                            }
+                            var chunk = GatewayService.ConvertEventToChunk(ev, request.Model ?? config.Code, hasToolCalls, toolIndex);
+                            if (chunk != null)
+                            {
+                                chunk.Id ??= responseId;
+                                await WriteStreamChunkAsync(chunk, protocol, includeUsage, cancellationToken).ConfigureAwait(false);
+                            }
                         }
                     }
                 }
@@ -1221,7 +1269,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 }
                 else if (anthropicEncoder != null)
                 {
-                    foreach (var sseEvent in anthropicEncoder.Complete(hasToolCalls ? "tool_calls" : null, lastUsage))
+                    foreach (var sseEvent in anthropicEncoder.Complete(lastFinishReason ?? (hasToolCalls ? "tool_calls" : null), lastUsage))
                         await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
                 }
                 else

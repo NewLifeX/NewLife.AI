@@ -424,7 +424,7 @@ public class OllamaChatMessage
         var msg = new ChatMessage
         {
             Role = Role ?? "assistant",
-            Content = Content,
+            Content = JsonValueHelper.Normalize(Content),
             // Ollama 原生思考字段为 thinking（与兼容模式的 reasoning 不同）
             ReasoningContent = Thinking,
         };
@@ -446,9 +446,16 @@ public class OllamaChatMessage
                     call.Function = new FunctionCall
                     {
                         Name = tc.Function.Name ?? "",
-                        Arguments = argsRaw is String s ? s
-                            : argsRaw is IDictionary<String, Object> argsDic ? argsDic.ToJson()
-                            : "{}",
+                        Arguments = argsRaw switch
+                        {
+                            null => "{}",
+                            String s => s,
+                            _ => JsonValueHelper.Normalize(argsRaw) switch
+                            {
+                                String json => json,
+                                var value => value?.ToJson() ?? "{}",
+                            },
+                        },
                     };
                 }
 

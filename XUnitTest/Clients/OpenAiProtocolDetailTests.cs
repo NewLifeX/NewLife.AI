@@ -242,7 +242,7 @@ public class OpenAiProtocolDetailTests
             Created = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             Data =
             [
-                new ImageData { Url = "https://x/1.png", RevisedPrompt = "revised" },
+                new ImageData { Url = "https://x/1.png", RevisedPrompt = "revised", RaiFilteredReason = "blocked" },
                 new ImageData { B64Json = "AAA", RevisedPrompt = "revised2" },
             ],
         };
@@ -257,6 +257,7 @@ public class OpenAiProtocolDetailTests
         var first = Assert.IsAssignableFrom<IDictionary<String, Object>>(data[0]);
         Assert.Equal("https://x/1.png", first["url"] as String);
         Assert.Equal("revised", first["revised_prompt"] as String);
+        Assert.Equal("blocked", first["rai_filtered_reason"] as String);
     }
     #endregion
 

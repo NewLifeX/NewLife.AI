@@ -59,6 +59,17 @@ public class GatewayProtocolEnvelopeTests
     }
 
     [Fact]
+    [DisplayName("Gemini与Ollama流式跳过空参数工具开始帧")]
+    public void SkipToolCallStart_NonDeltaProtocols()
+    {
+        Assert.True(GatewayService.SkipToolCallStart(GatewayProtocol.Gemini, "tool_call_start"));
+        Assert.True(GatewayService.SkipToolCallStart(GatewayProtocol.Ollama, "tool_call_start"));
+        Assert.False(GatewayService.SkipToolCallStart(GatewayProtocol.OpenAI, "tool_call_start"));
+        Assert.False(GatewayService.SkipToolCallStart(GatewayProtocol.Anthropic, "tool_call_start"));
+        Assert.False(GatewayService.SkipToolCallStart(GatewayProtocol.Gemini, "tool_call_done"));
+    }
+
+    [Fact]
     [DisplayName("Ollama错误信封_error为字符串")]
     public void FormatError_Ollama_HasStringError()
     {

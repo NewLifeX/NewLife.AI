@@ -154,6 +154,7 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="request">原始请求</param>
     internal MessageFlowContext CreateGatewayFlowContext(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request)
     {
+        var options = request as ChatOptions;
         var flow = new MessageFlowContext
         {
             ContextMessages = messages,
@@ -172,7 +173,25 @@ public class MessageFlowForGateway : MessageFlow
             {
                 MaxTokens = request?.MaxTokens > 0 ? request!.MaxTokens : null,
                 Temperature = request?.Temperature,
+                TopP = options?.TopP,
+                TopK = options?.TopK,
+                Stop = options?.Stop,
+                PresencePenalty = options?.PresencePenalty,
+                FrequencyPenalty = options?.FrequencyPenalty,
+                Seed = options?.Seed,
                 ResponseFormat = request?.ResponseFormat,
+                ParallelToolCalls = options?.ParallelToolCalls,
+                ReasoningEffort = options?.ReasoningEffort,
+                // 高级透传参数：网关不解释这些字段，原样交给上游服务商
+                LogitBias = options?.LogitBias,
+                ServiceTier = options?.ServiceTier,
+                Store = options?.Store,
+                Metadata = options?.Metadata,
+                PromptCacheKey = options?.PromptCacheKey,
+                SafetyIdentifier = options?.SafetyIdentifier,
+                Verbosity = options?.Verbosity,
+                Prediction = options?.Prediction,
+                WebSearchOptions = options?.WebSearchOptions,
                 Model = modelConfig.GetEffectiveModelCode(),
                 EnableThinking = request?.EnableThinking switch
                 {

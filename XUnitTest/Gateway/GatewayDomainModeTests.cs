@@ -75,6 +75,60 @@ public class GatewayDomainModeTests
     }
 
     [Fact]
+    [DisplayName("请求采样与高级参数透传到上游")]
+    public void CreateFlowContext_CopiesSamplingAndAdvancedOptions()
+    {
+        var request = new ChatRequest
+        {
+            Model = "unit-test-model",
+            MaxTokens = 123,
+            Temperature = 0.5,
+            TopP = 0.8,
+            TopK = 40,
+            Stop = ["END"],
+            PresencePenalty = 0.1,
+            FrequencyPenalty = 0.2,
+            Seed = 7,
+            ParallelToolCalls = false,
+            ReasoningEffort = "high",
+            ResponseFormat = new Dictionary<String, Object> { ["type"] = "json_object" },
+            LogitBias = new Dictionary<String, Int32> { ["1"] = 2 },
+            ServiceTier = "priority",
+            Store = true,
+            Metadata = new Dictionary<String, String> { ["k"] = "v" },
+            PromptCacheKey = "cache-key",
+            SafetyIdentifier = "safe-id",
+            Verbosity = "low",
+            Prediction = new Dictionary<String, Object> { ["type"] = "content" },
+            WebSearchOptions = new Dictionary<String, Object> { ["search_context_size"] = "high" },
+        };
+
+        var flow = NewFlow(enableUserIsolation: false).CreateGatewayFlowContext([], NewModel(), 1, 0, request);
+        var options = flow.Options;
+
+        Assert.Equal(123, options.MaxTokens);
+        Assert.Equal(0.5, options.Temperature);
+        Assert.Equal(0.8, options.TopP);
+        Assert.Equal(40, options.TopK);
+        Assert.Equal(new[] { "END" }, options.Stop);
+        Assert.Equal(0.1, options.PresencePenalty);
+        Assert.Equal(0.2, options.FrequencyPenalty);
+        Assert.Equal(7, options.Seed);
+        Assert.False(options.ParallelToolCalls);
+        Assert.Equal("high", options.ReasoningEffort);
+        Assert.Equal("json_object", Assert.IsAssignableFrom<IDictionary<String, Object>>(options.ResponseFormat)["type"]);
+        Assert.Equal(2, options.LogitBias!["1"]);
+        Assert.Equal("priority", options.ServiceTier);
+        Assert.True(options.Store);
+        Assert.Equal("v", options.Metadata!["k"]);
+        Assert.Equal("cache-key", options.PromptCacheKey);
+        Assert.Equal("safe-id", options.SafetyIdentifier);
+        Assert.Equal("low", options.Verbosity);
+        Assert.Equal("content", Assert.IsAssignableFrom<IDictionary<String, Object>>(options.Prediction)["type"]);
+        Assert.Equal("high", Assert.IsAssignableFrom<IDictionary<String, Object>>(options.WebSearchOptions)["search_context_size"]);
+    }
+
+    [Fact]
     [DisplayName("网关非流式响应—思考内容写入 reasoning_content 而非 role")]
     public async Task CompletionGatewayAsync_WritesThinkingToReasoningContent()
     {

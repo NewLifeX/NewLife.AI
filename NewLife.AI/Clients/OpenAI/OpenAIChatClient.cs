@@ -87,6 +87,7 @@ public partial class OpenAIChatClient : OpenAIClientBase,
                     Url = d["url"] as String,
                     B64Json = d["b64_json"] as String,
                     RevisedPrompt = d["revised_prompt"] as String,
+                    RaiFilteredReason = d["rai_filtered_reason"] as String,
                 });
             }
             resp.Data = [.. items];

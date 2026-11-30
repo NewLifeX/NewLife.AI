@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife;
@@ -107,6 +108,24 @@ public class ToolSchemaLocalizerTests
         }
 
         public void Dispose() { }
+    }
+
+    [Fact]
+    [DisplayName("JsonElement参数Schema归一化后仍能翻译")]
+    public void Localize_JsonElementParameters()
+    {
+        using var scope = UseTestLanguage();
+        var tool = CreateTool();
+        tool.Function!.Parameters = JsonSerializer.Deserialize<JsonElement>("""
+            {"type":"object","properties":{"mode":{"type":"string","description":"Form mode: add or edit"}}}
+            """);
+
+        var localized = ToolSchemaLocalizer.Localize(tool);
+        var schema = Assert.IsAssignableFrom<IDictionary<String, Object?>>(localized.Function!.Parameters);
+        var properties = Assert.IsAssignableFrom<IDictionary<String, Object?>>(schema["properties"]);
+        var mode = Assert.IsAssignableFrom<IDictionary<String, Object?>>(properties["mode"]);
+
+        Assert.Equal(ParamTextZh, mode["description"]);
     }
 
     [Fact]

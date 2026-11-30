@@ -151,6 +151,23 @@ public class GatewayToolsRoundTripTests
     }
 
     [Fact]
+    [DisplayName("OllamaChatRequest—入站消息内容与工具参数JsonElement归一化")]
+    public void Ollama_ToChatRequest_NormalizesJsonElement()
+    {
+        var json = """
+            {"model":"qwen3.6-flash","messages":[{"role":"user","content":"你好"},{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"get_weather","arguments":{"city":"北京"}}}]}],"stream":false}
+            """;
+        var req = DeserializeOllama(json);
+
+        var result = req.ToChatRequest();
+
+        Assert.IsType<String>(result.Messages[0].Content);
+        Assert.Equal("你好", result.Messages[0].Content);
+        var call = Assert.Single(result.Messages[1].ToolCalls!);
+        Assert.Equal("""{"city":"北京"}""", call.Function!.Arguments);
+    }
+
+    [Fact]
     [DisplayName("OllamaChatRequest—ToChatRequest保留工具定义")]
     public void Ollama_ToChatRequest_PreservesTools()
     {
