@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using NewLife.Configuration;
 using XCode.Configuration;
 
@@ -7,7 +8,7 @@ namespace NewLife.ChatAI;
 
 /// <summary>AI对话系统配置（ChatAI 社区版）。继承 Config 自动加载保存到数据库参数字典表</summary>
 [DisplayName("AI对话配置")]
-public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
+public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToolRunBudgetSetting
 {
     #region 静态
     /// <summary>指向数据库参数字典表</summary>
@@ -208,6 +209,48 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting
     [Category("工具与扩展")]
     [Description("工具调用最大轮次。防止工具调用无限递归，提升此值可让 Agent 完成需要更多步骤的复杂任务，默认10")]
     public Int32 ToolMaxIterations { get; set; } = 10;
+
+    /// <summary>启用工具循环运行预算。开启后可限制模型/工具调用数、运行时长、重复调用和连续错误，默认关闭</summary>
+    [Category("工具与扩展")]
+    [Description("启用工具循环运行预算。长任务建议开启，防止无限循环和费用失控，默认关闭")]
+    public Boolean EnableToolBudget { get; set; }
+
+    /// <summary>模型调用次数上限。0表示不限制</summary>
+    [Category("工具与扩展")]
+    [Description("模型调用次数上限。0表示不限制")]
+    public Int32 ToolBudgetMaxModelCalls { get; set; }
+
+    /// <summary>工具调用总数上限。0表示不限制</summary>
+    [Category("工具与扩展")]
+    [Description("工具调用总数上限。0表示不限制")]
+    public Int32 ToolBudgetMaxToolCalls { get; set; }
+
+    /// <summary>运行时长上限（秒）。0表示不限制</summary>
+    [Category("工具与扩展")]
+    [Description("运行时长上限（秒）。0表示不限制")]
+    public Int32 ToolBudgetMaxDurationSeconds { get; set; }
+
+    /// <summary>同名同参工具最大调用次数。默认2；0表示不限制</summary>
+    [Category("工具与扩展")]
+    [Description("同名同参工具最大调用次数。默认2；0表示不限制")]
+    public Int32 ToolBudgetMaxRepeatedCalls { get; set; } = 2;
+
+    /// <summary>连续整轮工具失败的最大轮数。默认6；0表示不限制</summary>
+    [Category("工具与扩展")]
+    [Description("连续整轮工具失败的最大轮数。默认6；0表示不限制")]
+    public Int32 ToolBudgetMaxConsecutiveErrors { get; set; } = 6;
+
+    /// <summary>工具循环运行预算。未启用时返回 null</summary>
+    RunBudget? IToolRunBudgetSetting.Budget => EnableToolBudget
+        ? new RunBudget
+        {
+            MaxModelCalls = ToolBudgetMaxModelCalls,
+            MaxToolCalls = ToolBudgetMaxToolCalls,
+            MaxDuration = ToolBudgetMaxDurationSeconds > 0 ? TimeSpan.FromSeconds(ToolBudgetMaxDurationSeconds) : TimeSpan.Zero,
+            MaxRepeatedCalls = ToolBudgetMaxRepeatedCalls,
+            MaxConsecutiveErrorRounds = ToolBudgetMaxConsecutiveErrors,
+        }
+        : null;
 
     /// <summary>技能内容最大字符数。技能提示词总长度超过此值时按优先级截断，默认150000</summary>
     [Category("工具与扩展")]

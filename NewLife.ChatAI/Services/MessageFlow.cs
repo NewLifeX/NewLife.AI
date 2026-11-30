@@ -1270,12 +1270,29 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         context.FinishReason = lastFinishReason;
 
         // 上下文窗口预算触发：工具结果逐轮累积超限，中断循环并推送友好错误给前端
-        if (streamClient is ToolChatClient tcc && tcc.StopReason == ToolLoopStopReason.ContextLimit)
+        if (streamClient is ToolChatClient tcc)
         {
-            log?.Warn("Context window budget exceeded; interrupting the tool call loop");
-            var limit = model.ContextLength > 0 ? (Int64?)model.ContextLength : null;
-            yield return await BuildErrorEventAsync(context, ChatErrorHelper.ContextTooLongCode, ChatErrorHelper.BuildContextLimitMessage(limit), null, cancellationToken, ChatErrorCategory.ContextTooLong).ConfigureAwait(false);
-            yield break;
+            if (tcc.StopReason == ToolLoopStopReason.ContextLimit)
+            {
+                log?.Warn("Context window budget exceeded; interrupting the tool call loop");
+                var limit = model.ContextLength > 0 ? (Int64?)model.ContextLength : null;
+                yield return await BuildErrorEventAsync(context, ChatErrorHelper.ContextTooLongCode, ChatErrorHelper.BuildContextLimitMessage(limit), null, cancellationToken, ChatErrorCategory.ContextTooLong).ConfigureAwait(false);
+                yield break;
+            }
+
+            if (tcc.StopReason == ToolLoopStopReason.BudgetExhausted)
+            {
+                log?.Warn("Tool loop run budget exhausted");
+                yield return await BuildErrorEventAsync(context, "TOOL_BUDGET_EXHAUSTED", L.T("The run budget was exhausted before the task could finish. Narrow the task or increase the budget."), null, cancellationToken).ConfigureAwait(false);
+                yield break;
+            }
+
+            if (tcc.StopReason == ToolLoopStopReason.MaxConsecutiveErrors)
+            {
+                log?.Warn("Tool loop stopped after repeated consecutive errors");
+                yield return await BuildErrorEventAsync(context, "TOOL_CONSECUTIVE_ERRORS", L.T("Tool calls failed repeatedly; the task was stopped. Check the tool configuration or try a different approach."), null, cancellationToken).ConfigureAwait(false);
+                yield break;
+            }
         }
 
         // 仅当 LLM 返回有效 usage 时才发送 MessageDone（含 Token 统计），
