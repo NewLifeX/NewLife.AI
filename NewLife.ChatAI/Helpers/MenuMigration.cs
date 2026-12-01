@@ -69,6 +69,8 @@ public static class MenuMigration
 
             // 应用命名空间，例如 NewLife.StarChat
             var ns = areas[0].Namespace;
+            if (ns.IsNullOrEmpty()) return;
+
             var p = ns.IndexOf(".Areas.", StringComparison.OrdinalIgnoreCase);
             var appNs = p > 0 ? ns[..p] : ns;
             var areaPrefix = appNs + ".Areas.";
