@@ -177,6 +177,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
     }
 
     /// <summary>解析轻量模型配置。优先按 ChatSetting.LightweightModel 编码查找；未配置时选择优先级最高的 flash/lite/mini/small 轻量文本模型；仍未找到时依次回退到 fallbackModelId 或主模型</summary>
+    /// <remarks>服务商已停用时其模型不参与选择，与 <see cref="ResolveModelsByCode"/> 保持一致</remarks>
     /// <param name="fallbackModelId">兜底模型编号（通常为当前对话模型），0 表示使用主模型</param>
     /// <returns>模型配置，未找到返回 null</returns>
     public ModelConfig? ResolveLightweightModel(Int32 fallbackModelId = 0)
@@ -184,10 +185,12 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         if (!chatSetting.LightweightModel.IsNullOrEmpty())
         {
             var config = ModelConfig.FindByCode(chatSetting.LightweightModel);
-            if (config != null && config.Enable) return config;
+            if (config != null && config.Enable && config.ProviderInfo?.Enable == true) return config;
         }
 
-        var models = ModelConfig.FindAllEnabled().OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
+        var models = ModelConfig.FindAllEnabled()
+            .Where(e => e.ProviderInfo?.Enable == true)
+            .OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
         var lightweight = models.FirstOrDefault(e => e.IsChatModel && IsLightweightCode(e.Code, e.Name));
         if (lightweight != null) return lightweight;
 

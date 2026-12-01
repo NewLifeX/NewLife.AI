@@ -161,6 +161,50 @@ public class OpenAiChatClientStreamTests
     }
 
     [Fact]
+    [DisplayName("流式_思维链含Error字样_不误判为流式错误")]
+    public async Task Stream_ReasoningContentWithErrorWord_NotTreatedAsError()
+    {
+        // 线上实测 DeepSeek 返回过 reasoning_content="Error" 的数据块，不能因出现 "error" 字样就中断正常回复
+        var sse = String.Join("\n\n",
+        [
+            """data: {"id":"1","object":"chat.completion.chunk","created":1700000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":null,"reasoning_content":"Error"},"finish_reason":null}]}""",
+            """data: {"id":"1","object":"chat.completion.chunk","created":1700000000,"model":"deepseek-flash","choices":[{"index":0,"delta":{"content":"正常回复"},"finish_reason":null}]}""",
+            "data: [DONE]",
+        ]) + "\n\n";
+
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
+        using var client = CreateClient(handler, "deepseek-flash");
+
+        var text = "";
+        await foreach (var chunk in client.GetStreamingResponseAsync(CreateRequest("deepseek-flash")))
+            text += chunk.Text;
+
+        Assert.Equal("正常回复", text);
+    }
+
+    [Fact]
+    [DisplayName("流式_error为字符串且无choices_仍抛HttpRequestException")]
+    public async Task Stream_ErrorStringWithoutChoices_Throws()
+    {
+        // 部分服务商把 error 写成字符串（如 Ollama），无 choices 时仍应按错误处理
+        var sse = String.Join("\n",
+        [
+            """data: {"error":"model 'qwen3:8b' not found"}""",
+            "data: [DONE]",
+        ]) + "\n";
+
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
+        using var client = CreateClient(handler);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync(CreateRequest())) { }
+        });
+
+        Assert.Contains("not found", ex.Message);
+    }
+
+    [Fact]
     [DisplayName("流式_服务商返回error对象_抛HttpRequestException")]
     public async Task Stream_ErrorObject_Throws()
     {

@@ -326,16 +326,32 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
             : new ApiException(code, body);
 
     /// <summary>检测流式 data 中的服务商错误对象。OpenAI 兼容协议错误格式为 {"error":{"message":"...","code":"..."}}，命中时抛 <see cref="HttpRequestException"/> 而非静默吞掉</summary>
+    /// <remarks>
+    /// 只按 JSON 键判定，不能简单判断是否出现 "error" 字样：正文或思维链里可能出现 "Error" 值
+    /// （线上实测 DeepSeek 返回过 reasoning_content="Error" 的数据块），误判会中断正常回复。
+    /// 正常数据块必含 choices 数组，错误对象则不含，据此先做一次廉价剪枝再解析。
+    /// </remarks>
     /// <param name="data">SSE data 行内容</param>
     /// <param name="name">客户端名称，用于错误信息</param>
     protected static void EnsureNoStreamError(String data, String name)
     {
         if (data.IsNullOrEmpty() || !data.Contains("\"error\"", StringComparison.OrdinalIgnoreCase)) return;
+        if (data.Contains("\"choices\"", StringComparison.OrdinalIgnoreCase)) return;
 
         var errDic = JsonParser.Decode(data);
-        var err = errDic?["error"] as IDictionary<String, Object>;
-        var code = err?["code"] as String;
-        var message = err?["message"] as String ?? data;
+        var err = errDic?["error"];
+        if (err == null) return;
+
+        String? code = null;
+        var message = data;
+        if (err is IDictionary<String, Object> errObj)
+        {
+            code = errObj["code"] as String;
+            message = errObj["message"] as String ?? code ?? data;
+        }
+        else if (err is String errText && !errText.IsNullOrEmpty())
+            message = errText;
+
         var text = $"[{name}] 流式错误 {(code.IsNullOrEmpty() ? "" : code + " ")}{message}";
 
         // 上下文超限：升级为类型化异常，便于上层识别并转为友好提示

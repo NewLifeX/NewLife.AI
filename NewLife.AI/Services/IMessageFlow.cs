@@ -53,8 +53,7 @@ public interface IMessageFlow
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>流式事件序列</returns>
-    IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, CancellationToken cancellationToken)
-        => EditAndResendStreamAsync(messageId, newContent, userId, cancellationToken);
+    IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, CancellationToken cancellationToken);
 
     /// <summary>停止指定消息的生成</summary>
     /// <param name="messageId">消息编号</param>
