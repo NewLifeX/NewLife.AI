@@ -218,6 +218,54 @@ public class AspNetMcpServerTests
         var httpResponse = await client.SendAsync(request);
         httpResponse.EnsureSuccessStatusCode();
     }
+
+    [Fact]
+    [DisplayName("认证—自定义校验器接入动态令牌")]
+    public async Task Auth_CustomValidator_AcceptsDynamicToken()
+    {
+        using var app = await CreateHost(null, s => s.TokenValidator = (_, token) => token == "app-key-123");
+        var client = app.GetTestClient();
+
+        // 未携带令牌时保持原有开放模式
+        var noToken = await client.PostAsync("/mcp", new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 1).ToJson(false, true, true), Encoding.UTF8, "application/json"));
+        noToken.EnsureSuccessStatusCode();
+
+        // 校验器命中放行
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 2).ToJson(false, true, true), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("Authorization", "Bearer app-key-123");
+        var ok = await client.SendAsync(request);
+        ok.EnsureSuccessStatusCode();
+
+        // 未命中拒绝
+        var bad = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 3).ToJson(false, true, true), Encoding.UTF8, "application/json"),
+        };
+        bad.Headers.TryAddWithoutValidation("Authorization", "Bearer wrong-key");
+        var rejected = await client.SendAsync(bad);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+    }
+
+    [Fact]
+    [DisplayName("认证—仅配置校验器时非 Bearer 授权头返回 401")]
+    public async Task Auth_CustomValidator_NonBearerHeader_Returns401()
+    {
+        using var app = await CreateHost(null, s => s.TokenValidator = (_, token) => token == "app-key-123");
+        var client = app.GetTestClient();
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 4).ToJson(false, true, true), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.TryAddWithoutValidation("Authorization", "Basic abc");
+
+        var httpResponse = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Unauthorized, httpResponse.StatusCode);
+    }
+
     #endregion
 
     #region legacy SSE

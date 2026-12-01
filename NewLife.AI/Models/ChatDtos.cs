@@ -72,6 +72,12 @@ public record MessageDto(Int64 Id, Int64 ConversationId, String Role, String Con
     /// <summary>总Token数</summary>
     public Int32 TotalTokens { get; set; }
 
+    /// <summary>本次调用耗时（毫秒）。用于前端计算生成速度</summary>
+    public Int32 ElapsedMs { get; set; }
+
+    /// <summary>首字时间（毫秒）。流式调用从发出请求到首个可见增量的耗时；非流式为 0</summary>
+    public Int32 FirstTokenMs { get; set; }
+
     /// <summary>反馈类型。Like=1, Dislike=2, 0=无反馈</summary>
     public Int32 FeedbackType { get; set; }
 

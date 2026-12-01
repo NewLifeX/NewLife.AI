@@ -208,23 +208,23 @@ public partial class HttpConnector
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "DisplayName": _DisplayName = Convert.ToString(value); break;
-                case "BaseUrl": _BaseUrl = Convert.ToString(value); break;
-                case "AuthType": _AuthType = Convert.ToString(value); break;
-                case "AuthToken": _AuthToken = Convert.ToString(value); break;
-                case "Headers": _Headers = Convert.ToString(value); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "DisplayName": _DisplayName = value?.ToString(); break;
+                case "BaseUrl": _BaseUrl = value?.ToString(); break;
+                case "AuthType": _AuthType = value?.ToString(); break;
+                case "AuthToken": _AuthToken = value?.ToString(); break;
+                case "Headers": _Headers = value?.ToString(); break;
                 case "Timeout": _Timeout = value.ToInt(); break;
                 case "NetworkPolicy": _NetworkPolicy = value.ToBoolean(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

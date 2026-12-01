@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using NewLife.AI.Tools;
 using NewLife.Collections;
 using XCode.Membership;
@@ -35,9 +35,9 @@ public class CurrentUserTool
             if (!roleNames.IsNullOrEmpty()) sb.AppendLine($"roles: {roleNames}");
         }
 
-        if (user.DepartmentID > 0)
+        if (user.DepartmentId > 0)
         {
-            var dept = Department.FindByID(user.DepartmentID);
+            var dept = Department.FindByID(user.DepartmentId);
             if (dept != null) sb.AppendLine($"department: {dept.Name}");
         }
 

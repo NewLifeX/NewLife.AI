@@ -606,6 +606,18 @@ public class GatewayTests
     }
 
     [Fact]
+    [DisplayName("ConvertEventToChunk 并行工具调用按编号输出index")]
+    public void ConvertEventToChunk_ToolCallIndex()
+    {
+        var evt = ChatStreamEvent.ToolCallStart("call_002", "get_weather", null);
+        var chunk = GatewayService.ConvertEventToChunk(evt, "gpt-4o", false, 1);
+
+        var choice = Assert.Single(chunk!.Messages!);
+        Assert.Equal(1, Assert.Single(choice.Delta!.ToolCalls!).Index);
+        Assert.Equal("call_002", choice.Delta.ToolCalls[0].Id);
+    }
+
+    [Fact]
     [DisplayName("ConvertEventToChunk tool_call_start 参数留空不崩溃且 Delta 含工具调用")]
     public void ConvertEventToChunk_ToolCallStartNullArgs_NoCrash()
     {

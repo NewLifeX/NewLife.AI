@@ -42,6 +42,9 @@ public class GeminiRequest : IChatRequest
 
     /// <summary>安全设置列表。Gemini 原生安全设置（[{category, threshold}]），按类别阻断有害内容</summary>
     public IList<Object>? SafetySettings { get; set; }
+
+    /// <summary>工具配置。{functionCallingConfig:{mode:"AUTO"|"ANY"|"NONE",allowedFunctionNames:[]}}</summary>
+    public Object? ToolConfig { get; set; }
     #endregion
 
     #region IChatRequest 适配
@@ -242,6 +245,8 @@ public class GeminiRequest : IChatRequest
         // 分离 system 消息和普通消息
         var contents = new List<GeminiContent>();
         String? systemText = null;
+        // 工具调用编号 → 函数名：工具结果消息通常只带编号，Gemini 的 functionResponse 必须带名称
+        var toolNames = new Dictionary<String, String>(StringComparer.Ordinal);
         foreach (var msg in request.Messages)
         {
             if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
@@ -253,28 +258,85 @@ public class GeminiRequest : IChatRequest
                 continue;
             }
 
+            var isToolResult = !msg.ToolCallId.IsNullOrEmpty();
             var role = msg.Role.Equals("assistant", StringComparison.OrdinalIgnoreCase) ? "model" : "user";
             var parts = new List<GeminiPart>();
+            var thoughtSignature = msg["ThoughtSignature"] as String;
 
-            // 类型化多模态内容（Contents）优先：文本→text，图片/音频→inlineData（base64）/ fileData（外部 URL）
-            if (msg.Contents is { Count: > 0 })
+            // 思考内容随 thought=true 的文本分片回传；签名供 Gemini 3 工具轮次校验
+            if (!msg.ReasoningContent.IsNullOrEmpty())
             {
-                foreach (var item in msg.Contents)
+                parts.Add(new GeminiPart
                 {
-                    if (item is TextContent text)
-                    {
-                        if (!String.IsNullOrEmpty(text.Text))
-                            parts.Add(new GeminiPart { Text = text.Text });
-                    }
-                    else if (item is ImageContent img)
-                        parts.Add(BuildBinaryPart(img.Data, img.MediaType ?? "image/jpeg", img.Uri));
-                    else if (item is AudioContent audio)
-                        parts.Add(BuildBinaryPart(audio.Data, audio.MediaType ?? "audio/wav", audio.Uri));
-                }
+                    Text = msg.ReasoningContent,
+                    Thought = true,
+                    ThoughtSignature = thoughtSignature,
+                });
             }
-            else if (msg.Content != null)
+
+            if (isToolResult)
             {
-                parts.Add(new GeminiPart { Text = msg.Content.ToString() ?? "" });
+                // 工具结果 → functionResponse 分片（Gemini 要求 response 为对象与函数名）
+                var toolName = msg.Name;
+                if (toolName.IsNullOrEmpty() && msg.ToolCallId != null && toolNames.TryGetValue(msg.ToolCallId, out var foundName))
+                    toolName = foundName;
+
+                parts.Add(new GeminiPart
+                {
+                    FunctionResponse = new GeminiFunctionResponse
+                    {
+                        Id = msg.ToolCallId,
+                        Name = toolName ?? "tool",
+                        Response = ParseFunctionResponse(msg.Content),
+                    }
+                });
+            }
+            else
+            {
+                // 类型化多模态内容（Contents）优先：文本→text，图片/音频→inlineData（base64）/ fileData（外部 URL）
+                if (msg.Contents is { Count: > 0 })
+                {
+                    foreach (var item in msg.Contents)
+                    {
+                        if (item is TextContent text)
+                        {
+                            if (!String.IsNullOrEmpty(text.Text))
+                                parts.Add(new GeminiPart { Text = text.Text });
+                        }
+                        else if (item is ImageContent img)
+                            parts.Add(BuildBinaryPart(img.Data, img.MediaType ?? "image/jpeg", img.Uri));
+                        else if (item is AudioContent audio)
+                            parts.Add(BuildBinaryPart(audio.Data, audio.MediaType ?? "audio/wav", audio.Uri));
+                    }
+                }
+                else if (msg.Content != null)
+                {
+                    parts.Add(new GeminiPart { Text = msg.Content.ToString() ?? "" });
+                }
+
+                // assistant 工具调用 → functionCall 分片
+                if (msg.ToolCalls is { Count: > 0 })
+                {
+                    foreach (var tc in msg.ToolCalls)
+                    {
+                        if (!tc.Id.IsNullOrEmpty() && !tc.Function?.Name.IsNullOrEmpty() == true)
+                            toolNames[tc.Id] = tc.Function!.Name!;
+
+                        Object? args = null;
+                        if (tc.Function?.Arguments is { Length: > 0 } argsJson)
+                            args = (Object?)JsonParser.Decode(argsJson) ?? argsJson;
+                        parts.Add(new GeminiPart
+                        {
+                            FunctionCall = new GeminiFunctionCall
+                            {
+                                Id = tc.Id,
+                                Name = tc.Function?.Name,
+                                Args = args ?? new Dictionary<String, Object?>(),
+                            },
+                            ThoughtSignature = thoughtSignature,
+                        });
+                    }
+                }
             }
 
             contents.Add(new GeminiContent { Role = role, Parts = parts });
@@ -284,9 +346,10 @@ public class GeminiRequest : IChatRequest
         result.Contents = contents;
 
         // 生成配置
+        var n = (request as ChatOptions)?.N ?? request["N"] as Int32?;
         var hasConfig = request.Temperature != null || request.TopP != null || request.TopK != null
             || request.MaxTokens != null || request.PresencePenalty != null || request.FrequencyPenalty != null
-            || (request.Stop != null && request.Stop.Count > 0);
+            || n != null || (request.Stop != null && request.Stop.Count > 0);
         if (hasConfig)
         {
             result.GenerationConfig = new GeminiGenerationConfig
@@ -295,6 +358,7 @@ public class GeminiRequest : IChatRequest
                 TopP = request.TopP,
                 TopK = request.TopK,
                 MaxOutputTokens = request.MaxTokens,
+                CandidateCount = n,
                 StopSequences = request.Stop,
                 PresencePenalty = request.PresencePenalty,
                 FrequencyPenalty = request.FrequencyPenalty,
@@ -302,14 +366,20 @@ public class GeminiRequest : IChatRequest
         }
 
         // 思考模式：EnableThinking → generationConfig.thinkingConfig.thinkingBudget
-        // Gemini 2.5 系列：thinkingBudget>0 开启思考并设预算，0 关闭思考
-        if (request.EnableThinking != null)
+        // Gemini 2.5 系列：thinkingBudget>0 开启思考并设预算，0 关闭思考；同时请求返回思考摘要
+        if (request.EnableThinking != null || !request.ReasoningEffort.IsNullOrEmpty())
         {
             result.GenerationConfig ??= new GeminiGenerationConfig();
-            var budget = request.EnableThinking.Value
-                ? (request["ThinkingBudget"] as Int32? ?? 1024)
+            var enabled = request.EnableThinking != false;
+            var budget = enabled
+                ? (request["ThinkingBudget"] as Int32? ?? MapThinkingBudget(request.ReasoningEffort))
                 : 0;
-            result.GenerationConfig.ThinkingConfig = new GeminiThinkingConfig { ThinkingBudget = budget };
+            result.GenerationConfig.ThinkingConfig = new GeminiThinkingConfig
+            {
+                ThinkingBudget = budget,
+                ThinkingLevel = request["ThinkingLevel"] as String,
+                IncludeThoughts = enabled,
+            };
         }
 
         // 响应格式：OpenAI 风格 {type:"json_object"/"json_schema", json_schema:{...}} → Gemini responseMimeType/responseSchema
@@ -336,10 +406,11 @@ public class GeminiRequest : IChatRequest
                 if (tool.Function == null) continue;
                 var fn = new Dictionary<String, Object?> { ["name"] = tool.Function.Name };
                 if (tool.Function.Description != null) fn["description"] = tool.Function.Description;
-                if (tool.Function.Parameters != null) fn["parameters"] = tool.Function.Parameters;
+                if (tool.Function.Parameters != null) fn["parameters"] = JsonValueHelper.Normalize(tool.Function.Parameters);
                 declarations.Add(fn);
             }
             result.ToolDeclarations = [new Dictionary<String, Object> { ["functionDeclarations"] = declarations }];
+            result.ToolConfig = BuildToolConfig(request.ToolChoice);
         }
 
         // 安全设置：Gemini 原生 safetySettings（经 Items["SafetySettings"] 透传，[{category, threshold}]）
@@ -348,6 +419,136 @@ public class GeminiRequest : IChatRequest
             result.SafetySettings = safety;
 
         return result;
+    }
+
+    /// <summary>将 Gemini 生成配置中的结构化输出转换为 OpenAI response_format</summary>
+    /// <param name="config">Gemini 生成配置</param>
+    /// <returns>OpenAI 风格 response_format；未配置时返回 null</returns>
+    private static Object? BuildResponseFormat(GeminiGenerationConfig? config)
+    {
+        if (config?.ResponseMimeType.IsNullOrEmpty() != false) return null;
+
+        if (config.ResponseMimeType.EqualIgnoreCase("application/json"))
+        {
+            if (config.ResponseSchema != null)
+                return new Dictionary<String, Object?>
+                {
+                    ["type"] = "json_schema",
+                    ["json_schema"] = new Dictionary<String, Object?>
+                    {
+                        ["name"] = "response",
+                        ["schema"] = config.ResponseSchema,
+                    },
+                };
+            return new Dictionary<String, Object?> { ["type"] = "json_object" };
+        }
+
+        return null;
+    }
+
+    /// <summary>将 Gemini toolConfig 转换为 OpenAI tool_choice</summary>
+    /// <param name="toolConfig">toolConfig 对象</param>
+    /// <returns>auto/none/required 或函数对象；未配置时返回 null</returns>
+    private static Object? ParseToolConfig(Object? toolConfig)
+    {
+        if (toolConfig == null) return null;
+        var dic = toolConfig is IDictionary<String, Object?> d ? d : toolConfig.ToDictionary();
+        if (!dic.TryGetValue("functionCallingConfig", out var fcc) || fcc == null) return null;
+        var config = fcc is IDictionary<String, Object?> c ? c : fcc.ToDictionary();
+        var mode = config.TryGetValue("mode", out var m) ? m as String : null;
+
+        if (mode.EqualIgnoreCase("NONE")) return "none";
+        if (mode.EqualIgnoreCase("ANY"))
+        {
+            if (config.TryGetValue("allowedFunctionNames", out var names) && names is IList<Object> list && list.Count == 1 && list[0] is String name)
+                return new Dictionary<String, Object?>
+                {
+                    ["type"] = "function",
+                    ["function"] = new Dictionary<String, Object?> { ["name"] = name },
+                };
+            return "required";
+        }
+        return "auto";
+    }
+
+    /// <summary>构建 Gemini functionCallingConfig</summary>
+    /// <param name="toolChoice">OpenAI 风格工具选择策略</param>
+    /// <returns>toolConfig 对象；无法识别时返回 null</returns>
+    private static Object? BuildToolConfig(Object? toolChoice)
+    {
+        if (toolChoice == null) return null;
+
+        var mode = "AUTO";
+        List<String>? allowed = null;
+        if (toolChoice is String s)
+        {
+            mode = s.ToLowerInvariant() switch
+            {
+                "none" => "NONE",
+                "required" => "ANY",
+                _ => "AUTO",
+            };
+        }
+        else
+        {
+            var dic = toolChoice is IDictionary<String, Object?> d ? d : toolChoice.ToDictionary();
+            var type = dic.TryGetValue("type", out var tv) ? tv as String : null;
+            if (type.EqualIgnoreCase("function"))
+            {
+                mode = "ANY";
+                IDictionary<String, Object?>? fn = null;
+                if (dic.TryGetValue("function", out var f) && f != null)
+                    fn = f as IDictionary<String, Object?> ?? f.ToDictionary();
+                if (fn != null && fn.TryGetValue("name", out var name) && name is String fnName && fnName.Length > 0)
+                    allowed = [fnName];
+            }
+        }
+
+        var config = new Dictionary<String, Object?> { ["mode"] = mode };
+        if (allowed != null) config["allowedFunctionNames"] = allowed;
+        return new Dictionary<String, Object?> { ["functionCallingConfig"] = config };
+    }
+
+    /// <summary>将推理强度映射为 Gemini 思考预算</summary>
+    /// <param name="effort">推理强度 low/medium/high/max</param>
+    /// <returns>思考预算 Token 数</returns>
+    private static Int32 MapThinkingBudget(String? effort) => effort?.ToLowerInvariant() switch
+    {
+        "minimal" => 512,
+        "low" => 1024,
+        "medium" => 4096,
+        "high" => 8192,
+        "xhigh" or "max" => 16384,
+        _ => 1024,
+    };
+
+    /// <summary>将工具结果内容转换为 Gemini functionResponse.response 对象</summary>
+    /// <param name="content">工具结果内容，字符串或对象</param>
+    /// <returns>JSON 对象</returns>
+    private static Object ParseFunctionResponse(Object? content)
+    {
+        if (content == null) return new Dictionary<String, Object?> { ["result"] = "" };
+        if (content is IDictionary<String, Object?> dic) return dic;
+
+        // 工具结果可能是内容分片数组（Responses/Anthropic 多模态工具结果），提取文本后再包装
+        if (content is System.Collections.IEnumerable items && content is not String)
+        {
+            var texts = new List<String>();
+            foreach (var item in items)
+            {
+                if (item is String textValue) texts.Add(textValue);
+                else if (item is TextContent textContent) texts.Add(textContent.Text ?? "");
+                else if (item is IDictionary<String, Object?> part && part.TryGetValue("text", out var value) && value is String partText) texts.Add(partText);
+                else if (item != null) texts.Add(item.ToString() ?? "");
+            }
+            return new Dictionary<String, Object?> { ["result"] = String.Join("\n", texts) };
+        }
+
+        var text = content.ToString() ?? "";
+        if (text.TrimStart().StartsWith("{") && JsonParser.Decode(text) is { } parsed)
+            return parsed;
+
+        return new Dictionary<String, Object?> { ["result"] = text };
     }
 
     /// <summary>构建 Gemini 二进制内容分片。优先 base64 数据；data URI 解析为 inlineData；其余 URL 用 fileData 尽力转换</summary>
@@ -431,11 +632,101 @@ public class GeminiRequest : IChatRequest
         }
 
         // Gemini 角色 "model" → OpenAI "assistant"
+        // 工具调用编号 → 名称映射：functionResponse 只需编号，而统一消息需要名称，历史里可能未带 Name
+        var toolNames = new Dictionary<String, String>(StringComparer.Ordinal);
         foreach (var content in Contents)
         {
             var role = content.Role == "model" ? "assistant" : (content.Role ?? "user");
-            var text = String.Join("", content.Parts.Select(p => p.Text ?? ""));
-            messages.Add(new ChatMessage { Role = role, Content = text });
+            var message = new ChatMessage { Role = role };
+            var textParts = new List<String>();
+            var reasoningParts = new List<String>();
+            var contents = new List<AIContent>();
+            List<ToolCall>? toolCalls = null;
+            String? toolCallId = null;
+            String? toolName = null;
+            Object? toolResult = null;
+            String? thoughtSignature = null;
+
+            foreach (var part in content.Parts)
+            {
+                if (part.FunctionCall != null)
+                {
+                    toolCalls ??= [];
+                    var callId = part.FunctionCall.Id ?? $"call_{toolCalls.Count}";
+                    var callName = part.FunctionCall.Name ?? "";
+                    if (!callId.IsNullOrEmpty() && !callName.IsNullOrEmpty()) toolNames[callId] = callName;
+
+                    var args = JsonValueHelper.Normalize(part.FunctionCall.Args);
+                    toolCalls.Add(new ToolCall
+                    {
+                        Id = callId,
+                        Type = "function",
+                        Function = new FunctionCall
+                        {
+                            Name = callName,
+                            Arguments = args switch
+                            {
+                                null => "{}",
+                                String argsText => argsText,
+                                _ => args.ToJson(),
+                            },
+                        },
+                    });
+                    if (!part.ThoughtSignature.IsNullOrEmpty()) thoughtSignature = part.ThoughtSignature;
+                }
+                else if (part.FunctionResponse != null)
+                {
+                    toolCallId = part.FunctionResponse.Id;
+                    toolName = part.FunctionResponse.Name;
+                    if (toolName.IsNullOrEmpty() && toolCallId != null && toolNames.TryGetValue(toolCallId, out var foundName))
+                        toolName = foundName;
+                    toolResult = JsonValueHelper.Normalize(part.FunctionResponse.Response);
+                }
+                else if (part.Text != null)
+                {
+                    if (part.Thought == true)
+                        reasoningParts.Add(part.Text);
+                    else
+                        textParts.Add(part.Text);
+                    if (!part.ThoughtSignature.IsNullOrEmpty()) thoughtSignature = part.ThoughtSignature;
+                }
+                else if (part.InlineData != null)
+                {
+                    var data = part.InlineData.Data != null ? Convert.FromBase64String(part.InlineData.Data) : null;
+                    var mime = part.InlineData.MimeType ?? "application/octet-stream";
+                    if (mime.StartsWith("image/"))
+                        contents.Add(new ImageContent { Data = data, MediaType = mime });
+                    else if (mime.StartsWith("audio/"))
+                        contents.Add(new AudioContent { Data = data, MediaType = mime });
+                    else if (data != null)
+                        contents.Add(new DataContent(data, mime));
+                }
+                else if (part.FileData != null)
+                {
+                    contents.Add(new ImageContent { Uri = part.FileData.FileUri, MediaType = "image/jpeg" });
+                }
+            }
+
+            if (toolCallId != null)
+            {
+                message.Role = "tool";
+                message.ToolCallId = toolCallId;
+                message.Name = toolName;
+                message.Content = toolResult is String resultText ? resultText : toolResult?.ToJson() ?? "";
+            }
+            else
+            {
+                var text = String.Join("", textParts);
+                if (text.Length > 0) message.Content = text;
+                if (contents.Count > 0) message.Contents = contents;
+            }
+
+            var reasoning = String.Join("", reasoningParts);
+            if (reasoning.Length > 0) message.ReasoningContent = reasoning;
+            if (!thoughtSignature.IsNullOrEmpty()) message["ThoughtSignature"] = thoughtSignature;
+            if (toolCalls != null) message.ToolCalls = toolCalls;
+
+            messages.Add(message);
         }
 
         return new ChatRequest
@@ -448,11 +739,14 @@ public class GeminiRequest : IChatRequest
             TopK = GenerationConfig?.TopK,
             Stream = Stream,
             Stop = GenerationConfig?.StopSequences,
-            PresencePenalty = PresencePenalty,
-            FrequencyPenalty = FrequencyPenalty,
-            EnableThinking = EnableThinking,
-            ResponseFormat = ResponseFormat,
-            ToolChoice = ToolChoice,
+            PresencePenalty = GenerationConfig?.PresencePenalty ?? PresencePenalty,
+            FrequencyPenalty = GenerationConfig?.FrequencyPenalty ?? FrequencyPenalty,
+            Seed = GenerationConfig?.Seed ?? Seed,
+            EnableThinking = GenerationConfig?.ThinkingConfig == null
+                ? EnableThinking
+                : GenerationConfig.ThinkingConfig.ThinkingBudget is > 0 || GenerationConfig.ThinkingConfig.IncludeThoughts == true,
+            ResponseFormat = BuildResponseFormat(GenerationConfig) ?? JsonValueHelper.Normalize(ResponseFormat),
+            ToolChoice = ParseToolConfig(JsonValueHelper.Normalize(ToolConfig)) ?? JsonValueHelper.Normalize(ToolChoice),
             ParallelToolCalls = ParallelToolCalls,
             Tools = ((IChatRequest)this).Tools,
             User = User,
@@ -485,6 +779,31 @@ public class GeminiPart
 
     /// <summary>文件引用（外部存储）。对应协议 fileData 字段</summary>
     public GeminiFileData? FileData { get; set; }
+
+    /// <summary>是否为思考内容。Gemini 2.5+ 的 thought 文本分片</summary>
+    public Boolean? Thought { get; set; }
+
+    /// <summary>思考签名。Gemini 3 函数调用轮次需原样回传</summary>
+    public String? ThoughtSignature { get; set; }
+
+    /// <summary>函数调用。assistant/model 轮次发起的工具调用</summary>
+    public GeminiFunctionCall? FunctionCall { get; set; }
+
+    /// <summary>函数结果。tool/user 轮次回传的工具执行结果</summary>
+    public GeminiFunctionResponse? FunctionResponse { get; set; }
+}
+
+/// <summary>Gemini 函数结果</summary>
+public class GeminiFunctionResponse
+{
+    /// <summary>调用编号。Gemini 3 支持，与 functionCall.id 对应</summary>
+    public String? Id { get; set; }
+
+    /// <summary>函数名称</summary>
+    public String? Name { get; set; }
+
+    /// <summary>执行结果。对象结构，Gemini 要求 response 为对象</summary>
+    public Object? Response { get; set; }
 }
 
 /// <summary>Gemini 内联数据。用于图片/音频等二进制内容，对应协议 inlineData 字段</summary>
@@ -510,6 +829,9 @@ public class GeminiGenerationConfig
     /// <summary>最大输出令牌数。对应 OpenAI 的 max_tokens</summary>
     public Int32? MaxOutputTokens { get; set; }
 
+    /// <summary>候选回复数量。对应 OpenAI 的 n</summary>
+    public Int32? CandidateCount { get; set; }
+
     /// <summary>温度</summary>
     public Double? Temperature { get; set; }
 
@@ -534,6 +856,9 @@ public class GeminiGenerationConfig
     /// <summary>响应 Schema。配合 <see cref="ResponseMimeType"/> 使用，定义 JSON 输出结构</summary>
     public Object? ResponseSchema { get; set; }
 
+    /// <summary>响应 JSON Schema。Gemini 新版本字段，与 responseSchema 二选一</summary>
+    public Object? ResponseJsonSchema { get; set; }
+
     /// <summary>思考配置。thinkingBudget 大于 0 时开启思考并设预算，0 时关闭</summary>
     public GeminiThinkingConfig? ThinkingConfig { get; set; }
 
@@ -546,4 +871,10 @@ public class GeminiThinkingConfig
 {
     /// <summary>思考预算（Token 数）。0 表示关闭思考</summary>
     public Int32? ThinkingBudget { get; set; }
+
+    /// <summary>思考等级。Gemini 3 支持 low/high，与 thinkingBudget 二选一</summary>
+    public String? ThinkingLevel { get; set; }
+
+    /// <summary>是否返回思考内容。true 时响应包含 thought=true 的文本分片</summary>
+    public Boolean? IncludeThoughts { get; set; }
 }

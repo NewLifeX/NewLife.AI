@@ -8,6 +8,7 @@ using NewLife;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
+using NewLife.ChatAI.Services;
 using Xunit;
 
 namespace XUnitTest.Tools;
@@ -183,12 +184,35 @@ public class ToolChatClientContextGuardTests
         // 工具结果（3000 中文字 ≈ 3000 tokens）累积后超限，CheckContextLimit 截断结果内容到预算内，循环继续而非中断
         var request = CreateRequest(300);
 
+        // 截断事实写进共享上下文，供请求快照落库
+        var context = new MessageFlowContext();
+        request["IChatContext"] = context;
+
         var response = await nativeClient.GetResponseAsync(request, default);
         var content = response.Messages?.FirstOrDefault()?.Message?.Content as String;
 
         Assert.Equal("已完成", content);
         Assert.NotEqual(ToolLoopStopReason.ContextLimit, nativeClient.StopReason);
         Assert.Equal(2, innerClient.CallCount);
+        Assert.True(context[ChatContextKeys.HardTruncated] is true);
+    }
+
+    [Fact]
+    [DisplayName("预算中断时在请求上下文标记提前截断")]
+    public async Task ToolChatClient_ContextLimit_Abort_MarksEarlyTruncated()
+    {
+        var innerClient = new ToolCallThenReplyCountingClient("big_result", "{}", "已完成");
+        var nativeClient = new ToolChatClient(innerClient, new BigResultToolProvider());
+
+        var context = new MessageFlowContext();
+        var request = CreateRequest(5);
+        request["IChatContext"] = context;
+
+        await Assert.ThrowsAsync<ContextLengthExceededException>(
+            async () => await nativeClient.GetResponseAsync(request, default));
+
+        Assert.True(context[ChatContextKeys.EarlyTruncated] is true);
+        Assert.Null(context[ChatContextKeys.HardTruncated]);
     }
 
     [Fact]

@@ -20,6 +20,7 @@ public interface ISpeechClient
     /// <summary>流式语音合成。以异步枚举方式逐段返回音频字节流，支持边生成边播放</summary>
     /// <remarks>
     /// OpenAI Realtime 模型通过 WebSocket（wss://api.openai.com/v1/realtime）逐帧返回 base64 PCM16 24kHz；
+    /// 其余 OpenAI 兼容模型通过 /v1/audio/speech 的 SSE 事件流返回 base64 音频分片；
     /// DashScope CosyVoice 通过 WebSocket（wss://dashscope.aliyuncs.com/api-ws/v1/inference）实现流式合成。
     /// 其余服务商暂未实现，抛出 <see cref="NotSupportedException"/>。
     /// 是否支持可通过客户端的 SupportsSpeechStreaming 判断。

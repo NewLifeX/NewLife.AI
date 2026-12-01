@@ -8,6 +8,18 @@ public class ModelListResponse
 
     /// <summary>模型信息数组</summary>
     public ModelInfo[]? Data { get; set; }
+
+    /// <summary>是否还有下一页（Anthropic 等分页接口返回）</summary>
+    public Boolean HasMore { get; set; }
+
+    /// <summary>本页第一条模型编号</summary>
+    public String? FirstId { get; set; }
+
+    /// <summary>本页最后一条模型编号，作为下一页 after_id</summary>
+    public String? LastId { get; set; }
+
+    /// <summary>下一页令牌（Gemini 等分页接口返回）</summary>
+    public String? NextPageToken { get; set; }
 }
 
 /// <summary>中性模型信息。表示服务商模型列表中的单个模型条目</summary>

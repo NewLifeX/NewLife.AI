@@ -31,6 +31,10 @@ public class MessageFlowForGateway : MessageFlow
     /// <summary>知识检索能力键。GatewayController 按 AppKey.EnableKnowledge 注入</summary>
     public const String EnableKnowledgeItemKey = "__GatewayEnableKnowledge";
 
+    /// <summary>会话用户名键。GatewayController 解析真实用户后注入，供网关会话记录使用；
+    /// 缺省时回退 AppKey.UserName，避免把密钥名称写成用户名</summary>
+    public const String ConversationUserNameItemKey = "__GatewayConversationUserName";
+
     /// <summary>检查上下文中的网关能力开关是否启用。键缺失（Web/渠道请求，或社区版网关）时默认启用，保证既有行为不变</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="key">能力键，取 EnableXxxItemKey 常量</param>
@@ -150,6 +154,7 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="request">原始请求</param>
     internal MessageFlowContext CreateGatewayFlowContext(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request)
     {
+        var options = request as ChatOptions;
         var flow = new MessageFlowContext
         {
             ContextMessages = messages,
@@ -168,7 +173,25 @@ public class MessageFlowForGateway : MessageFlow
             {
                 MaxTokens = request?.MaxTokens > 0 ? request!.MaxTokens : null,
                 Temperature = request?.Temperature,
+                TopP = options?.TopP,
+                TopK = options?.TopK,
+                Stop = options?.Stop,
+                PresencePenalty = options?.PresencePenalty,
+                FrequencyPenalty = options?.FrequencyPenalty,
+                Seed = options?.Seed,
                 ResponseFormat = request?.ResponseFormat,
+                ParallelToolCalls = options?.ParallelToolCalls,
+                ReasoningEffort = options?.ReasoningEffort,
+                // 高级透传参数：网关不解释这些字段，原样交给上游服务商
+                LogitBias = options?.LogitBias,
+                ServiceTier = options?.ServiceTier,
+                Store = options?.Store,
+                Metadata = options?.Metadata,
+                PromptCacheKey = options?.PromptCacheKey,
+                SafetyIdentifier = options?.SafetyIdentifier,
+                Verbosity = options?.Verbosity,
+                Prediction = options?.Prediction,
+                WebSearchOptions = options?.WebSearchOptions,
                 Model = modelConfig.GetEffectiveModelCode(),
                 EnableThinking = request?.EnableThinking switch
                 {

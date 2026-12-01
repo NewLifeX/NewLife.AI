@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
@@ -42,10 +42,10 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
         //var df = Meta.Factory.AdditionalFields;
         //df.Add(nameof(ModelId));
 
-        // 拦截器 UserInterceptor、TimeInterceptor、IPInterceptor
-        Meta.Interceptors.Add(new UserInterceptor { AllowEmpty = false });
-        Meta.Interceptors.Add<TimeInterceptor>();
-        Meta.Interceptors.Add(new IPInterceptor { AllowEmpty = false });
+        // 拦截器 UserFilter、TimeFilter、IPFilter
+        Meta.Filters.Add(new UserFilter { AllowEmpty = false });
+        Meta.Filters.Add<TimeFilter>();
+        Meta.Filters.Add(new IPFilter { AllowEmpty = false });
 
         // 实体缓存
         // var ec = Meta.Cache;
@@ -73,12 +73,12 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
             if (Color.IsNullOrEmpty()) Color = _autoColors[(idx + 5) % _autoColors.Length];
         }
 
-        // 处理当前已登录用户信息，可以由UserInterceptor拦截器代劳
+        // 处理当前已登录用户信息，可以由UserFilter拦截器代劳
         /*var user = ManageProvider.User;
         if (user != null)
         {
-            if (method == DataMethod.Insert && !Dirtys[nameof(CreateUserID)]) CreateUserID = user.ID;
-            if (!Dirtys[nameof(UpdateUserID)]) UpdateUserID = user.ID;
+            if (method == DataMethod.Insert && !Dirtys[nameof(CreateUserID)]) CreateUserID = user.Id;
+            if (!Dirtys[nameof(UpdateUserID)]) UpdateUserID = user.Id;
         }*/
         //if (method == DataMethod.Insert && !Dirtys[nameof(CreateTime)]) CreateTime = DateTime.Now;
         //if (!Dirtys[nameof(UpdateTime)]) UpdateTime = DateTime.Now;
@@ -234,7 +234,7 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
     // 72小时半衰期对应的EMA衰减系数 λ = ln(2) / 72
     private const Double _heatDecayLambda = 0.009627; // ln(2)/72 ≈ 0.009627
 
-    /// <summary>记录一次命中，更新热度分数（EMA）和命中计数。使用静态SQL Update绕过TimeInterceptor，不刷新UpdateTime</summary>
+    /// <summary>记录一次命中，更新热度分数（EMA）和命中计数。使用静态SQL Update绕过TimeFilter，不刷新UpdateTime</summary>
     public void RecordHit()
     {
         var now = DateTime.Now;
@@ -251,7 +251,7 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
 
         var newCount = HitCount + 1;
 
-        // 直接走SQL，绕过TimeInterceptor，确保UpdateTime（缓存内容写入时间）不被刷新
+        // 直接走SQL，绕过TimeFilter，确保UpdateTime（缓存内容写入时间）不被刷新
         Update(_.HeatScore == newScore & _.HitCount == newCount & _.LastHitTime == now, _.Id == Id);
 
         // 同步更新内存中的实体缓存字段值

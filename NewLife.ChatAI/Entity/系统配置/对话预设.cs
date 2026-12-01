@@ -207,21 +207,21 @@ public partial class ChatPreset
             {
                 case "Id": _Id = value.ToInt(); break;
                 case "UserId": _UserId = value.ToInt(); break;
-                case "Name": _Name = Convert.ToString(value); break;
+                case "Name": _Name = value?.ToString(); break;
                 case "ModelId": _ModelId = value.ToInt(); break;
-                case "ModelName": _ModelName = Convert.ToString(value); break;
-                case "SkillCode": _SkillCode = Convert.ToString(value); break;
-                case "SystemPrompt": _SystemPrompt = Convert.ToString(value); break;
-                case "Prompt": _Prompt = Convert.ToString(value); break;
+                case "ModelName": _ModelName = value?.ToString(); break;
+                case "SkillCode": _SkillCode = value?.ToString(); break;
+                case "SystemPrompt": _SystemPrompt = value?.ToString(); break;
+                case "Prompt": _Prompt = value?.ToString(); break;
                 case "ThinkingMode": _ThinkingMode = (NewLife.AI.Models.ThinkingMode)value.ToInt(); break;
                 case "IsDefault": _IsDefault = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
                 default: base[name] = value; break;
             }

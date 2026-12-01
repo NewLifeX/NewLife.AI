@@ -304,11 +304,9 @@ public class DashScopeResponseFunction
     public String? Arguments { get; set; }
 }
 
-/// <summary>DashScope 专属选择项。继承 <see cref="ChatChoice"/> 并扩展 logprobs 字段</summary>
+/// <summary>DashScope 专属选择项。继承 <see cref="ChatChoice"/>，logprobs 由基类承载</summary>
 public class DashScopeChoice : ChatChoice
 {
-    /// <summary>对数概率信息。当请求参数 logprobs=true 时返回，包含输出 Token 的概率分布</summary>
-    public Object? Logprobs { get; set; }
 }
 
 /// <summary>DashScope 专属用量统计。继承 <see cref="UsageDetails"/> 并扩展多模态 Token 字段</summary>

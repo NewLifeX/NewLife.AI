@@ -18,8 +18,17 @@ namespace NewLife.AI.Clients.Gemini;
 public class GeminiResponse : IChatResponse
 {
     #region 属性
+    /// <summary>响应编号。Gemini 新版本返回</summary>
+    public String? ResponseId { get; set; }
+
+    /// <summary>模型版本。如 gemini-4-argon-001</summary>
+    public String? ModelVersion { get; set; }
+
     /// <summary>候选回复列表</summary>
     public IList<GeminiCandidate>? Candidates { get; set; }
+
+    /// <summary>提示词反馈。输入被拦截时返回</summary>
+    public Object? PromptFeedback { get; set; }
 
     /// <summary>令牌用量统计</summary>
     public GeminiUsageMetadata? UsageMetadata { get; set; }
@@ -57,9 +66,10 @@ public class GeminiResponse : IChatResponse
                 var list = new List<ChatChoice>();
                 foreach (var candidate in Candidates)
                 {
-                    var (text, reasoning, toolCalls) = ExtractContent(candidate);
+                    var (text, reasoning, toolCalls, signature) = ExtractContent(candidate);
                     var finishReason = toolCalls?.Count > 0 ? FinishReason.ToolCalls : MapGeminiFinishReason(candidate.FinishReason);
                     var chatMsg = new ChatMessage { Role = "assistant", Content = text, ReasoningContent = reasoning, ToolCalls = toolCalls };
+                    if (!signature.IsNullOrEmpty()) chatMsg["ThoughtSignature"] = signature;
                     var choice = new ChatChoice
                     {
                         Index = candidate.Index,
@@ -132,7 +142,7 @@ public class GeminiResponse : IChatResponse
         {
             foreach (var candidate in Candidates)
             {
-                var (text, reasoning, toolCalls) = ExtractContent(candidate);
+                var (text, reasoning, toolCalls, signature) = ExtractContent(candidate);
                 var finishReason = toolCalls?.Count > 0 ? FinishReason.ToolCalls : MapGeminiFinishReason(candidate.FinishReason);
 
                 ChatChoice choice;
@@ -146,6 +156,11 @@ public class GeminiResponse : IChatResponse
                     // A-73：与 IChatResponse.Messages 适配器统一用 assistant 角色（下游 FromChatRequest 负责转 model）
                     var msg = streaming ? (choice.Delta ??= new ChatMessage { Role = "assistant" }) : (choice.Message ??= new ChatMessage { Role = "assistant" });
                     msg.ToolCalls = toolCalls;
+                }
+                if (!signature.IsNullOrEmpty())
+                {
+                    var msg = streaming ? (choice.Delta ??= new ChatMessage { Role = "assistant" }) : (choice.Message ??= new ChatMessage { Role = "assistant" });
+                    msg["ThoughtSignature"] = signature;
                 }
             }
         }
@@ -178,11 +193,40 @@ public class GeminiResponse : IChatResponse
             {
                 var msg = choice.Message ?? choice.Delta;
                 var parts = new List<GeminiResponsePart>();
+                var signature = msg?["ThoughtSignature"] as String;
+
+                if (msg?.ReasoningContent is { Length: > 0 } reasoning)
+                    parts.Add(new GeminiResponsePart { Text = reasoning, Thought = true, ThoughtSignature = signature });
+
                 if (msg?.Content != null)
                 {
                     var text = msg.Content is String s ? s : msg.Content.ToString();
-                    parts.Add(new GeminiResponsePart { Text = text });
+                    if (!text.IsNullOrEmpty())
+                        parts.Add(new GeminiResponsePart { Text = text });
                 }
+
+                if (msg?.ToolCalls is { Count: > 0 })
+                {
+                    foreach (var tc in msg.ToolCalls)
+                    {
+                        Object? args = null;
+                        if (tc.Function?.Arguments is { Length: > 0 } argsJson)
+                            args = (Object?)JsonParser.Decode(argsJson) ?? argsJson;
+                        parts.Add(new GeminiResponsePart
+                        {
+                            FunctionCall = new GeminiFunctionCall
+                            {
+                                Id = tc.Id,
+                                Name = tc.Function?.Name,
+                                Args = args ?? new Dictionary<String, Object?>(),
+                            },
+                            ThoughtSignature = signature,
+                        });
+                    }
+                }
+
+                if (parts.Count == 0)
+                    parts.Add(new GeminiResponsePart { Text = "" });
 
                 candidates.Add(new GeminiCandidate
                 {
@@ -193,7 +237,12 @@ public class GeminiResponse : IChatResponse
             }
         }
 
-        var result = new GeminiResponse { Candidates = candidates };
+        var result = new GeminiResponse
+        {
+            Candidates = candidates,
+            ResponseId = response.Id,
+            ModelVersion = response.Model,
+        };
 
         if (response.Usage != null)
             result.UsageMetadata = GeminiUsageMetadata.From(response.Usage);
@@ -209,16 +258,19 @@ public class GeminiResponse : IChatResponse
 
     #region 辅助
     /// <summary>提取候选回复中的文本内容和工具调用</summary>
-    private static (String text, String? reasoning, List<ToolCall>? toolCalls) ExtractContent(GeminiCandidate candidate)
+    private static (String text, String? reasoning, List<ToolCall>? toolCalls, String? signature) ExtractContent(GeminiCandidate candidate)
     {
-        if (candidate.Content?.Parts == null) return ("", null, null);
+        if (candidate.Content?.Parts == null) return ("", null, null, null);
 
         var sb = Pool.StringBuilder.Get();
         var reasoningSb = Pool.StringBuilder.Get();
         List<ToolCall>? toolCalls = null;
+        String? signature = null;
 
         foreach (var part in candidate.Content.Parts)
         {
+            if (!part.ThoughtSignature.IsNullOrEmpty()) signature = part.ThoughtSignature;
+
             if (part.Text != null)
             {
                 if (part.Thought == true)
@@ -229,12 +281,15 @@ public class GeminiResponse : IChatResponse
             else if (part.FunctionCall != null)
             {
                 toolCalls ??= [];
-                var argsJson = part.FunctionCall.Args is IDictionary<String, Object> argsDic
-                    ? argsDic.ToJson()
-                    : part.FunctionCall.Args as String ?? "{}";
+                var argsJson = part.FunctionCall.Args switch
+                {
+                    null => "{}",
+                    String argsText => argsText,
+                    var argsValue => argsValue.ToJson(),
+                };
                 toolCalls.Add(new ToolCall
                 {
-                    Id = $"call_{toolCalls.Count}",
+                    Id = part.FunctionCall.Id ?? $"call_{toolCalls.Count}",
                     Type = "function",
                     Function = new FunctionCall
                     {
@@ -246,7 +301,7 @@ public class GeminiResponse : IChatResponse
         }
 
         var reasoning = reasoningSb.Return(true);
-        return (sb.Return(true), reasoning.Length > 0 ? reasoning : null, toolCalls);
+        return (sb.Return(true), reasoning.Length > 0 ? reasoning : null, toolCalls, signature);
     }
 
     /// <summary>映射 Gemini finishReason 到标准 finish_reason</summary>
@@ -254,8 +309,9 @@ public class GeminiResponse : IChatResponse
     {
         "STOP" => FinishReason.Stop,
         "MAX_TOKENS" => FinishReason.Length,
-        // 安全/内容拦截类：SAFETY、RECITATION（版权）、BLOCKLIST、PROHIBITED_CONTENT、SPII（敏感个人信息）
-        "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" => FinishReason.ContentFilter,
+        "MALFORMED_FUNCTION_CALL" or "UNEXPECTED_TOOL_CALL" or "TOO_MANY_TOOL_CALLS" => FinishReason.ToolCalls,
+        // 安全/内容拦截类：SAFETY、RECITATION（版权）、BLOCKLIST、PROHIBITED_CONTENT、SPII（敏感个人信息）、IMAGE_SAFETY、LANGUAGE
+        "SAFETY" or "RECITATION" or "BLOCKLIST" or "PROHIBITED_CONTENT" or "SPII" or "IMAGE_SAFETY" or "LANGUAGE" => FinishReason.ContentFilter,
         _ => null,
     };
 
@@ -278,11 +334,20 @@ public class GeminiCandidate
     /// <summary>回复内容</summary>
     public GeminiResponseContent? Content { get; set; }
 
-    /// <summary>结束原因。STOP/MAX_TOKENS/SAFETY</summary>
+    /// <summary>结束原因。STOP/MAX_TOKENS/SAFETY 等</summary>
     public String? FinishReason { get; set; }
 
     /// <summary>序号</summary>
     public Int32 Index { get; set; }
+
+    /// <summary>安全评级列表</summary>
+    public Object? SafetyRatings { get; set; }
+
+    /// <summary>引用元数据</summary>
+    public Object? CitationMetadata { get; set; }
+
+    /// <summary>接地元数据（搜索/地图）</summary>
+    public Object? GroundingMetadata { get; set; }
 }
 
 /// <summary>Gemini 回复内容</summary>
@@ -304,6 +369,9 @@ public class GeminiResponsePart
     /// <summary>是否为思考内容。Gemini 2.5 模型 thinking 部分返回 thought=true</summary>
     public Boolean? Thought { get; set; }
 
+    /// <summary>思考签名。Gemini 3 函数调用轮次需原样回传</summary>
+    public String? ThoughtSignature { get; set; }
+
     /// <summary>函数调用</summary>
     public GeminiFunctionCall? FunctionCall { get; set; }
 }
@@ -311,6 +379,9 @@ public class GeminiResponsePart
 /// <summary>Gemini 函数调用</summary>
 public class GeminiFunctionCall
 {
+    /// <summary>调用编号。Gemini 3 返回，用于与 functionResponse 对应</summary>
+    public String? Id { get; set; }
+
     /// <summary>函数名称</summary>
     public String? Name { get; set; }
 
@@ -335,6 +406,9 @@ public class GeminiUsageMetadata
 
     /// <summary>命中缓存的输入令牌数</summary>
     public Int32 CachedContentTokenCount { get; set; }
+
+    /// <summary>工具调用提示令牌数。Gemini 3 工具轮次返回</summary>
+    public Int32 ToolUsePromptTokenCount { get; set; }
 
     /// <summary>从内部用量统计转换</summary>
     /// <param name="usage">内部用量统计</param>

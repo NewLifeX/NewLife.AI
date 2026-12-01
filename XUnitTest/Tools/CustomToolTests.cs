@@ -2,6 +2,9 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
+using NewLife.ChatAI;
+using NewLife.ChatAI.Entity;
+using NewLife.ChatAI.Services;
 using NewLife.ChatAI.Tools;
 using NewLife.Data;
 using Xunit;
@@ -276,5 +279,116 @@ public class SecretProtectorTests
         Assert.Equal("****cdef", SecretProtector.Mask("sk-abcdef"));
         Assert.Equal("****", SecretProtector.Mask("abc"));
         Assert.Equal("", SecretProtector.Mask(null));
+    }
+}
+
+/// <summary>自定义工具触发词链路测试。验证 SkillService 把匹配到的自定义工具并入本轮工具集合</summary>
+[DisplayName("自定义工具-触发词链路")]
+public class CustomToolTriggerTests
+{
+    private sealed class StubSkillService : SkillService
+    {
+        public IList<NativeTool> NativeTools { get; } = [];
+        public IList<CustomTool> CustomTools { get; } = [];
+
+        public StubSkillService() : base(new ChatSetting(), null!) { }
+
+        protected override IList<NativeTool> GetNativeToolsForTriggerMatch() => NativeTools;
+        protected override IList<CustomTool> GetCustomToolsForTriggerMatch() => CustomTools;
+    }
+
+    [Fact]
+    [DisplayName("用户消息命中自定义工具触发词时并入工具集合")]
+    public void UserContent_MatchesCustomToolTriggers()
+    {
+        var service = new StubSkillService();
+        service.NativeTools.Add(new NativeTool { Name = "get_time", Triggers = "几点,时间" });
+        service.CustomTools.Add(new CustomTool
+        {
+            Name = "sales_query",
+            Triggers = "销售额,营业额",
+            AssistantTriggers = "报表已生成",
+        });
+
+        var names = service.MatchNativeToolNamesByContent("帮我查一下本月销售额");
+
+        Assert.Contains("sales_query", names);
+        Assert.DoesNotContain("get_time", names);
+    }
+
+    [Fact]
+    [DisplayName("助手回复命中自定义工具助手触发词时并入工具集合")]
+    public void AssistantContent_MatchesCustomToolAssistantTriggers()
+    {
+        var service = new StubSkillService();
+        service.CustomTools.Add(new CustomTool
+        {
+            Name = "sales_query",
+            Triggers = "销售额",
+            AssistantTriggers = "报表已生成",
+        });
+
+        var names = service.MatchNativeToolNamesByAssistantContent("报表已生成，请查看");
+
+        Assert.Contains("sales_query", names);
+    }
+
+    [Fact]
+    [DisplayName("未命中或未配置触发词时不返回自定义工具")]
+    public void NoMatch_ReturnsEmpty()
+    {
+        var service = new StubSkillService();
+        service.CustomTools.Add(new CustomTool { Name = "no_trigger" });
+        service.CustomTools.Add(new CustomTool { Name = "sales_query", Triggers = "销售额" });
+
+        Assert.DoesNotContain("no_trigger", service.MatchNativeToolNamesByContent("随便聊聊"));
+        Assert.DoesNotContain("sales_query", service.MatchNativeToolNamesByContent("随便聊聊"));
+    }
+}
+
+/// <summary>自定义工具AI起草解析测试。验证草稿 JSON/代码块提取与非法输出拒绝</summary>
+[DisplayName("自定义工具-AI起草解析")]
+public class CustomToolDraftParseTests
+{
+    [Fact]
+    [DisplayName("纯JSON草稿解析为工具配置")]
+    public void Parse_RawJson()
+    {
+        const String text = """{"name":"sales_query","displayName":"销售查询","description":"查销售","parameters":{"type":"object"},"operation":{"sql":"select 1"}}""";
+
+        var draft = CustomToolDraftService.ParseDraft(text);
+
+        Assert.Equal("sales_query", draft.Name);
+        Assert.Equal("销售查询", draft.DisplayName);
+        Assert.Equal("查销售", draft.Description);
+        Assert.NotNull(draft.Parameters);
+        Assert.NotNull(draft.Operation);
+    }
+
+    [Fact]
+    [DisplayName("Markdown代码块与前后说明中的JSON可提取")]
+    public void Parse_MarkdownFence()
+    {
+        const String text = """
+说明如下：
+```json
+{"name":"http_query","displayName":"接口查询","parameters":{},"operation":{"method":"GET","path":"/x"}}
+```
+以上。
+""";
+
+        var draft = CustomToolDraftService.ParseDraft(text);
+
+        Assert.Equal("http_query", draft.Name);
+        Assert.NotNull(draft.Operation);
+    }
+
+    [Fact]
+    [DisplayName("空输出或非JSON输出被拒绝")]
+    public void Parse_Invalid_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => CustomToolDraftService.ParseDraft(" "));
+        Assert.Throws<InvalidOperationException>(() => CustomToolDraftService.ParseDraft("没有JSON"));
+        Assert.Throws<InvalidOperationException>(() => CustomToolDraftService.ParseDraft("{bad json}"));
     }
 }

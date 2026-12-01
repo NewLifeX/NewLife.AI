@@ -19,8 +19,11 @@ namespace NewLife.ChatAI.Services;
 /// <summary>网关响应协议格式枚举</summary>
 public enum GatewayProtocol
 {
-    /// <summary>OpenAI Chat Completions / Response API 协议</summary>
+    /// <summary>OpenAI Chat Completions 协议</summary>
     OpenAI,
+
+    /// <summary>OpenAI Responses API 协议（POST /v1/responses）</summary>
+    OpenAIResponses,
 
     /// <summary>Anthropic Messages API 协议</summary>
     Anthropic,
@@ -130,8 +133,10 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="appKey">应用密钥</param>
     /// <param name="config">模型配置</param>
     /// <param name="domainMode">是否领域模式。false=纯净转发，仅保留密钥业务角色；true=注入用户/项目信息（领域智能体）</param>
+    /// <param name="includeProject">是否注入项目角色与约束</param>
+    /// <param name="includeUser">是否注入用户基本信息与个性化设置</param>
     /// <returns>上下文消息列表</returns>
-    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true)
+    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true, Boolean includeProject = true, Boolean includeUser = true)
     {
         var messages = new List<AiChatMessage>();
 
@@ -158,8 +163,8 @@ public class GatewayService(UsageService usageService, ModelService modelService
         {
 #if STARCHAT
             var sysMsg = appKey.ProjectId > 0
-                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config)
-                : MessageFlow.BuildSystemMessage(appKey.UserId, config);
+                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config, includeProject: includeProject, includeUser: includeUser)
+                : MessageFlow.BuildSystemMessageForGateway(appKey.UserId, 0, config, includeProject: includeProject, includeUser: includeUser);
 #else
             var sysMsg = MessageFlow.BuildSystemMessage(appKey.UserId, config);
 #endif
@@ -325,12 +330,16 @@ public class GatewayService(UsageService usageService, ModelService modelService
     #endregion
 
     #region 协议格式化
+    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls = false)
+        => ConvertEventToChunk(evt, model, hasToolCalls, 0);
+
     /// <summary>将 ChatStreamEvent 转换为 OpenAI 兼容的 ChatResponse 流式块</summary>
     /// <param name="evt">管道事件</param>
     /// <param name="model">模型编码</param>
     /// <param name="hasToolCalls">本轮是否已发出工具调用事件；仅在 evt 未携带 finish_reason 时作为回退依据</param>
+    /// <param name="toolIndex">工具调用序号。并行调用时按编号分配，避免所有调用挤在 index=0</param>
     /// <returns>ChatResponse；不需要输出的事件返回 null</returns>
-    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls = false)
+    public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls, Int32 toolIndex)
     {
         var chunk = new ChatResponse
         {
@@ -348,13 +357,13 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 chunk.AddDelta(null, evt.Content);
                 return chunk;
             case "tool_call_start":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Arguments);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Arguments, null, toolIndex);
                 return chunk;
             case "tool_call_done":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, FinishReason.ToolCalls);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, FinishReason.ToolCalls, toolIndex);
                 return chunk;
             case "tool_call_error":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls, toolIndex);
                 return chunk;
             case "message_done":
                 // 优先使用 MessageFlow 携带的真实 finish_reason（LLM 最终轮返回值），
@@ -369,11 +378,19 @@ public class GatewayService(UsageService usageService, ModelService modelService
         }
     }
 
+    /// <summary>协议流式块是否需要跳过工具调用开始帧。Gemini/Ollama 的函数调用必须一次性完整下发，空参数 start 会让客户端先执行一次空调用</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="eventType">内部事件类型</param>
+    /// <returns>需要跳过时返回 true</returns>
+    internal static Boolean SkipToolCallStart(GatewayProtocol protocol, String? eventType) =>
+        eventType == "tool_call_start" && protocol is GatewayProtocol.Gemini or GatewayProtocol.Ollama or GatewayProtocol.OllamaGenerate;
+
     /// <summary>将流式块按协议格式转换为 SSE 事件字符串列表</summary>
     /// <param name="chunk">内部统一流式块</param>
     /// <param name="protocol">目标协议</param>
+    /// <param name="includeUsage">OpenAI 协议是否输出 usage 块。仅在请求 stream_options.include_usage=true 时输出</param>
     /// <returns>SSE 事件字符串列表</returns>
-    public static IList<String> FormatStreamEvents(ChatResponse chunk, GatewayProtocol protocol)
+    public static IList<String> FormatStreamEvents(ChatResponse chunk, GatewayProtocol protocol, Boolean includeUsage = true)
     {
         var events = new List<String>();
         switch (protocol)
@@ -402,7 +419,26 @@ public class GatewayService(UsageService usageService, ModelService modelService
             default:
                 {
                     var openaiChunk = ChatCompletionResponse.FromChunk(chunk);
-                    events.Add($"data: {JsonSerializer.Serialize(openaiChunk, SnakeCaseOptions)}\n\n");
+
+                    // 官方协议在 stream_options.include_usage=true 时使用独立的 usage-only 块（choices 为空），
+                    // 不把 usage 挂在 finish_reason 块上；未请求时完全不输出 usage
+                    var usage = chunk.Usage;
+                    openaiChunk.Usage = null;
+                    if (openaiChunk.Choices is { Count: > 0 })
+                        events.Add($"data: {JsonSerializer.Serialize(openaiChunk, SnakeCaseOptions)}\n\n");
+                    if (includeUsage && usage != null)
+                    {
+                        var usageChunk = ChatCompletionResponse.FromChunk(new ChatResponse
+                        {
+                            Id = chunk.Id,
+                            Object = "chat.completion.chunk",
+                            Created = chunk.Created,
+                            Model = chunk.Model,
+                            Messages = [],
+                            Usage = usage,
+                        });
+                        events.Add($"data: {JsonSerializer.Serialize(usageChunk, SnakeCaseOptions)}\n\n");
+                    }
                     break;
                 }
         }
@@ -439,6 +475,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 return $"event: {stopEvt.EventName}\ndata: {stopJson}\n\n";
             case GatewayProtocol.Gemini:
                 return null;
+            case GatewayProtocol.OpenAIResponses:
+                // response.completed 由 OpenAIResponsesStreamEncoder 输出，无 [DONE]
+                return null;
             case GatewayProtocol.Ollama:
             case GatewayProtocol.OllamaGenerate:
                 // Ollama 的 done=true 末帧由 message_done 事件对应的流式块输出，此处无需额外结束标记
@@ -446,6 +485,147 @@ public class GatewayService(UsageService usageService, ModelService modelService
             default:
                 return "data: [DONE]\n\n";
         }
+    }
+
+    /// <summary>按目标协议格式化错误响应体。同时保留旧版扁平 code/message 字段，兼容已有调用方</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="statusCode">HTTP 状态码</param>
+    /// <param name="code">业务错误码</param>
+    /// <param name="message">错误描述</param>
+    /// <param name="requestId">请求编号，写入响应体便于排查</param>
+    /// <returns>JSON 字符串</returns>
+    public static String FormatError(GatewayProtocol protocol, Int32 statusCode, String code, String message, String? requestId = null)
+    {
+        var errorType = GetErrorType(protocol, statusCode);
+
+        // 兼容字段：旧版网关返回 {code,message}，保留避免破坏已接入调用方
+        var result = new Dictionary<String, Object?>
+        {
+            ["code"] = code,
+            ["message"] = message,
+        };
+        if (!requestId.IsNullOrEmpty()) result["request_id"] = requestId;
+
+        switch (protocol)
+        {
+            case GatewayProtocol.Anthropic:
+                result["type"] = "error";
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["type"] = errorType,
+                    ["message"] = message,
+                };
+                break;
+            case GatewayProtocol.Gemini:
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["code"] = statusCode,
+                    ["message"] = message,
+                    ["status"] = errorType,
+                };
+                break;
+            case GatewayProtocol.Ollama:
+            case GatewayProtocol.OllamaGenerate:
+                // Ollama 原生错误仅需 error 字符串
+                result["error"] = message;
+                break;
+            default:
+                result["error"] = new Dictionary<String, Object?>
+                {
+                    ["message"] = message,
+                    ["type"] = errorType,
+                    ["param"] = null,
+                    ["code"] = code,
+                };
+                break;
+        }
+
+        return JsonSerializer.Serialize(result, SnakeCaseOptions);
+    }
+
+    /// <summary>按协议与状态码映射错误类型</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="statusCode">HTTP 状态码</param>
+    /// <returns>协议规定的错误类型字符串</returns>
+    public static String GetErrorType(GatewayProtocol protocol, Int32 statusCode)
+    {
+        if (protocol == GatewayProtocol.Gemini)
+            return statusCode switch
+            {
+                400 => "INVALID_ARGUMENT",
+                401 => "UNAUTHENTICATED",
+                403 => "PERMISSION_DENIED",
+                404 => "NOT_FOUND",
+                429 => "RESOURCE_EXHAUSTED",
+                503 => "UNAVAILABLE",
+                _ => "INTERNAL",
+            };
+
+        if (protocol == GatewayProtocol.Anthropic)
+            return statusCode switch
+            {
+                400 => "invalid_request_error",
+                401 => "authentication_error",
+                403 => "permission_error",
+                404 => "not_found_error",
+                429 => "rate_limit_error",
+                529 => "overloaded_error",
+                _ => "api_error",
+            };
+
+        return statusCode switch
+        {
+            400 => "invalid_request_error",
+            401 => "authentication_error",
+            403 => "permission_error",
+            404 => "not_found_error",
+            409 => "conflict_error",
+            429 => "rate_limit_error",
+            _ => statusCode >= 500 ? "api_error" : "invalid_request_error",
+        };
+    }
+
+    /// <summary>创建 OpenAI 流式首个增量块（携带 role=assistant）。官方 SDK 依赖首块 role 识别助手回复</summary>
+    /// <param name="id">响应编号</param>
+    /// <param name="model">模型编码</param>
+    /// <returns>SSE 事件字符串</returns>
+    public static String FormatOpenAIRoleChunk(String id, String? model)
+    {
+        var chunk = new ChatCompletionResponse
+        {
+            Id = id,
+            Object = "chat.completion.chunk",
+            Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Model = model,
+            Choices =
+            [
+                new CompletionChoice
+                {
+                    Index = 0,
+                    Delta = new NewLife.AI.Models.ChatMessage { Role = "assistant" },
+                }
+            ],
+        };
+        return $"data: {JsonSerializer.Serialize(chunk, SnakeCaseOptions)}\n\n";
+    }
+
+    /// <summary>创建 OpenAI 流式 usage-only 块（choices 为空）。官方在 stream_options.include_usage=true 时于末尾单独发送</summary>
+    /// <param name="id">响应编号</param>
+    /// <param name="model">模型编码</param>
+    /// <param name="usage">用量统计</param>
+    /// <returns>SSE 事件字符串</returns>
+    public static String FormatOpenAIUsageChunk(String id, String? model, UsageDetails usage)
+    {
+        var chunk = new ChatCompletionResponse
+        {
+            Id = id,
+            Object = "chat.completion.chunk",
+            Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Model = model,
+            Choices = [],
+            Usage = CompletionUsage.From(usage),
+        };
+        return $"data: {JsonSerializer.Serialize(chunk, SnakeCaseOptions)}\n\n";
     }
 
     /// <summary>非流式响应序列化</summary>
@@ -458,6 +638,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
         {
             GatewayProtocol.Anthropic => JsonSerializer.Serialize(AnthropicResponse.From(result), SnakeCaseOptions),
             GatewayProtocol.Gemini => JsonSerializer.Serialize(GeminiResponse.From(result), CamelCaseOptions),
+            GatewayProtocol.OpenAIResponses => OpenAIResponsesResponse.From(result).ToJson(),
             GatewayProtocol.Ollama => JsonSerializer.Serialize(OllamaChatResponse.From(result), SnakeCaseOptions),
             GatewayProtocol.OllamaGenerate => JsonSerializer.Serialize(OllamaGenerateResponse.From(result), SnakeCaseOptions),
             _ => JsonSerializer.Serialize(ChatCompletionResponse.From(result), SnakeCaseOptions),
@@ -485,9 +666,11 @@ public class GatewayService(UsageService usageService, ModelService modelService
         if (msg == null) return null;
 
         var created = FormatOllamaTime(chunk.Created > DateTimeOffset.MinValue ? chunk.Created : DateTimeOffset.UtcNow);
+        var delta = msg.Delta;
 
-        // 结束帧：message_done 事件携带 finish_reason
-        if (msg.FinishReason != null)
+        // 结束帧：message_done 事件携带 finish_reason 且没有工具调用增量。
+        // 工具调用块同样带 finish_reason，但必须先输出 message.tool_calls（done=false），否则客户端永远收不到工具参数
+        if (msg.FinishReason != null && delta?.ToolCalls is not { Count: > 0 })
         {
             var frame = new Dictionary<String, Object?>
             {
@@ -504,7 +687,6 @@ public class GatewayService(UsageService usageService, ModelService modelService
             return JsonSerializer.Serialize(frame, SnakeCaseOptions);
         }
 
-        var delta = msg.Delta;
         if (delta == null) return null;
 
         // 内容帧：generate 风格 response / thinking 为顶级字段
@@ -622,13 +804,22 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="conversationId">关联会话编号</param>
     /// <param name="usage">用量统计</param>
     public virtual void RecordUsage(AppKey? appKey, ModelConfig model, Int64 conversationId, UsageDetails? usage)
+        => RecordUsage(appKey, model, conversationId, usage, 0);
+
+    /// <summary>写入用量记录到 UsageRecord 表，并完成费用计算与配额累加</summary>
+    /// <param name="appKey">应用密钥</param>
+    /// <param name="model">模型配置</param>
+    /// <param name="conversationId">关联会话编号</param>
+    /// <param name="usage">用量统计</param>
+    /// <param name="userId">用量归属用户。0=按 AppKey 归属；项目密钥可传解析后的下游用户</param>
+    public virtual void RecordUsage(AppKey? appKey, ModelConfig model, Int64 conversationId, UsageDetails? usage, Int32 userId)
     {
         if (usage == null || model == null) return;
 
         var conv = new Conversation
         {
             Id = conversationId,
-            UserId = appKey?.UserId ?? 0,
+            UserId = userId > 0 ? userId : appKey?.UserId ?? 0,
             AppKeyId = appKey?.Id ?? 0,
         };
         usageService.Record(conv, null, appKey, model, usage, "Gateway");
@@ -681,6 +872,14 @@ public class GatewayService(UsageService usageService, ModelService modelService
             var userContent = ExtractTextContent(lastUserMsg);
             if (userContent.IsNullOrEmpty()) return null;
 
+            // 用户名优先取 GatewayController 解析出的用户头/本地用户；个人密钥缺省回退密钥所有者，项目密钥无用户头时留空
+            var userName = request[MessageFlowForGateway.ConversationUserNameItemKey] as String;
+#if STARCHAT
+            if (userName.IsNullOrEmpty() && appKey.ProjectId <= 0) userName = appKey.UserName;
+#else
+            if (userName.IsNullOrEmpty()) userName = appKey.UserName;
+#endif
+
             var conversation = new Conversation
             {
 #if STARCHAT
@@ -688,7 +887,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
 #else
                 UserId = appKey.UserId,
 #endif
-                UserName = appKey.Name,
+                UserName = userName,
                 AppKeyId = appKey.Id,
                 Title = userContent.Length > 50 ? userContent[..50] + "..." : userContent,
                 ModelId = config.Id,
@@ -726,24 +925,21 @@ public class GatewayService(UsageService usageService, ModelService modelService
             // 提取并保存用户消息中的附件（图片、文档、音频等）
             var attachmentsJson = await SaveGatewayAttachmentsAsync(lastUserMsg).ConfigureAwait(false);
 
+            // 用户名优先取 GatewayController 解析出的用户头/本地用户；个人密钥缺省回退密钥所有者，项目密钥无用户头时留空
+            var userName = request[MessageFlowForGateway.ConversationUserNameItemKey] as String;
+#if STARCHAT
+            if (userName.IsNullOrEmpty() && appKey.ProjectId <= 0) userName = appKey.UserName;
+#else
+            if (userName.IsNullOrEmpty()) userName = appKey.UserName;
+#endif
+
             var existingId = request.ConversationId.ToLong();
 
-            // 复用预创建的会话，补充用量统计
+            // 复用预创建/已合并的会话；未预创建时回退到直接插入
             var conversation = Conversation.FindById(existingId);
-            if (conversation != null)
+            var isNew = conversation == null;
+            if (isNew)
             {
-                conversation.MessageCount = responseContent.IsNullOrEmpty() ? 1 : 2;
-                conversation.InputTokens = usage?.InputTokens ?? 0;
-                conversation.OutputTokens = usage?.OutputTokens ?? 0;
-                conversation.TotalTokens = usage?.TotalTokens ?? 0;
-                conversation.ElapsedMs = usage?.ElapsedMs ?? 0;
-                conversation.LastMessageTime = DateTime.Now;
-                OnConversationSaving(conversation, config, usage);
-                conversation.Update();
-            }
-            else
-            {
-                // 未预创建时回退到直接插入
                 conversation = new Conversation
                 {
 #if STARCHAT
@@ -751,40 +947,52 @@ public class GatewayService(UsageService usageService, ModelService modelService
 #else
                     UserId = appKey.UserId,
 #endif
-                    UserName = appKey.Name,
+                    UserName = userName,
                     AppKeyId = appKey.Id,
                     Title = userContent.Length > 50 ? userContent[..50] + "..." : userContent,
                     ModelId = config.Id,
                     ModelName = config.Name,
                     Source = "Gateway",
                     LastMessageTime = DateTime.Now,
-                    MessageCount = responseContent.IsNullOrEmpty() ? 1 : 2,
-                    InputTokens = usage?.InputTokens ?? 0,
-                    OutputTokens = usage?.OutputTokens ?? 0,
-                    TotalTokens = usage?.TotalTokens ?? 0,
-                    ElapsedMs = usage?.ElapsedMs ?? 0,
                     Enable = true,
                 };
-                OnConversationSaving(conversation, config, usage);
                 conversation.Insert();
             }
-
-            if (conversation == null) return;
-
-            // 创建用户消息
-            var userMsg = new DbChatMessage
+            else
             {
-                ConversationId = conversation.Id,
-                Role = "user",
-                Content = userContent,
-                Attachments = attachmentsJson,
-                //InputTokens = usage?.InputTokens ?? 0,
-                Enable = true,
-            };
-            userMsg.Insert();
+                if (!userName.IsNullOrEmpty()) conversation.UserName = userName;
+                conversation.ModelId = config.Id;
+                conversation.ModelName = config.Name;
+            }
+
+            // 客户端工具循环会把同一用户消息连同 assistant/tool 历史再次发来，此时不再重复插入用户消息；
+            // 用户消息若位于请求末尾（真实新消息），即使内容与上一条相同也必须插入，避免把"再说一次/继续"吞掉
+            var appendUser = true;
+            if (!isNew && request.Messages is { Count: > 0 } requestMessages && !ReferenceEquals(requestMessages[^1], lastUserMsg))
+            {
+                var recent = DbChatMessage.FindAllByConversationIdDesc(conversation.Id, 20);
+                var lastUser = recent.FirstOrDefault(m => "user".Equals(m.Role, StringComparison.OrdinalIgnoreCase));
+                if (lastUser != null && String.Equals(lastUser.Content, userContent, StringComparison.Ordinal))
+                    appendUser = false;
+            }
+
+            if (appendUser)
+            {
+                var userMsg = new DbChatMessage
+                {
+                    ConversationId = conversation.Id,
+                    Role = "user",
+                    Content = userContent,
+                    Attachments = attachmentsJson,
+                    //InputTokens = usage?.InputTokens ?? 0,
+                    Enable = true,
+                };
+                userMsg.Insert();
+            }
 
             // 创建 AI 回复消息
-            if (!responseContent.IsNullOrEmpty())
+            var hasAssistant = !responseContent.IsNullOrEmpty();
+            if (hasAssistant)
             {
                 var assistantMsg = new DbChatMessage
                 {
@@ -802,6 +1010,16 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 OnAssistantMessageSaving(assistantMsg, config, usage);
                 assistantMsg.Insert();
             }
+
+            // 会话统计累加（合并会话需要累计历史值）
+            conversation.MessageCount += (appendUser ? 1 : 0) + (hasAssistant ? 1 : 0);
+            conversation.InputTokens += usage?.InputTokens ?? 0;
+            conversation.OutputTokens += usage?.OutputTokens ?? 0;
+            conversation.TotalTokens += usage?.TotalTokens ?? 0;
+            conversation.ElapsedMs += usage?.ElapsedMs ?? 0;
+            conversation.LastMessageTime = DateTime.Now;
+            OnConversationSaving(conversation, config, usage);
+            conversation.Update();
         }
         catch (Exception ex)
         {

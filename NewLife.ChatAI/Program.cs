@@ -17,7 +17,20 @@ Localization.LogCulture = new CultureInfo("zh-CN");
 var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
 
-services.AddStardust();
+// 测试环境不连接星尘平台：测试工厂关闭本机代理探测并清空服务地址，
+// 这里以 StarAgent 标识注册工厂，阻止 AddCube 因缺少 StarFactory 而自建默认工厂
+if (builder.Environment.IsEnvironment("Testing"))
+{
+    var star = Stardust.StarSetting.Current;
+    star.Server = null;
+    star.AppKey = null;
+    star.Secret = null;
+    star.Save();
+
+    services.AddStardust(null, "StarAgent", null);
+}
+else
+    services.AddStardust();
 
 // 注册 ChatAI 服务
 services.AddChatAI();

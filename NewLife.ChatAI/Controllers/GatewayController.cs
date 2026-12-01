@@ -9,8 +9,10 @@ using NewLife.AI.Clients.Ollama;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Embedding;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using NewLife.ChatAI.Filters;
 using NewLife.ChatAI.Models;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Controllers;
 
@@ -111,6 +113,41 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         return Content(JsonSerializer.Serialize(result, GatewayService.SnakeCaseOptions), "application/json");
     }
 
+    /// <summary>获取单个模型信息。兼容 OpenAI GET /v1/models/{model} 协议</summary>
+    /// <param name="model">模型编码</param>
+    /// <returns>模型对象；不存在或无权访问时返回对应错误</returns>
+    [HttpGet("v1/models/{model}")]
+    [HttpGet("v1/models/{*model}")]
+    public IActionResult GetModel(String model)
+    {
+        var authKey = GetAuthKey();
+        AppKey? appKey = null;
+        if (!String.IsNullOrWhiteSpace(authKey))
+        {
+            appKey = gatewayService.ValidateAppKey(authKey);
+            if (appKey == null)
+                return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
+        }
+
+        var config = modelService.ResolveAvailableModelByCode(model);
+        if (config == null)
+            return NotFound(new { code = "MODEL_NOT_FOUND", message = L.T("No available model found for '{0}'", model) });
+        if (appKey != null && !modelService.IsModelAllowed(appKey, config))
+            return StatusCode(403, new { code = "MODEL_FORBIDDEN", message = L.T("The current key is not authorized to use model '{0}'", model) });
+
+        var created = config.CreateTime > DateTime.MinValue
+            ? new DateTimeOffset(config.CreateTime, TimeSpan.Zero).ToUnixTimeSeconds()
+            : 0L;
+        var result = new Dictionary<String, Object?>
+        {
+            ["id"] = config.Code,
+            ["object"] = "model",
+            ["created"] = created,
+            ["owned_by"] = config.ProviderInfo?.Code ?? "system",
+        };
+        return Content(JsonSerializer.Serialize(result, GatewayService.SnakeCaseOptions), "application/json");
+    }
+
     /// <summary>通过密钥字符串直接校验 AppKey（用于 key 查询参数场景）</summary>
     private static AppKey? ValidateAppKeyBySecret(String secret)
     {
@@ -135,14 +172,21 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     #endregion
 
     #region OpenAI Response API
-    /// <summary>OpenAI Response API 兼容接口。用于 o3/o4-mini/gpt-5 等推理模型</summary>
-    /// <param name="request">对话请求</param>
+    /// <summary>OpenAI Responses API 兼容接口。支持 input/instructions 与 output 数组协议</summary>
+    /// <param name="request">Responses 原生请求</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <remarks>协议格式与 ChatCompletions 完全兼容，复用同一处理逻辑</remarks>
     [HttpPost("v1/responses")]
     [SnakeCaseBody]
-    public async Task ResponsesAsync([FromBody] ChatCompletionRequest request, CancellationToken cancellationToken)
-        => await ProcessChatAsync(request, GatewayProtocol.OpenAI, cancellationToken).ConfigureAwait(false);
+    public async Task ResponsesAsync([FromBody] OpenAIResponsesRequest request, CancellationToken cancellationToken)
+    {
+        if (request == null)
+        {
+            await WriteErrorAsync(400, "INVALID_REQUEST", "请求体不能为空", GatewayProtocol.OpenAIResponses).ConfigureAwait(false);
+            return;
+        }
+
+        await ProcessChatAsync(request.ToChatRequest(), GatewayProtocol.OpenAIResponses, cancellationToken).ConfigureAwait(false);
+    }
     #endregion
 
     #region Anthropic Messages API
@@ -158,6 +202,26 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     public async Task MessagesAsync([FromBody] AnthropicRequest request, CancellationToken cancellationToken)
         => await ProcessChatAsync(request, GatewayProtocol.Anthropic, cancellationToken).ConfigureAwait(false);
 
+    /// <summary>Anthropic 令牌计数接口。兼容 POST /v1/messages/count_tokens</summary>
+    /// <param name="request">Anthropic 原生请求</param>
+    /// <returns>input_tokens 估算值</returns>
+    [HttpPost("v1/messages/count_tokens")]
+    [SnakeCaseBody]
+    public IActionResult CountTokens([FromBody] AnthropicRequest request)
+    {
+        var appKey = gatewayService.ValidateAppKey(GetAuthKey());
+        if (appKey == null)
+            return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
+
+        if (request == null)
+            return BadRequest(new { code = "INVALID_REQUEST", message = L.T("Request body cannot be empty") });
+
+        var chat = request.ToChatRequest();
+        var tokens = TokenEstimator.EstimateTokens(chat.Messages) + TokenEstimator.EstimateTokens(((IChatRequest)request).Tools);
+        var result = new Dictionary<String, Object?> { ["input_tokens"] = tokens };
+        return Content(JsonSerializer.Serialize(result, GatewayService.SnakeCaseOptions), "application/json");
+    }
+
     /// <summary>获取认证密钥。优先从 Authorization 头获取，回退到 x-api-key 头（Anthropic 协议兼容）</summary>
     /// <returns>认证字符串</returns>
     private String? GetAuthKey()
@@ -168,6 +232,12 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         // Anthropic 协议使用 x-api-key 头
         var xApiKey = Request.Headers["x-api-key"].ToString();
         if (!String.IsNullOrWhiteSpace(xApiKey)) return xApiKey;
+
+        // Gemini 协议使用 x-goog-api-key 头或 key 查询参数
+        var googleKey = Request.Headers["x-goog-api-key"].ToString();
+        if (!String.IsNullOrWhiteSpace(googleKey)) return googleKey;
+        if (Request.Query.TryGetValue("key", out var queryKey) && queryKey.Count > 0 && !String.IsNullOrWhiteSpace(queryKey[0]))
+            return queryKey[0];
 
         return null;
     }
@@ -185,6 +255,64 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     [CamelCaseBody]
     public async Task GeminiAsync([FromBody] GeminiRequest request, CancellationToken cancellationToken)
         => await ProcessChatAsync(request, GatewayProtocol.Gemini, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Gemini 原生 generateContent 接口。模型编码来自 URL 路径</summary>
+    /// <param name="model">模型编码，可带 models/ 前缀</param>
+    /// <param name="request">Gemini 原生请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    [HttpPost("v1beta/models/{model}:generateContent")]
+    [HttpPost("v1/models/{model}:generateContent")]
+    [CamelCaseBody]
+    public Task GeminiGenerateAsync(String model, [FromBody] GeminiRequest request, CancellationToken cancellationToken)
+        => ProcessGeminiNativeAsync(model, request, false, cancellationToken);
+
+    /// <summary>Gemini 原生 streamGenerateContent 接口。模型编码来自 URL 路径</summary>
+    /// <param name="model">模型编码，可带 models/ 前缀</param>
+    /// <param name="request">Gemini 原生请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    [HttpPost("v1beta/models/{model}:streamGenerateContent")]
+    [HttpPost("v1/models/{model}:streamGenerateContent")]
+    [CamelCaseBody]
+    public Task GeminiStreamGenerateAsync(String model, [FromBody] GeminiRequest request, CancellationToken cancellationToken)
+        => ProcessGeminiNativeAsync(model, request, true, cancellationToken);
+
+    /// <summary>Gemini 原生令牌计数接口</summary>
+    /// <param name="model">模型编码</param>
+    /// <param name="request">Gemini 原生请求</param>
+    /// <returns>totalTokens 估算值</returns>
+    [HttpPost("v1beta/models/{model}:countTokens")]
+    [HttpPost("v1/models/{model}:countTokens")]
+    [CamelCaseBody]
+    public IActionResult GeminiCountTokens(String model, [FromBody] GeminiRequest request)
+    {
+        var appKey = gatewayService.ValidateAppKey(GetAuthKey());
+        if (appKey == null)
+            return Unauthorized(new { code = "INVALID_API_KEY", message = L.T("AppKey is invalid or disabled") });
+        if (request == null)
+            return BadRequest(new { code = "INVALID_REQUEST", message = L.T("Request body cannot be empty") });
+
+        request.Model = NormalizeGeminiModel(model);
+        var chat = request.ToChatRequest();
+        var tokens = TokenEstimator.EstimateTokens(chat.Messages) + TokenEstimator.EstimateTokens(chat.Tools);
+        var result = new Dictionary<String, Object?> { ["totalTokens"] = tokens };
+        return Content(JsonSerializer.Serialize(result, GatewayService.CamelCaseOptions), "application/json");
+    }
+
+    private async Task ProcessGeminiNativeAsync(String model, GeminiRequest request, Boolean stream, CancellationToken cancellationToken)
+    {
+        if (request == null)
+        {
+            await WriteErrorAsync(400, "INVALID_REQUEST", "请求体不能为空", GatewayProtocol.Gemini).ConfigureAwait(false);
+            return;
+        }
+
+        request.Model = NormalizeGeminiModel(model);
+        request.Stream = stream;
+        await ProcessChatAsync(request, GatewayProtocol.Gemini, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static String NormalizeGeminiModel(String model)
+        => model.IsNullOrEmpty() ? "" : model.StartsWith("models/") ? model.Substring(7) : model;
     #endregion
 
     #region Ollama 原生协议（入站伪装）
@@ -445,10 +573,9 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         if (!modelService.IsModelAllowed(appKey, config))
             return StatusCode(403, new { code = "MODEL_FORBIDDEN", message = L.T("The current key is not authorized to use model '{0}'", modelCode) });
 
-        // 通过 ChatCompletions 方式请求图像生成（兼容 OpenAI DALL-E 等通过聊天接口生成图像的场景）
-        var size = chatSetting.DefaultImageSize;
-        if (body.TryGetValue("size", out var sizeObj) && sizeObj != null)
-            size = sizeObj.ToString()!;
+        var size = body.TryGetValue("size", out var sizeObj) && sizeObj != null
+            ? sizeObj.ToString()
+            : chatSetting.DefaultImageSize;
 
         // 能力位校验：仅允许支持图像生成的模型通过
         if (!config!.SupportImage)
@@ -457,7 +584,33 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         try
         {
             using var imageClient = modelService.CreateClient(config)!;
-            var response = await imageClient.GetResponseAsync(
+            if (imageClient is IImageClient nativeClient)
+            {
+                var imageRequest = new ImageGenerationRequest
+                {
+                    Model = config.GetEffectiveModelCode(),
+                    Prompt = prompt!,
+                    N = body.TryGetValue("n", out var nObj) ? nObj?.ToInt() : null,
+                    Size = size,
+                    Quality = body.TryGetValue("quality", out var qObj) ? qObj?.ToString() : null,
+                    Style = body.TryGetValue("style", out var styleObj) ? styleObj?.ToString() : null,
+                    ResponseFormat = body.TryGetValue("response_format", out var rfObj) ? rfObj?.ToString() : null,
+                    User = body.TryGetValue("user", out var userObj) ? userObj?.ToString() : null,
+                    NegativePrompt = body.TryGetValue("negative_prompt", out var npObj) ? npObj?.ToString() : null,
+                    Background = body.TryGetValue("background", out var bgObj) ? bgObj?.ToString() : null,
+                    Moderation = body.TryGetValue("moderation", out var mdObj) ? mdObj?.ToString() : null,
+                    OutputFormat = body.TryGetValue("output_format", out var ofObj) ? ofObj?.ToString() : null,
+                    OutputCompression = body.TryGetValue("output_compression", out var ocObj) ? ocObj?.ToInt() : null,
+                    SafetyFilterLevel = body.TryGetValue("safety_filter_level", out var sfObj) ? sfObj?.ToString() : null,
+                    PersonGeneration = body.TryGetValue("person_generation", out var pgObj) ? pgObj?.ToString() : null,
+                    Seed = body.TryGetValue("seed", out var sdObj) ? sdObj?.ToInt() : null,
+                };
+                var response = await nativeClient.TextToImageAsync(imageRequest, cancellationToken).ConfigureAwait(false);
+                return Ok(NormalizeImageGenerationResponse(response, prompt!));
+            }
+
+            // 回退：部分服务商仅支持通过聊天接口生成图像
+            var fallback = await imageClient.GetResponseAsync(
                 [new AiChatMessage { Role = "user", Content = $"Generate an image: {prompt}. Size: {size}" }],
                 null,
                 cancellationToken).ConfigureAwait(false);
@@ -470,7 +623,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     new
                     {
                         revised_prompt = prompt,
-                        content = response.Messages?.FirstOrDefault()?.Message?.Content,
+                        content = fallback.Messages?.FirstOrDefault()?.Message?.Content,
                     }
                 }
             });
@@ -479,6 +632,65 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         {
             return StatusCode(502, new { code = "IMAGE_GENERATION_FAILED", message = ex.Message });
         }
+    }
+
+    /// <summary>解析 JSON 文本为对象；非法 JSON 原样返回，交给上游返回可读错误而不是网关 500</summary>
+    /// <param name="text">JSON 文本</param>
+    /// <returns>解析后的对象；空文本返回 null</returns>
+    private static Object? DecodeJsonOrText(String? text)
+    {
+        if (text.IsNullOrEmpty()) return null;
+
+        try
+        {
+            return (Object?)JsonParser.Decode(text) ?? text;
+        }
+        catch
+        {
+            return text;
+        }
+    }
+
+    /// <summary>将图像生成响应规范化为 OpenAI /v1/images/generations 结构</summary>
+    /// <param name="response">各服务商图像响应</param>
+    /// <param name="prompt">原始提示词</param>
+    /// <returns>OpenAI 兼容响应对象</returns>
+    internal static Object NormalizeImageGenerationResponse(ImageGenerationResponse? response, String prompt)
+    {
+        var created = response?.Created > DateTime.MinValue
+            ? new DateTimeOffset(response.Created.ToUniversalTime()).ToUnixTimeSeconds()
+            : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+        var data = response?.Data?.Select(item =>
+        {
+            var dic = new Dictionary<String, Object?>
+            {
+                ["url"] = item.Url,
+                ["b64_json"] = item.B64Json,
+                ["revised_prompt"] = item.RevisedPrompt ?? prompt,
+            };
+            if (!item.RaiFilteredReason.IsNullOrEmpty()) dic["rai_filtered_reason"] = item.RaiFilteredReason;
+            return dic;
+        }).ToList();
+
+        if (data == null || data.Count == 0)
+        {
+            data =
+            [
+                new Dictionary<String, Object?>
+                {
+                    ["url"] = null,
+                    ["b64_json"] = null,
+                    ["revised_prompt"] = prompt,
+                }
+            ];
+        }
+
+        return new Dictionary<String, Object?>
+        {
+            ["created"] = created,
+            ["data"] = data,
+        };
     }
     #endregion
 
@@ -629,6 +841,31 @@ public class GatewayController(GatewayService gatewayService, ModelService model
             if (!config!.SupportSpeech || client is not ISpeechClient sc)
                 return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support TTS", request.Model) });
 
+            // 流式语音：stream_format=sse 时逐片返回 speech.audio.delta 事件
+            if (request.StreamFormat.EqualIgnoreCase("sse"))
+            {
+                Response.ContentType = "text/event-stream";
+                Response.Headers.Append("Cache-Control", "no-cache");
+                Response.Headers.Append("X-Accel-Buffering", "no");
+
+                await foreach (var chunk in sc.SpeechStreamAsync(request, cancellationToken).ConfigureAwait(false))
+                {
+                    var payload = new Dictionary<String, Object?>
+                    {
+                        ["type"] = "speech.audio.delta",
+                        ["audio"] = Convert.ToBase64String(chunk),
+                    };
+                    var body = JsonSerializer.Serialize(payload, GatewayService.SnakeCaseOptions);
+                    await Response.WriteAsync($"event: speech.audio.delta\ndata: {body}\n\n", Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                var done = JsonSerializer.Serialize(new Dictionary<String, Object?> { ["type"] = "speech.audio.done" }, GatewayService.SnakeCaseOptions);
+                await Response.WriteAsync($"event: speech.audio.done\ndata: {done}\n\n", Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+                return new EmptyResult();
+            }
+
             var bytes = await sc.SpeechAsync(request, cancellationToken).ConfigureAwait(false);
             return File(bytes, ResolveAudioContentType(bytes, request.ResponseFormat));
         }
@@ -690,6 +927,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support speech recognition", modelCode) });
 
             using var stream = file.OpenReadStream();
+            var granularities = form["timestamp_granularities[]"];
             var req = new TranscriptionRequest
             {
                 Model = modelCode,
@@ -699,9 +937,17 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 Prompt = form["prompt"].FirstOrDefault(),
                 ResponseFormat = form["response_format"].FirstOrDefault(),
                 Temperature = Double.TryParse(form["temperature"].FirstOrDefault(), out var t) ? t : null,
+                TimestampGranularities = granularities.Count > 0 ? granularities.ToArray() : null,
+                ChunkingStrategy = DecodeJsonOrText(form["chunking_strategy"].FirstOrDefault()),
+                Include = form["include[]"].Count > 0 ? form["include[]"].ToArray() : form["include"].Count > 0 ? form["include"].ToArray() : null,
             };
             var resp = await tc.TranscribeAsync(req, cancellationToken).ConfigureAwait(false);
-            return Ok(resp);
+
+            // 官方协议：text/srt/vtt 直接返回纯文本，json/verbose_json 返回 snake_case JSON
+            var format = req.ResponseFormat;
+            if (format is "text" or "srt" or "vtt")
+                return Content(resp.Text ?? "", "text/plain");
+            return Content(JsonSerializer.Serialize(resp, GatewayService.SnakeCaseOptions), "application/json");
         }
         catch (Exception ex)
         {
@@ -866,11 +1112,16 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="cancellationToken">取消令牌</param>
     private async Task ProcessChatAsync(IChatRequest request, GatewayProtocol protocol, CancellationToken cancellationToken)
     {
+        // OpenAI 仅在 stream_options.include_usage=true 时输出 usage；必须在协议统一化之前读取
+        var includeUsage = request is ChatCompletionRequest { StreamOptions: { } streamOptions } &&
+            streamOptions.TryGetValue("include_usage", out var includeFlag) && includeFlag.ToBoolean();
+        var responsesRequest = request["OpenAIResponsesRequest"] as OpenAIResponsesRequest;
+
         // 认证校验（支持 Authorization: Bearer 和 x-api-key 两种方式）
         var appKey = gatewayService.ValidateAppKey(GetAuthKey());
         if (appKey == null)
         {
-            await WriteErrorAsync(401, "INVALID_API_KEY", "AppKey 无效或已禁用").ConfigureAwait(false);
+            await WriteErrorAsync(401, "INVALID_API_KEY", "AppKey 无效或已禁用", protocol).ConfigureAwait(false);
             return;
         }
 
@@ -882,12 +1133,12 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         var config = modelService.ResolveAvailableModelByCode(request.Model);
         if (config == null)
         {
-            await WriteErrorAsync(404, "MODEL_NOT_FOUND", $"未找到可用模型 '{request.Model}'").ConfigureAwait(false);
+            await WriteErrorAsync(404, "MODEL_NOT_FOUND", $"未找到可用模型 '{request.Model}'", protocol).ConfigureAwait(false);
             return;
         }
         if (!modelService.IsModelAllowed(appKey, config))
         {
-            await WriteErrorAsync(403, "MODEL_FORBIDDEN", $"当前密钥无权使用模型 '{request.Model}'").ConfigureAwait(false);
+            await WriteErrorAsync(403, "MODEL_FORBIDDEN", $"当前密钥无权使用模型 '{request.Model}'", protocol).ConfigureAwait(false);
             return;
         }
 
@@ -922,18 +1173,48 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 Response.Headers.Append("Connection", "keep-alive");
                 Response.Headers.Append("X-Accel-Buffering", "no");  // 告知 Nginx 等反向代理禁用响应缓冲，保证 SSE 实时推送
 
-                // 输出流式开始事件（Anthropic 需要 message_start + content_block_start）
-                foreach (var sseEvent in GatewayService.FormatStreamStart(request.Model ?? config.Code, protocol))
+                // 同一流的所有块共用同一个响应 id，OpenAI 官方 SDK 要求块内 id 非空
+                var responseId = $"chatcmpl-{Guid.NewGuid():N}";
+
+                // Anthropic 使用独立编码器维护内容块索引与生命周期
+                AnthropicStreamEncoder? anthropicEncoder = null;
+                if (protocol == GatewayProtocol.Anthropic)
                 {
-                    await Response.WriteAsync(sseEvent, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    anthropicEncoder = new AnthropicStreamEncoder($"msg_{Guid.NewGuid():N}", request.Model ?? config.Code);
+                    foreach (var sseEvent in anthropicEncoder.Start())
+                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    // 输出流式开始事件（当前仅 Anthropic 需要，保留扩展点）
+                    foreach (var sseEvent in GatewayService.FormatStreamStart(request.Model ?? config.Code, protocol))
+                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                }
+
+                // OpenAI 首个增量块携带 role=assistant，官方 SDK 依赖该字段建立助手消息
+                if (protocol == GatewayProtocol.OpenAI)
+                {
+                    var roleChunk = GatewayService.FormatOpenAIRoleChunk(responseId, request.Model ?? config.Code);
+                    await Response.WriteAsync(roleChunk, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
                     await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
                 }
 
+                // Responses API 使用独立的事件模型（response.created/output_text.delta/completed）
+                OpenAIResponsesStreamEncoder? responsesEncoder = null;
+                if (protocol == GatewayProtocol.OpenAIResponses)
+                {
+                    responsesEncoder = new OpenAIResponsesStreamEncoder(responseId, request.Model ?? config.Code, responsesRequest);
+                    foreach (var sseEvent in responsesEncoder.Start())
+                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                }
+
                 UsageDetails? lastUsage = null;
-                // 同一流的所有块共用同一个响应 id，OpenAI 官方 SDK 要求块内 id 非空
-                var responseId = $"chatcmpl-{Guid.NewGuid():N}";
                 // 记录本轮是否发出过工具调用事件，供 ConvertEventToChunk 决定 message_done 是否输出 finish_reason
                 var hasToolCalls = false;
+                // 最终轮真实 finish_reason，供 Anthropic 编码器输出正确的 stop_reason
+                String? lastFinishReason = null;
+                // 并行工具调用的 OpenAI index：按首次出现顺序分配，避免多个调用挤在 index=0
+                var toolIndexes = new Dictionary<String, Int32>(StringComparer.Ordinal);
                 await foreach (var ev in gatewayMessageFlow.StreamGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false))
                 {
                     if (enableRecording)
@@ -944,22 +1225,60 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                             thinkingBuilder!.Append(ev.Content);
                     }
                     if (ev.Usage != null) lastUsage = ev.Usage;
+                    if (ev.Type == "message_done" && !ev.FinishReason.IsNullOrEmpty()) lastFinishReason = ev.FinishReason;
 
                     if (ev.Type == "tool_call_start" || ev.Type == "tool_call_done" || ev.Type == "tool_call_error")
                         hasToolCalls = true;
 
-                    var chunk = GatewayService.ConvertEventToChunk(ev, request.Model ?? config.Code, hasToolCalls);
-                    if (chunk != null)
+                    if (responsesEncoder != null)
                     {
-                        chunk.Id ??= responseId;
-                        await WriteStreamChunkAsync(chunk, protocol, cancellationToken).ConfigureAwait(false);
+                        foreach (var sseEvent in responsesEncoder.OnEvent(ev))
+                            await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (anthropicEncoder != null)
+                    {
+                        foreach (var sseEvent in anthropicEncoder.OnEvent(ev))
+                            await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        // Gemini/Ollama 的工具调用必须一次性完整下发，跳过空参数 start，只输出带完整参数的 done
+                        if (!GatewayService.SkipToolCallStart(protocol, ev.Type))
+                        {
+                            var toolIndex = 0;
+                            if (!ev.ToolCallId.IsNullOrEmpty() && !toolIndexes.TryGetValue(ev.ToolCallId!, out toolIndex))
+                            {
+                                toolIndex = toolIndexes.Count;
+                                toolIndexes[ev.ToolCallId!] = toolIndex;
+                            }
+                            var chunk = GatewayService.ConvertEventToChunk(ev, request.Model ?? config.Code, hasToolCalls, toolIndex);
+                            if (chunk != null)
+                            {
+                                chunk.Id ??= responseId;
+                                await WriteStreamChunkAsync(chunk, protocol, includeUsage, cancellationToken).ConfigureAwait(false);
+                            }
+                        }
                     }
                 }
 
-                // 输出流式结束标记
-                var endMarker = GatewayService.FormatStreamEnd(protocol);
-                if (endMarker != null)
-                    await Response.WriteAsync(endMarker, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                // 结束事件由各协议编码器输出（幂等），其余协议使用通用结束标记
+                if (responsesEncoder != null)
+                {
+                    foreach (var sseEvent in responsesEncoder.Complete())
+                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                }
+                else if (anthropicEncoder != null)
+                {
+                    foreach (var sseEvent in anthropicEncoder.Complete(lastFinishReason ?? (hasToolCalls ? "tool_calls" : null), lastUsage))
+                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    // 输出流式结束标记
+                    var endMarker = GatewayService.FormatStreamEnd(protocol);
+                    if (endMarker != null)
+                        await Response.WriteAsync(endMarker, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                }
                 await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
 
                 // 用量记录 + 网关对话记录
@@ -972,7 +1291,10 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 // 非流式：聚合完整响应 → 写出 JSON → 用量/对话记录
                 var result = await gatewayMessageFlow.CompletionGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false);
                 Response.ContentType = "application/json";
-                await Response.WriteAsync(GatewayService.FormatResponse(result, protocol), Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                var body = protocol == GatewayProtocol.OpenAIResponses
+                    ? OpenAIResponsesResponse.From(result, responsesRequest).ToJson()
+                    : GatewayService.FormatResponse(result, protocol);
+                await Response.WriteAsync(body, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
                 // 用量记录 + 网关对话记录
                 gatewayService.RecordUsage(appKey, config, convId, result.Usage);
@@ -985,52 +1307,58 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("限流"))
         {
-            await WriteErrorAsync(429, "RATE_LIMITED", ex.Message).ConfigureAwait(false);
+            await WriteErrorAsync(429, "RATE_LIMITED", ex.Message, protocol).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {
             var statusCode = (Int32?)ex.StatusCode ?? 502;
-            await WriteErrorAsync(statusCode, "MODEL_UNAVAILABLE", ex.Message).ConfigureAwait(false);
+            await WriteErrorAsync(statusCode, "MODEL_UNAVAILABLE", ex.Message, protocol).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // 兜底：捕获来自后端的 ApiException 等非 HttpRequestException 异常，统一返回 502
-            await WriteErrorAsync(502, "MODEL_UNAVAILABLE", ex.Message).ConfigureAwait(false);
+            await WriteErrorAsync(502, "MODEL_UNAVAILABLE", ex.Message, protocol).ConfigureAwait(false);
         }
     }
 
     /// <summary>将流式块按协议格式写入 SSE 响应</summary>
     /// <param name="chunk">内部统一流式块</param>
     /// <param name="protocol">目标协议</param>
+    /// <param name="includeUsage">OpenAI 是否输出 usage 块</param>
     /// <param name="cancellationToken">取消令牌</param>
-    private async Task WriteStreamChunkAsync(ChatResponse chunk, GatewayProtocol protocol, CancellationToken cancellationToken)
+    private async Task WriteStreamChunkAsync(ChatResponse chunk, GatewayProtocol protocol, Boolean includeUsage, CancellationToken cancellationToken)
     {
-        foreach (var sseEvent in GatewayService.FormatStreamEvents(chunk, protocol))
-        {
-            await Response.WriteAsync(sseEvent, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-            await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }
+        foreach (var sseEvent in GatewayService.FormatStreamEvents(chunk, protocol, includeUsage))
+            await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>写入一条完整 SSE 事件并立即刷新</summary>
+    /// <param name="sseEvent">已格式化的 SSE 文本</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private async Task WriteSseAsync(String sseEvent, CancellationToken cancellationToken)
+    {
+        await Response.WriteAsync(sseEvent, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>写入错误响应</summary>
     /// <param name="statusCode">HTTP 状态码</param>
     /// <param name="code">错误码</param>
     /// <param name="message">错误描述</param>
-    private async Task WriteErrorAsync(Int32 statusCode, String code, String message)
+    /// <param name="protocol">目标协议，决定错误信封格式</param>
+    private async Task WriteErrorAsync(Int32 statusCode, String code, String message, GatewayProtocol protocol = GatewayProtocol.OpenAI)
     {
-        Response.StatusCode = statusCode;
-        Response.ContentType = "application/json";
-
-        var error = new Dictionary<String, Object>
+        // 流式响应已开始写入字节后不能再修改状态码，跳过状态码设置避免 InvalidOperationException
+        if (!Response.HasStarted)
         {
-            ["code"] = code,
-            ["message"] = message,
-        };
-        var traceId = HttpContext.TraceIdentifier;
-        if (!String.IsNullOrEmpty(traceId))
-            error["traceId"] = traceId;
+            Response.StatusCode = statusCode;
+            Response.ContentType = "application/json";
+        }
 
-        await Response.WriteAsync(JsonSerializer.Serialize(error, GatewayService.SnakeCaseOptions), Encoding.UTF8).ConfigureAwait(false);
+        var traceId = HttpContext.TraceIdentifier;
+        var body = GatewayService.FormatError(protocol, statusCode, code, message, traceId);
+
+        await Response.WriteAsync(body, Encoding.UTF8).ConfigureAwait(false);
     }
 
     private static Object NormalizeImageEditResponse(ImageGenerationResponse? response, String prompt)

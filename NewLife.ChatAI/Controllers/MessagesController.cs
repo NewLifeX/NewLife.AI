@@ -95,7 +95,7 @@ public class MessagesController(ChatApplicationService chatService, IMessageFlow
 
         using var span = tracer?.NewSpan("ai:ResendStream", new { id, request.Content });
         SetSseHeaders();
-        await StreamEventsAsync(messageService.EditAndResendStreamAsync(id, request.Content, userId, cancellationToken), cancellationToken).ConfigureAwait(false);
+        await StreamEventsAsync(messageService.EditAndResendStreamAsync(id, request.Content, request.AttachmentIds, userId, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>重新生成回复（非流式）</summary>

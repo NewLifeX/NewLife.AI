@@ -5,7 +5,7 @@ using NewLife.ChatAI.Tools;
 namespace NewLife.ChatAI.Handlers;
 
 /// <summary>工具上下文处理器。在 SkillActivationHandler 之后执行，负责按仓位上限完成工具选择，
-/// 并将超出仓位的工具以纯文本目录形式注入 <see cref="IChatContext.SystemSegments"/></summary>
+/// 并将超出仓位的工具以纯文本目录形式注入 <see cref="IChatContext.TailSegments"/></summary>
 /// <remarks>
 /// <para>仓位填充优先级（高 → 低）：</para>
 /// <list type="number">
@@ -18,14 +18,15 @@ namespace NewLife.ChatAI.Handlers;
 /// <item>向量语义排名：对剩余未选工具按用户消息余弦相似度排序，取 Top-N 填满剩余仓位</item>
 /// </list>
 /// <para>工具总数 ≤ <see cref="ChatSetting.ToolSlotLimit"/> 时全量加载，不注入目录。
-/// 超出时将剩余工具以纯名称+描述格式注入目录（不含参数签名，防止 LLM 直接 tool_call）。</para>
+/// 超出时将剩余工具以纯名称+描述格式注入尾部动态段（不含参数签名，防止 LLM 直接 tool_call）。</para>
 /// </remarks>
 /// <param name="toolProviders">工具提供者集合</param>
 /// <param name="skillService">技能服务（可为 null）</param>
 /// <param name="chatSetting">对话配置（读取 <see cref="ChatSetting.ToolSlotLimit"/>）</param>
 /// <param name="localEmbedder">本地文本向量化器；不为 null 时启用向量语义排名补位</param>
+/// <param name="toolRegistry">工具注册表；用于把历史记录中的旧工具名别名解析为新工具名</param>
 [ChatHandlerOrder(Before = 100)]
-public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null) : ChatHandlerBase
+public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null) : ChatHandlerBase
 {
     /// <inheritdoc/>
     public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
@@ -53,12 +54,41 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         var userText = BuildTriggerText(messages, "user");
         var assistantText = BuildTriggerText(messages, "assistant");
 
-        // @引用激活（最高优先级）：解析历史用户消息中的 @工具名，直接加入 SelectedTools
+        // 工具选择优先级：用户消息 @ > 技能 @ > 历史 @/匹配 > 系统工具 > 向量补位
+        // 当前用户消息的 @ 引用最高优先级，避免被技能包或触发词抢先占满仓位
         var allToolNames = providers.SelectMany(p => p.GetTools(null) ?? [])
             .Select(t => t.Function?.Name)
-            .OfType<String>();
+            .OfType<String>()
+            .ToList();
+        if (toolRegistry != null)
+        {
+            foreach (var alias in toolRegistry.Aliases.Keys)
+            {
+                if (!allToolNames.Contains(alias, StringComparer.OrdinalIgnoreCase)) allToolNames.Add(alias);
+            }
+        }
+
+        var currentUserContent = context.UserMessage?.Content
+            ?? messages.LastOrDefault(m => m.Role == "user")?.Content as String;
+        var currentAtReferenced = ToolDiscoveryProvider.ExtractReferencedTools(currentUserContent, allToolNames);
+        foreach (var n in currentAtReferenced)
+            context.SelectedTools.Add(n);
+
+        // 历史用户消息中的 @工具引用：当前消息已处理，这里补齐历史轮次
         var atReferenced = ToolDiscoveryProvider.ExtractReferencedTools(userText, allToolNames);
         foreach (var n in atReferenced)
+            context.SelectedTools.Add(n);
+
+        // 技能内容里的 @工具（主技能 + 会话技能包 + 系统技能），由 SkillActivationHandler 预先收集
+        if (context["SkillToolNames"] is ISet<String> skillToolNames)
+        {
+            foreach (var n in skillToolNames)
+                context.SelectedTools.Add(n);
+        }
+
+        // 助手回复中的 @工具名：兑现"在回复里 @ 即可激活"的承诺，下一轮注入完整 Schema
+        var atReferencedByAssistant = ToolDiscoveryProvider.ExtractReferencedTools(assistantText, allToolNames);
+        foreach (var n in atReferencedByAssistant)
             context.SelectedTools.Add(n);
 
         // 触发词命中（NativeTool — 历史用户消息，命中后长期保留）
@@ -77,7 +107,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             var lastMatched = skillService.MatchNativeToolNamesByAssistantContent(lastAssistantContent);
             foreach (var n in lastMatched)
             {
-                context.SystemSegments.Add(Localization.Translate("[System] Tool {0} was activated because the previous assistant reply matched its trigger words; call it in this round as needed.", n));
+                context.TailSegments.Add(Localization.Translate("[System] Tool {0} was activated because the previous assistant reply matched its trigger words; call it in this round as needed.", n));
             }
         }
 
@@ -102,8 +132,32 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             }
         }
 
+        // 历史轮次已实际注入的工具（user 消息 ToolNames 记录当轮可用工具）：只增不减，
+        // 避免向量补位按当前问题重新排名，导致 tools 段每轮变化、前缀缓存整体失效
+        if (context is MessageFlowContext flowHistory)
+        {
+            foreach (var message in flowHistory.HistoryMessages)
+            {
+                if (!message.Role.EqualIgnoreCase("user") || message.ToolNames.IsNullOrEmpty()) continue;
+                foreach (var name in message.ToolNames.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var toolName = name.Trim();
+                    if (!toolName.IsNullOrEmpty()) context.SelectedTools.Add(toolName);
+                }
+            }
+        }
+
         // 获取全量工具列表（null=不过滤）用于总数判断
         var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).ToList();
+
+        // 旧工具名统一解析成正式名，避免历史 ToolNames / tool_call 里的别名把已改名的工具挡在 Schema 外
+        if (toolRegistry != null && context.SelectedTools.Count > 0)
+        {
+            var normalized = context.SelectedTools.Select(toolRegistry.ResolveName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            context.SelectedTools.Clear();
+            foreach (var name in normalized) context.SelectedTools.Add(name);
+        }
+
         var threshold = chatSetting.ToolSlotLimit;
 
         // 全量模式：工具总数未超过仓位（或阈值 ≤ 0 表示无限制），直接全量加入 SelectedTools，不注入目录
@@ -156,10 +210,14 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         }
         }
 
-        // 超出仓位的工具以纯文本目录注入 system（不含参数签名，防止 LLM 在无完整 schema 时直接 tool_call）
+        // 超出仓位的工具以纯文本目录注入尾部动态段（不含参数签名，防止 LLM 在无完整 schema 时直接 tool_call）
+        // 目录随工具清单变化，属于轮次级内容；放尾部避免每次工具变化都把整段历史缓存冲掉
         var catalog = ToolDiscoveryProvider.BuildToolCatalog(providers, context.SelectedTools);
         if (!catalog.IsNullOrWhiteSpace())
-            context.SystemSegments.Add(catalog);
+        {
+            context.TailSegments.Add(catalog);
+            context["ToolCatalogChars"] = catalog.Length;
+        }
 
         return Task.CompletedTask;
     }

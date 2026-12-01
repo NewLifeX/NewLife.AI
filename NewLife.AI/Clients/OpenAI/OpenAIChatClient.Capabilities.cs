@@ -87,6 +87,13 @@ public partial class OpenAIChatClient
             foreach (var g in request.TimestampGranularities)
                 form.Add(new StringContent(g), "timestamp_granularities[]");
         }
+        if (request.ChunkingStrategy != null)
+            form.Add(new StringContent(JsonHost.Write(request.ChunkingStrategy) ?? "{}"), "chunking_strategy");
+        if (request.Include != null)
+        {
+            foreach (var item in request.Include)
+                form.Add(new StringContent(item), "include[]");
+        }
 
         using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = form };
         SetHeaders(req, null, _options);
@@ -124,10 +131,23 @@ public partial class OpenAIChatClient
 
         var resp = new TranscriptionResponse
         {
+            Task = dic["task"] as String,
             Text = dic["text"] as String,
             Language = dic["language"] as String,
             Duration = dic.TryGetValue("duration", out var d) ? d.ToDouble() : null,
         };
+
+        if (dic.TryGetValue("usage", out var usageObj) && usageObj is IDictionary<String, Object> usageDic)
+        {
+            resp.Usage = new TranscriptionUsage
+            {
+                Type = usageDic.TryGetValue("type", out var type) ? type as String : null,
+                Seconds = usageDic.TryGetValue("seconds", out var sec) ? sec.ToDouble() : null,
+                InputTokens = usageDic.TryGetValue("input_tokens", out var it) ? it.ToInt() : 0,
+                OutputTokens = usageDic.TryGetValue("output_tokens", out var ot) ? ot.ToInt() : 0,
+                TotalTokens = usageDic.TryGetValue("total_tokens", out var tt) ? tt.ToInt() : 0,
+            };
+        }
 
         if (dic.TryGetValue("segments", out var segs) && segs is IList<Object> segList)
         {

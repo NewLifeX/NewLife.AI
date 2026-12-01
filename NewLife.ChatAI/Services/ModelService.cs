@@ -35,7 +35,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         {
             var iuser = ManageProvider.Provider?.FindByID(appKey.UserId) as IUser;
             roleIds = iuser?.RoleIds?.SplitAsInt() ?? [];
-            departmentId = iuser?.DepartmentID ?? 0;
+            departmentId = iuser?.DepartmentId ?? 0;
         }
 
         var models = ModelConfig.FindAllByPermission(roleIds, departmentId);

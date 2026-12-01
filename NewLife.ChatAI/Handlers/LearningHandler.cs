@@ -61,7 +61,8 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
             var memoryContext = analysisService.MemoryService.BuildContextForUser(userId);
             if (memoryContext.IsNullOrEmpty()) return;
 
-            context.SystemSegments.Add(memoryContext);
+            // 记忆随当前 query 预过滤，可能每轮变化，放尾部动态段
+            context.TailSegments.Add(memoryContext);
         }
         catch (Exception ex)
         {

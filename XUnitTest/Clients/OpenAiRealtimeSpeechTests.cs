@@ -71,6 +71,29 @@ public class OpenAiRealtimeSpeechTests
     }
 
     [Fact]
+    [DisplayName("SpeechAsync_Instructions属性_写入Realtime会话指令")]
+    public async Task SpeechAsync_InstructionsProperty_PropagatesToSession()
+    {
+        var cts = TimeoutToken();
+        using var server = new LocalWebSocketServer(async (s, _, ct) =>
+        {
+            for (var i = 0; i < 3; i++) await s.ReceiveTextAsync(ct);
+            await s.SendTextAsync("{\"type\":\"response.output_audio.delta\",\"delta\":\"AQID\"}", ct);
+            await s.SendTextAsync("{\"type\":\"response.done\",\"response\":{\"status\":\"completed\"}}", ct);
+        });
+
+        using var client = new OpenAIChatClient(new AiClientOptions { Endpoint = server.Endpoint, ApiKey = "test" });
+        await client.SpeechAsync(new SpeechRequest { Input = "你好", Voice = "alloy", Instructions = "轻声慢读" }, cts);
+        await server.HandlerTask;
+
+        var session = JsonParser.Decode(server.ReceivedMessages[0])!;
+        var sessionObj = (IDictionary<String, Object?>)session["session"]!;
+        var instructions = sessionObj["instructions"] as String;
+        Assert.Contains("轻声慢读", instructions);
+        Assert.Contains("Read the user's message aloud exactly", instructions);
+    }
+
+    [Fact]
     [DisplayName("SpeechAsync_请求pcm格式_返回原始PCM")]
     public async Task SpeechAsync_PcmFormat_ReturnsRawPcm()
     {
@@ -157,13 +180,14 @@ public class OpenAiRealtimeSpeechTests
     public void SpeechRequest_DefaultModel_IsNull() => Assert.Null(new SpeechRequest().Model);
 
     [Fact]
-    [DisplayName("SupportsSpeechStreaming_仅Realtime模型返回true")]
-    public void SupportsSpeechStreaming_OnlyRealtime()
+    [DisplayName("SupportsSpeechStreaming_Realtime与SSE模型均返回true")]
+    public void SupportsSpeechStreaming_AllModels()
     {
         using var client = new OpenAIChatClient(new AiClientOptions { ApiKey = "test" });
 
         Assert.True(client.SupportsSpeechStreaming("gpt-realtime-2.1-mini"));
+        Assert.True(client.SupportsSpeechStreaming("tts-1"));
+        Assert.True(client.SupportsSpeechStreaming("gpt-4o-mini-tts"));
         Assert.True(client.SupportsSpeechStreaming(null));
-        Assert.False(client.SupportsSpeechStreaming("tts-1"));
     }
 }

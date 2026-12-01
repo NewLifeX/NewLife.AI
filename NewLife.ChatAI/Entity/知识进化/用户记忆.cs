@@ -216,12 +216,12 @@ public partial class UserMemory
                 case "Id": _Id = value.ToLong(); break;
                 case "UserId": _UserId = value.ToInt(); break;
                 case "ConversationId": _ConversationId = value.ToLong(); break;
-                case "Category": _Category = Convert.ToString(value); break;
-                case "Key": _Key = Convert.ToString(value); break;
-                case "Value": _Value = Convert.ToString(value); break;
+                case "Category": _Category = value?.ToString(); break;
+                case "Key": _Key = value?.ToString(); break;
+                case "Value": _Value = value?.ToString(); break;
                 case "Confidence": _Confidence = value.ToInt(); break;
-                case "Scope": _Scope = Convert.ToString(value); break;
-                case "Source": _Source = Convert.ToString(value); break;
+                case "Scope": _Scope = value?.ToString(); break;
+                case "Source": _Source = value?.ToString(); break;
                 case "Status": _Status = value.ToInt(); break;
                 case "ReviewUserId": _ReviewUserId = value.ToInt(); break;
                 case "ReviewTime": _ReviewTime = value.ToDateTime(); break;
@@ -229,7 +229,7 @@ public partial class UserMemory
                 case "ParentId": _ParentId = value.ToLong(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "ExpireTime": _ExpireTime = value.ToDateTime(); break;
-                case "TraceId": _TraceId = Convert.ToString(value); break;
+                case "TraceId": _TraceId = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
                 default: base[name] = value; break;

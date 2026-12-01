@@ -7,6 +7,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using NewLife;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Services;
 
@@ -87,12 +89,19 @@ public class InMemoryChatApplicationService
             if (index < 0) continue;
 
             var source = item.Value[index];
-            var updated = new MessageDto(source.Id, source.ConversationId, source.Role, request.Content, source.ThinkingContent, source.ThinkingMode, source.Attachments, DateTime.Now);
+            var attachments = request.AttachmentIds != null ? NormalizeAttachments(request.AttachmentIds) : source.Attachments;
+            var updated = new MessageDto(source.Id, source.ConversationId, source.Role, request.Content, source.ThinkingContent, source.ThinkingMode, attachments, DateTime.Now);
             item.Value[index] = updated;
             return Task.FromResult<MessageDto?>(updated);
         }
 
         return Task.FromResult<MessageDto?>(null);
+    }
+
+    private static String? NormalizeAttachments(IReadOnlyList<String> attachmentIds)
+    {
+        var ids = attachmentIds.Select(e => e.ToLong()).Where(e => e > 0).Distinct().ToArray();
+        return ids.Length > 0 ? ids.ToJson() : null;
     }
 
     public Task<MessageDto?> RegenerateMessageAsync(Int64 messageId, CancellationToken cancellationToken)

@@ -292,13 +292,13 @@ public partial class Conversation
             {
                 case "Id": _Id = value.ToLong(); break;
                 case "UserId": _UserId = value.ToInt(); break;
-                case "UserName": _UserName = Convert.ToString(value); break;
+                case "UserName": _UserName = value?.ToString(); break;
                 case "AppKeyId": _AppKeyId = value.ToInt(); break;
-                case "Title": _Title = Convert.ToString(value); break;
+                case "Title": _Title = value?.ToString(); break;
                 case "ModelId": _ModelId = value.ToInt(); break;
-                case "ModelName": _ModelName = Convert.ToString(value); break;
+                case "ModelName": _ModelName = value?.ToString(); break;
                 case "SkillId": _SkillId = value.ToInt(); break;
-                case "SkillName": _SkillName = Convert.ToString(value); break;
+                case "SkillName": _SkillName = value?.ToString(); break;
                 case "ThinkingMode": _ThinkingMode = (NewLife.AI.Models.ThinkingMode)value.ToInt(); break;
                 case "IsPinned": _IsPinned = value.ToBoolean(); break;
                 case "MessageCount": _MessageCount = value.ToInt(); break;
@@ -307,16 +307,16 @@ public partial class Conversation
                 case "OutputTokens": _OutputTokens = value.ToInt(); break;
                 case "TotalTokens": _TotalTokens = value.ToInt(); break;
                 case "ElapsedMs": _ElapsedMs = value.ToInt(); break;
-                case "Source": _Source = Convert.ToString(value); break;
+                case "Source": _Source = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
-                case "TraceId": _TraceId = Convert.ToString(value); break;
+                case "TraceId": _TraceId = value?.ToString(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

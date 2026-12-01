@@ -32,8 +32,14 @@ public class AnthropicResponse : IChatResponse
     /// <summary>内容块列表。[{type:"text", text:"..."}]</summary>
     public IList<AnthropicContentBlock>? Content { get; set; }
 
-    /// <summary>停止原因。end_turn/max_tokens/tool_use</summary>
+    /// <summary>停止原因。end_turn/max_tokens/tool_use/stop_sequence</summary>
     public String? StopReason { get; set; }
+
+    /// <summary>命中的停止序列</summary>
+    public String? StopSequence { get; set; }
+
+    /// <summary>服务等级</summary>
+    public String? ServiceTier { get; set; }
 
     /// <summary>令牌用量统计</summary>
     public AnthropicUsage? Usage { get; set; }
@@ -231,8 +237,12 @@ public class AnthropicResponse : IChatResponse
     internal static FinishReason? MapStopReason(String? stopReason) => stopReason switch
     {
         "end_turn" => FinishReason.Stop,
+        "stop_sequence" => FinishReason.Stop,
+        "pause_turn" => FinishReason.Stop,
         "max_tokens" => FinishReason.Length,
+        "model_context_window_exceeded" => FinishReason.Length,
         "tool_use" => FinishReason.ToolCalls,
+        "refusal" => FinishReason.ContentFilter,
         _ => null,
     };
 
@@ -270,24 +280,58 @@ public class AnthropicResponse : IChatResponse
             foreach (var choice in response.Messages)
             {
                 var msg = choice.Message ?? choice.Delta;
-                if (msg?.Content != null)
+                if (msg != null)
                 {
-                    var text = msg.Content is String s ? s : msg.Content.ToString();
-                    content.Add(new AnthropicContentBlock { Type = "text", Text = text });
+                    // 思考块需带签名原样回传，供后续多轮/工具轮次使用
+                    if (!msg.ReasoningContent.IsNullOrEmpty())
+                    {
+                        content.Add(new AnthropicContentBlock
+                        {
+                            Type = "thinking",
+                            Thinking = msg.ReasoningContent,
+                            Signature = msg["Signature"] as String,
+                        });
+                    }
+
+                    var text = msg.Content is String s ? s : msg.Content?.ToString();
+                    if (!text.IsNullOrEmpty() || !msg.Refusal.IsNullOrEmpty())
+                        content.Add(new AnthropicContentBlock { Type = "text", Text = text ?? msg.Refusal });
+
+                    if (msg.ToolCalls is { Count: > 0 })
+                    {
+                        foreach (var tc in msg.ToolCalls)
+                        {
+                            var input = tc.Function?.Arguments.IsNullOrEmpty() == false
+                                ? JsonParser.Decode(tc.Function!.Arguments) ?? new Dictionary<String, Object?>()
+                                : new Dictionary<String, Object?>();
+                            content.Add(new AnthropicContentBlock
+                            {
+                                Type = "tool_use",
+                                Id = tc.Id,
+                                Name = tc.Function?.Name,
+                                Input = input,
+                            });
+                        }
+                    }
                 }
                 if (choice.FinishReason != null)
                     stopReason = MapFinishReason(choice.FinishReason);
             }
         }
 
+        // Anthropic 协议要求 content 至少有一个块
+        if (content.Count == 0)
+            content.Add(new AnthropicContentBlock { Type = "text", Text = "" });
+
         return new AnthropicResponse
         {
-            Id = response.Id ?? $"msg_{Guid.NewGuid():N}",
+            Id = response.Id != null && response.Id.StartsWith("msg_") ? response.Id : $"msg_{Guid.NewGuid():N}",
             Type = "message",
             Role = "assistant",
             Model = response.Model,
             Content = content,
             StopReason = stopReason ?? "end_turn",
+            ServiceTier = response.ServiceTier,
             Usage = response.Usage != null ? AnthropicUsage.From(response.Usage) : null,
         };
     }
@@ -386,6 +430,7 @@ public class AnthropicResponse : IChatResponse
         FinishReason.Stop => "end_turn",
         FinishReason.Length => "max_tokens",
         FinishReason.ToolCalls => "tool_use",
+        FinishReason.ContentFilter => "refusal",
         _ => "end_turn",
     };
     #endregion
@@ -490,7 +535,13 @@ public class AnthropicStreamEvent
     /// <summary>将流式事件转换为内部统一 ChatResponse chunk</summary>
     /// <param name="model">模型编码</param>
     /// <returns>对应的 ChatResponse，无需转换时返回 null</returns>
-    public ChatResponse? ToChunkResponse(String? model = null)
+    public ChatResponse? ToChunkResponse(String? model = null) => ToChunkResponse(model, null);
+
+    /// <summary>将流式事件转换为内部统一 ChatResponse chunk。携带工具块状态时支持 tool_use + input_json_delta 流式工具调用</summary>
+    /// <param name="model">模型编码</param>
+    /// <param name="toolBlocks">工具块状态，键为 content_block index；可为 null（不解析流式工具参数）</param>
+    /// <returns>对应的 ChatResponse，无需转换时返回 null</returns>
+    public ChatResponse? ToChunkResponse(String? model, IDictionary<Int32, ToolCall>? toolBlocks)
     {
         var response = new ChatResponse
         {
@@ -508,6 +559,21 @@ public class AnthropicStreamEvent
                 return response;
 
             case "content_block_start":
+                // tool_use 块开始：记录 Id/Name，先产出带 Id/Name 的首个增量块（参数为空串，后续 delta 追加）
+                if (ContentBlock?.Type == "tool_use" && !ContentBlock.Id.IsNullOrEmpty())
+                {
+                    var call = new ToolCall
+                    {
+                        Id = ContentBlock.Id,
+                        Type = "function",
+                        Function = new FunctionCall { Name = ContentBlock.Name ?? "", Arguments = "" },
+                    };
+                    var index = Index ?? 0;
+                    toolBlocks?[index] = call;
+                    response.AddToolCallDelta(call.Id, call.Function.Name, "", null, index);
+                    return response;
+                }
+
                 // redacted_thinking 块：加密数据需随消息 Items 透传，供多轮/工具轮次原样回传
                 if (ContentBlock?.Type == "redacted_thinking" && !ContentBlock.Data.IsNullOrEmpty())
                 {
@@ -537,6 +603,17 @@ public class AnthropicStreamEvent
                     sc.Delta["Signature"] = Delta.Signature;
                     return response;
                 }
+                // input_json_delta：按 content_block index 找到对应 tool_use，追加参数分片
+                if (Delta?.Type == "input_json_delta" && !Delta.PartialJson.IsNullOrEmpty()
+                    && toolBlocks != null && toolBlocks.TryGetValue(Index ?? 0, out var toolCall))
+                {
+                    response.AddToolCallDelta(toolCall.Id, toolCall.Function?.Name, Delta.PartialJson, null, Index ?? 0);
+                    return response;
+                }
+                return null;
+
+            case "content_block_stop":
+                toolBlocks?.Remove(Index ?? 0);
                 return null;
 
             case "message_delta":

@@ -206,22 +206,22 @@ public partial class SuggestedQuestion
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "Title": _Title = Convert.ToString(value); break;
-                case "Question": _Question = Convert.ToString(value); break;
+                case "Title": _Title = value?.ToString(); break;
+                case "Question": _Question = value?.ToString(); break;
                 case "ConversationId": _ConversationId = value.ToLong(); break;
                 case "MessageId": _MessageId = value.ToLong(); break;
-                case "Icon": _Icon = Convert.ToString(value); break;
-                case "Color": _Color = Convert.ToString(value); break;
+                case "Icon": _Icon = value?.ToString(); break;
+                case "Color": _Color = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "CacheDuration": _CacheDuration = value.ToInt(); break;
                 case "HitCount": _HitCount = value.ToInt(); break;
                 case "HeatScore": _HeatScore = value.ToDouble(); break;
                 case "LastHitTime": _LastHitTime = value.ToDateTime(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
                 default: base[name] = value; break;
             }

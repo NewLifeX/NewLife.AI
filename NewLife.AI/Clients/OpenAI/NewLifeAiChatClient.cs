@@ -37,19 +37,134 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
     #endregion
 
     #region OpenAI Responses API（/v1/responses）
-    /// <summary>OpenAI Responses API 非流式。路径 /v1/responses，语义与 Chat Completions 一致</summary>
+    /// <summary>OpenAI Responses API 非流式。使用 input/instructions 与 output 数组协议</summary>
     /// <param name="request">对话请求</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>对话响应</returns>
-    public virtual Task<IChatResponse> ResponsesAsync(IChatRequest request, CancellationToken cancellationToken = default)
-        => ChatViaPathAsync(request, "/v1/responses", cancellationToken);
+    public virtual async Task<IChatResponse> ResponsesAsync(IChatRequest request, CancellationToken cancellationToken = default)
+    {
+        request.Stream = false;
+        var body = OpenAIResponsesRequest.FromChatRequest(request);
+        var url = BuildApiUrl("/v1/responses");
 
-    /// <summary>OpenAI Responses API 流式。路径 /v1/responses</summary>
+        var responseText = await PostAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        var resp = responseText.ToJsonEntity<OpenAIResponsesResponse>(JsonOptions) ?? new OpenAIResponsesResponse();
+        if (resp.Model.IsNullOrEmpty()) resp.Model = request.Model;
+        return resp.ToChatResponse();
+    }
+
+    /// <summary>OpenAI Responses API 流式。解析 response.* 事件并转换为统一增量块</summary>
     /// <param name="request">对话请求</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>流式响应块序列</returns>
-    public virtual IAsyncEnumerable<IChatResponse> ResponsesStreamAsync(IChatRequest request, CancellationToken cancellationToken = default)
-        => ChatStreamViaPathAsync(request, "/v1/responses", cancellationToken);
+    public virtual async IAsyncEnumerable<IChatResponse> ResponsesStreamAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        request.Stream = true;
+        var body = OpenAIResponsesRequest.FromChatRequest(request);
+        var url = BuildApiUrl("/v1/responses");
+
+        using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+
+        var hasToolCalls = false;
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
+        {
+            var data = sse.Data.Trim();
+            if (data.Length == 0) continue;
+
+            var dic = JsonParser.Decode(data);
+            if (dic == null) continue;
+            var type = sse.Event ?? dic["type"] as String;
+
+            switch (type)
+            {
+                case "response.output_text.delta":
+                    {
+                        var delta = dic["delta"] as String;
+                        if (!delta.IsNullOrEmpty())
+                        {
+                            var chunk = new ChatResponse { Object = "chat.completion.chunk", Model = request.Model };
+                            chunk.AddDelta(delta);
+                            yield return chunk;
+                        }
+                        break;
+                    }
+                case "response.reasoning_summary_text.delta":
+                    {
+                        var delta = dic["delta"] as String;
+                        if (!delta.IsNullOrEmpty())
+                        {
+                            var chunk = new ChatResponse { Object = "chat.completion.chunk", Model = request.Model };
+                            chunk.AddDelta(null, delta);
+                            yield return chunk;
+                        }
+                        break;
+                    }
+                case "response.output_item.done":
+                    {
+                        // function_call 项在完成时才携带完整 arguments；转成统一工具调用增量块，供 ToolChatClient 执行
+                        if (dic["item"] is IDictionary<String, Object> item && (item["type"] as String).EqualIgnoreCase("function_call"))
+                        {
+                            var callId = item["call_id"] as String ?? item["id"] as String ?? "";
+                            var name = item["name"] as String ?? "";
+                            var arguments = item["arguments"] as String ?? "{}";
+
+                            var chunk = new ChatResponse { Object = "chat.completion.chunk", Model = request.Model };
+                            chunk.AddToolCallDelta(callId, name, arguments);
+                            hasToolCalls = true;
+                            yield return chunk;
+                        }
+                        break;
+                    }
+                case "response.completed":
+                case "response.incomplete":
+                    {
+                        var chunk = new ChatResponse { Object = "chat.completion.chunk", Model = request.Model };
+                        var usage = GetResponsesUsage(dic);
+                        var incompleteReason = type == "response.incomplete" && dic["response"] is IDictionary<String, Object> respDic2 &&
+                            respDic2["incomplete_details"] is IDictionary<String, Object> details2 && details2["reason"] is String reason2
+                            ? reason2
+                            : null;
+                        var finish = hasToolCalls
+                            ? FinishReason.ToolCalls
+                            : incompleteReason.EqualIgnoreCase("content_filter")
+                                ? FinishReason.ContentFilter
+                                : type == "response.incomplete" ? FinishReason.Length : FinishReason.Stop;
+                        chunk.AddDelta(null, finishReason: finish);
+                        chunk.Usage = usage;
+                        yield return chunk;
+                        yield break;
+                    }
+                case "response.failed":
+                case "error":
+                    {
+                        var message = dic.TryGetValue("message", out var mv) ? mv as String : null;
+                        if (message.IsNullOrEmpty() && dic.TryGetValue("response", out var rv) && rv is IDictionary<String, Object> respDic &&
+                            respDic.TryGetValue("error", out var ev) && ev is IDictionary<String, Object> err)
+                            message = err.TryGetValue("message", out var em) ? em as String : null;
+                        throw new HttpRequestException(L.T("[{0}] Responses error {1}", Name, message ?? data));
+                    }
+            }
+        }
+    }
+
+    /// <summary>从 response.completed 事件中提取用量</summary>
+    /// <param name="dic">事件字典</param>
+    /// <returns>用量统计，未提供时返回 null</returns>
+    private static UsageDetails? GetResponsesUsage(IDictionary<String, Object> dic)
+    {
+        if (dic["response"] is not IDictionary<String, Object> resp) return null;
+        if (resp["usage"] is not IDictionary<String, Object> usage) return null;
+
+        return new UsageDetails
+        {
+            InputTokens = usage.TryGetValue("input_tokens", out var it) ? it.ToInt() : 0,
+            OutputTokens = usage.TryGetValue("output_tokens", out var ot) ? ot.ToInt() : 0,
+            TotalTokens = usage.TryGetValue("total_tokens", out var tt) ? tt.ToInt() : 0,
+            CachedInputTokens = usage.TryGetValue("input_tokens_details", out var ind) && ind is IDictionary<String, Object> inputDetails && inputDetails.TryGetValue("cached_tokens", out var ct) ? ct.ToInt() : 0,
+            ReasoningTokens = usage.TryGetValue("output_tokens_details", out var outd) && outd is IDictionary<String, Object> outputDetails && outputDetails.TryGetValue("reasoning_tokens", out var rt) ? rt.ToInt() : 0,
+        };
+    }
     #endregion
 
     #region Anthropic Messages API（/v1/messages）
@@ -82,6 +197,8 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
+        // content_block index → tool_use，供 input_json_delta 找回工具编号与名称
+        var toolBlocks = new Dictionary<Int32, ToolCall>();
 
         while (true)
         {
@@ -100,7 +217,7 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
             EnsureNoStreamError(data, Name);
 
             IChatResponse? chunk = null;
-            try { chunk = data.ToJsonEntity<AnthropicStreamEvent>(JsonOptions)?.ToChunkResponse(request.Model); }
+            try { chunk = data.ToJsonEntity<AnthropicStreamEvent>(JsonOptions)?.ToChunkResponse(request.Model, toolBlocks); }
             catch (Exception ex) { LogParseChunkError(data, ex); }
             if (chunk != null) yield return chunk;
         }

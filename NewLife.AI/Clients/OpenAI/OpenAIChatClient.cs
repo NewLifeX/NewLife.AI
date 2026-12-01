@@ -12,17 +12,18 @@ namespace NewLife.AI.Clients.OpenAI;
 /// <remarks>用连接选项初始化 OpenAI 客户端</remarks>
 // ── OpenAI 原生 ──────────────────────────────────────────────────────────────────────
 [AiClient("OpenAI", "OpenAI", "https://api.openai.com", Description = "OpenAI GPT 系列模型", Order = 1)]
-// GPT-6 系列（2026-11 在售：Astra 旗舰、6.1 Sol/Terra 均衡、Luna 轻量）
-[AiClientModel("gpt-6-astra", "GPT-6 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 69, OutputPrice = 345, CachedInputPrice = 6.9)]
-[AiClientModel("gpt-6.1-sol", "GPT-6.1 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69)]
-[AiClientModel("gpt-6.1-terra", "GPT-6.1 Terra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.345)]
-[AiClientModel("gpt-6-luna", "GPT-6 Luna", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069)]
-[AiClientModel("gpt-5.6", "GPT-5.6", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 2.76, CacheCreationPrice = 34.5)]
-[AiClientModel("gpt-5.5", "GPT-5.5", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 34.5, OutputPrice = 207, CachedInputPrice = 3.45)]
-[AiClientModel("gpt-5.4", "GPT-5.4", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 17.25, OutputPrice = 103.5, CachedInputPrice = 1.725)]
-[AiClientModel("gpt-5.4-mini", "GPT-5.4 Mini", Code = "OpenAI", Vision = true, FunctionCalling = true, InputPrice = 5.175, OutputPrice = 31.05, CachedInputPrice = 0.518)]
-// 推理 + 图像代表（历史 GPT-4.x/o3 由模型元数据表承载）
-[AiClientModel("o4-mini", "o4 Mini", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ReasoningEfforts = "low,medium,high", InputPrice = 7.59, OutputPrice = 30.36, CachedInputPrice = 1.898)]
+// GPT-6.2 系列（2026-11 在售旗舰：Astra、Sol；上一代 6.1 Sol/Terra、6 Luna 保留）
+[AiClientModel("gpt-6.2-astra", "GPT-6.2 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 55.2, OutputPrice = 276, CachedInputPrice = 2.76, CacheCreationPrice = 69)]
+[AiClientModel("gpt-6.2-sol", "GPT-6.2 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69, CacheCreationPrice = 17.25)]
+[AiClientModel("gpt-6-astra", "GPT-6 Astra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 69, OutputPrice = 345, CachedInputPrice = 6.9)]
+[AiClientModel("gpt-6.1-sol", "GPT-6.1 Sol", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 13.8, OutputPrice = 69, CachedInputPrice = 0.69)]
+[AiClientModel("gpt-6.1-terra", "GPT-6.1 Terra", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.345)]
+[AiClientModel("gpt-6-luna", "GPT-6 Luna", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 0.69, OutputPrice = 3.45, CachedInputPrice = 0.069)]
+[AiClientModel("gpt-5.6", "GPT-5.6", Code = "OpenAI", Thinking = true, Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, ReasoningEfforts = "none,low,medium,high,xhigh,max", InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 2.76, CacheCreationPrice = 34.5)]
+[AiClientModel("gpt-5.5", "GPT-5.5", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, InputPrice = 34.5, OutputPrice = 207, CachedInputPrice = 3.45)]
+[AiClientModel("gpt-5.4", "GPT-5.4", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 1050000, MaxOutputTokens = 128000, InputPrice = 17.25, OutputPrice = 103.5, CachedInputPrice = 1.725)]
+[AiClientModel("gpt-5.4-mini", "GPT-5.4 Mini", Code = "OpenAI", Vision = true, FunctionCalling = true, ContextLength = 400000, MaxOutputTokens = 128000, InputPrice = 5.175, OutputPrice = 31.05, CachedInputPrice = 0.5175)]
+// 图像代表（历史 GPT-4.x/o4-mini 由模型元数据表承载，o4-mini 已于 2026-10-23 关停）
 [AiClientModel("dall-e-3", "DALL·E 3", Code = "OpenAI", ImageGeneration = true, FunctionCalling = false, InputPrice = 0.276)]
 public partial class OpenAIChatClient : OpenAIClientBase,
     IImageClient, IVideoClient, ISpeechClient, ITranscriptionClient, IEmbeddingClient
@@ -86,6 +87,7 @@ public partial class OpenAIChatClient : OpenAIClientBase,
                     Url = d["url"] as String,
                     B64Json = d["b64_json"] as String,
                     RevisedPrompt = d["revised_prompt"] as String,
+                    RaiFilteredReason = d["rai_filtered_reason"] as String,
                 });
             }
             resp.Data = [.. items];
@@ -113,6 +115,9 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         request.Model = model;
         if (IsRealtimeSpeechModel(model)) return await RealtimeSpeechAsync(request, cancellationToken).ConfigureAwait(false);
 
+        // 非流式合成必须返回音频二进制；即使调用方误填 stream_format，也不能让服务端改回 SSE 事件流
+        request.StreamFormat = null;
+
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段（原手动判 /v1 逻辑收敛于此）
         var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/audio/speech");
 
@@ -130,14 +135,15 @@ public partial class OpenAIChatClient : OpenAIClientBase,
     public virtual Task<Byte[]> SpeechAsync(String input, String voice, String? model = null, String? responseFormat = null, Double? speed = null, CancellationToken cancellationToken = default)
         => SpeechAsync(new SpeechRequest { Input = input, Voice = voice, Model = model, ResponseFormat = responseFormat, Speed = speed }, cancellationToken);
 
-    /// <summary>流式语音合成。Realtime 模型逐段返回 PCM16 24kHz 单声道，其余模型暂未实现</summary>
+    /// <summary>流式语音合成。Realtime 模型逐段返回 PCM16 24kHz 单声道，其余模型按 SSE 返回音频分片</summary>
     /// <remarks>
     /// Realtime 模型（如 gpt-realtime-2.1-mini）通过 wss://api.openai.com/v1/realtime 实时推送 base64 PCM 分片。
-    /// 非 Realtime 模型通过 SSE 分块 /v1/audio/speech?stream=true 实现，暂未实现时抛出 <see cref="NotSupportedException"/>。
+    /// 非 Realtime 模型走 /v1/audio/speech 的 SSE 流：请求 stream_format=sse，响应事件 speech.audio.delta 携带
+    /// base64 音频分片，speech.audio.done 表示结束。
     /// </remarks>
     /// <param name="request">语音合成请求</param>
     /// <param name="cancellationToken">取消令牌</param>
-    /// <returns>逐段返回 PCM 音频分片</returns>
+    /// <returns>逐段返回音频分片</returns>
     public virtual IAsyncEnumerable<Byte[]> SpeechStreamAsync(SpeechRequest request, CancellationToken cancellationToken = default)
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
@@ -147,13 +153,43 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         request.Model = model;
         if (IsRealtimeSpeechModel(model)) return RealtimeSpeechStreamAsync(request, model, cancellationToken);
 
-        throw new NotSupportedException("[ISpeechClient] Streaming speech synthesis is not implemented yet");
+        request.StreamFormat = "sse";
+        return SpeechSseStreamAsync(request, cancellationToken);
     }
 
-    /// <summary>判断指定模型是否支持流式语音合成。Realtime 模型（含 -realtime）返回 true</summary>
+    /// <summary>通过 /v1/audio/speech 的 SSE 事件流读取音频分片</summary>
+    /// <param name="request">语音合成请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>音频分片序列</returns>
+    private async IAsyncEnumerable<Byte[]> SpeechSseStreamAsync(SpeechRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/audio/speech");
+
+        using var httpResponse = await PostStreamAsync(url, request, null, _options, cancellationToken).ConfigureAwait(false);
+        using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
+        {
+            var data = sse.Data.Trim();
+            if (data.Length == 0) continue;
+            if (data == "[DONE]") break;
+
+            var dic = JsonParser.Decode(data);
+            if (dic == null) continue;
+
+            // speech.audio.delta：{"type":"speech.audio.delta","audio":"<base64>"}
+            var audio = dic["audio"] as String ?? dic["delta"] as String;
+            if (!audio.IsNullOrEmpty())
+                yield return Convert.FromBase64String(audio!);
+
+            if (sse.Event == "speech.audio.done" || dic["type"] as String == "speech.audio.done") break;
+        }
+    }
+
+    /// <summary>判断指定模型是否支持流式语音合成。Realtime 走 WebSocket，其余模型走 /v1/audio/speech 的 SSE 事件流</summary>
     /// <param name="modelId">要判断的模型编码或 null（将使用当前客户端默认模型）</param>
-    /// <returns>支持流式合成返回 true</returns>
-    public virtual Boolean SupportsSpeechStreaming(String? modelId) => IsRealtimeSpeechModel(ResolveSpeechModel(modelId));
+    /// <returns>均返回 true，具体路由由模型名称决定</returns>
+    public virtual Boolean SupportsSpeechStreaming(String? modelId) => !ResolveSpeechModel(modelId).IsNullOrEmpty();
 
     /// <summary>解析语音合成模型：请求指定 → 客户端默认模型 → <see cref="DefaultSpeechModel"/></summary>
     /// <param name="modelId">请求中的模型编码，可为空</param>

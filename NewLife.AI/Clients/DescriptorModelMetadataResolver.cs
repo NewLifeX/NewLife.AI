@@ -58,6 +58,7 @@ public class DescriptorModelMetadataResolver : IModelMetadataResolver
             SupportEmbedding: caps.SupportEmbedding,
             SupportRerank: caps.SupportRerank,
             ContextLength: caps.ContextLength > 0 ? caps.ContextLength : null,
+            MaxOutputTokens: mi?.MaxOutputTokens is > 0 ? mi.MaxOutputTokens : null,
             ReasoningEfforts: caps.ReasoningEfforts);
 
         // 价格：精确注册价优先，否则推断价（含服务商层探测）

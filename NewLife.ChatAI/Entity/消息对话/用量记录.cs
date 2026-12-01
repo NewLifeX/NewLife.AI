@@ -248,7 +248,7 @@ public partial class UsageRecord
                 case "ConversationId": _ConversationId = value.ToLong(); break;
                 case "MessageId": _MessageId = value.ToLong(); break;
                 case "ModelId": _ModelId = value.ToInt(); break;
-                case "ModelName": _ModelName = Convert.ToString(value); break;
+                case "ModelName": _ModelName = value?.ToString(); break;
                 case "InputTokens": _InputTokens = value.ToInt(); break;
                 case "OutputTokens": _OutputTokens = value.ToInt(); break;
                 case "TotalTokens": _TotalTokens = value.ToInt(); break;
@@ -260,10 +260,10 @@ public partial class UsageRecord
                 case "OutputAudioTokens": _OutputAudioTokens = value.ToInt(); break;
                 case "OutputTextTokens": _OutputTextTokens = value.ToInt(); break;
                 case "ElapsedMs": _ElapsedMs = value.ToInt(); break;
-                case "Source": _Source = Convert.ToString(value); break;
-                case "TraceId": _TraceId = Convert.ToString(value); break;
+                case "Source": _Source = value?.ToString(); break;
+                case "TraceId": _TraceId = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

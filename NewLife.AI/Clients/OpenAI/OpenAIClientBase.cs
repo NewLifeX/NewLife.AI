@@ -50,19 +50,10 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
 
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        while (!reader.EndOfStream)
+        await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
-            if (line == null) break;
-
-            // 兼容 data: 与 data: （部分服务商省略空格）
-            if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
-
-            var data = line.Substring(5).Trim();
+            var data = sse.Data.Trim();
             if (data == "[DONE]") break;
             if (data.Length == 0) continue;
 
@@ -70,7 +61,7 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             EnsureNoStreamError(data, Name);
 
             IChatResponse? chunk = null;
-            try { chunk = ParseChunk(data, request, null); }
+            try { chunk = ParseChunk(data, request, sse.Event); }
             catch (Exception ex) { LogParseChunkError(data, ex); }
             if (chunk != null)
                 yield return chunk;

@@ -312,7 +312,7 @@ public class NewLifeAiIntegrationTests : IClassFixture<ChatAIWebAppFactory>
         var fullContent = "";
         await foreach (var chunk in ChatStreamAsync(request))
         {
-            var text = chunk.Messages?[0].Delta?.Content as String;
+            var text = chunk.Messages?.FirstOrDefault()?.Delta?.Content as String;
             if (!String.IsNullOrEmpty(text)) fullContent += text;
         }
 

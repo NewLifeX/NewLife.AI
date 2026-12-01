@@ -67,6 +67,28 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         // 基于用户消息内容自动匹配技能（StarChat 与 ChatAI 均支持）
         ResolveSkillByContent(context, lastUserContent);
 
+        // 用户显式 @ 技能：会话尚未绑定主技能时，把第一个 @ 技能提升为会话主技能（优先于默认技能）
+        if (context.SkillId <= 0 && !lastUserContent.IsNullOrEmpty())
+        {
+            var referencedSkill = skillService.ResolveReferencedSkill(lastUserContent);
+            if (referencedSkill != null)
+            {
+                context.SkillId = referencedSkill.Id;
+                if (context is MessageFlowContext flowRef)
+                {
+                    var conversation = flowRef.Conversation;
+                    if (conversation.Id > 0 && conversation.SkillId != referencedSkill.Id)
+                    {
+                        conversation.SkillId = referencedSkill.Id;
+                        conversation.SkillName = referencedSkill.Name;
+                        conversation.Update();
+                    }
+                    if (!flowRef.ActivatedSkills.Any(s => s.Id == referencedSkill.Id))
+                        flowRef.ActivatedSkills.Add(referencedSkill);
+                }
+            }
+        }
+
         // 续轮粘滞：会话已有绑定技能且上述路径未覆盖时，加入 ActivatedSkills
         if (context.SkillId > 0 && context is MessageFlowContext flow2)
         {
@@ -105,25 +127,64 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
 
         // 注入技能 Prompt（已选中工具由 ToolContextHandler 在上游填充）
         var skillNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        var skillPrompt = skillService.BuildSkillPrompt(context.SkillId, lastUserContent, context.SelectedTools, skillNames);
-        if (!skillPrompt.IsNullOrWhiteSpace())
+        var injectedSkillIds = new HashSet<Int32>();
+        var historyUserText = BuildHistoryUserText(context) ?? lastUserContent;
+
+        // 会话技能包：历史轮次注入过的技能 + 本轮触发/引用，全部固定在头部，避免每轮在尾部变化。
+        // 历史技能先入列，新技能只追加到末尾，保证同一批技能在头部的位置稳定。
+        var sessionSkillIds = new List<Int32>();
+        var sessionSkillSet = new HashSet<Int32>();
+        void AddSessionSkill(Int32 id)
         {
-            context.SystemSegments.Add(skillPrompt.Trim());
+            if (id > 0 && id != context.SkillId && sessionSkillSet.Add(id)) sessionSkillIds.Add(id);
+        }
 
-            // 用户消息追加技能名称与可用工具
-            if (context.UserMessage is DbChatMessage userMessage)
+        if (context is MessageFlowContext flowHistory)
+        {
+            foreach (var message in flowHistory.HistoryMessages)
             {
-                // 技能名可能是编码或者中文名，而列表里面基本都是 "code/name" 格式。
-                var skillName = context.Conversation.SkillName;
-                if (!skillName.IsNullOrEmpty() && !skillNames.Any(e => e == skillName || e.StartsWith(skillName + "/") || e.EndsWith("/" + skillName)))
-                    skillNames.Add(skillName);
-
-                if (skillNames.Count > 0)
-                    userMessage.SkillNames = String.Join(",", skillNames);
-                userMessage.Update();
-
-                DefaultSpan.Current?.AppendTag(userMessage.SkillNames!);
+                if (!message.Role.EqualIgnoreCase("user") || message.SkillNames.IsNullOrEmpty()) continue;
+                foreach (var name in message.SkillNames.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var skill = skillService.ResolveSkill(name);
+                    if (skill != null && skill.Enable) AddSessionSkill(skill.Id);
+                }
             }
+        }
+        foreach (var activated in context.ActivatedSkills)
+        {
+            if (!activated.IsSystem) AddSessionSkill(activated.Id);
+        }
+        foreach (var skill in skillService.ResolveReferencedSkills(lastUserContent))
+        {
+            AddSessionSkill(skill.Id);
+        }
+
+        // 主技能 + 会话辅助技能 + 命中的系统技能 → 头部（会话级稳定）。
+        // 技能里的 @工具 单独收集，交给 ToolContextHandler 按“用户 @ > 技能 @ > 匹配”的顺序占位。
+        var skillToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        var stablePrompt = skillService.BuildStableSkillPrompt(context.SkillId, historyUserText, skillToolNames, skillNames, injectedSkillIds, sessionSkillIds);
+        if (!stablePrompt.IsNullOrWhiteSpace())
+        {
+            context.SystemSegments.Add(stablePrompt.Trim());
+#if STARCHAT
+            NewLife.StarChat.Services.Evolution.PromptAssemblyLog.Record(context, "skill", "skill-pack", true, "injected", stablePrompt.Length, "head");
+#endif
+        }
+        context["SkillToolNames"] = skillToolNames;
+
+        // 用户消息追加技能名称与可用工具
+        if (skillNames.Count > 0 && context.UserMessage is DbChatMessage userMessage)
+        {
+            // 技能名可能是编码或者中文名，而列表里面基本都是 "code/name" 格式。
+            var skillName = context.Conversation.SkillName;
+            if (!skillName.IsNullOrEmpty() && !skillNames.Any(e => e == skillName || e.StartsWith(skillName + "/") || e.EndsWith("/" + skillName)))
+                skillNames.Add(skillName);
+
+            userMessage.SkillNames = String.Join(",", skillNames);
+            userMessage.Update();
+
+            DefaultSpan.Current?.AppendTag(userMessage.SkillNames!);
         }
 
         // 技能目录：将所有技能以 code/name + 描述形式注入，供模型参考
@@ -146,8 +207,26 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         return Task.CompletedTask;
     }
 
+    /// <summary>拼接上下文中的用户消息，用于系统技能触发词判定。只用最后一条会让刚命中的系统技能下一轮掉出头部</summary>
+    /// <param name="context">对话上下文</param>
+    /// <returns>用户消息合集；没有时返回 null</returns>
+    private static String? BuildHistoryUserText(IChatContext context)
+    {
+        var messages = context.ContextMessages;
+        if (messages == null) return null;
+
+        var parts = new List<String>();
+        foreach (var message in messages)
+        {
+            if (!message.Role.EqualIgnoreCase("user")) continue;
+            if (message.Content is String text && !text.IsNullOrEmpty()) parts.Add(text);
+        }
+
+        return parts.Count == 0 ? null : String.Join("\n", parts);
+    }
+
     /// <summary>基于用户消息内容自动匹配技能。所有命中技能加入 ActivatedSkills，取 Sort 最高者为当前 SkillId（不覆盖已有显式选择）。
-    /// 仅匹配非系统技能（IsSystem=false），系统技能无条件注入 prompt 不参与门控</summary>
+    /// 仅匹配非系统技能（IsSystem=false）；系统技能由 <see cref="SkillService.BuildStableSkillPrompt"/> 按触发词或常驻规则注入，不参与主技能竞争</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="lastUserContent">最后一条用户消息文本</param>
     protected virtual void ResolveSkillByContent(IChatContext context, String? lastUserContent)
@@ -158,12 +237,16 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         var matches = skillService.MatchSkillsByContent(lastUserContent, projectId: ResolveProjectId(context));
         if (matches.Count == 0) return;
 
+        // 会话级技能只从非系统技能中选择；系统技能固定注入，不参与主技能竞争
+        var candidates = matches.Where(e => !e.IsSystem).ToList();
+        if (candidates.Count == 0) return;
+
         // 全部命中技能加入 ActivatedSkills，供 IntentGateHandler 做模式判断
         if (context is MessageFlowContext flow)
         {
-            foreach (var skill in matches)
+            foreach (var skill in candidates)
             {
-                if (!skill.IsSystem && !flow.ActivatedSkills.Any(s => s.Id == skill.Id))
+                if (!flow.ActivatedSkills.Any(s => s.Id == skill.Id))
                     flow.ActivatedSkills.Add(skill);
             }
         }
@@ -171,7 +254,7 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         // 若尚无显式激活的技能（RequestSkillCode 未设置），取 Sort 最高者作为当前技能并持久化
         if (context.SkillId > 0) return;
 
-        var best = matches[0];
+        var best = candidates[0];
         context.SkillId = best.Id;
 
         if (context is MessageFlowContext flow2)
@@ -203,7 +286,7 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
     /// <returns>技能目录文本；无可列技能时返回空字符串</returns>
     protected virtual String BuildSkillCatalog(SkillService svc)
     {
-        // 系统技能（IsSystem=true）已由 BuildSkillPrompt 无条件注入全文，目录只列可激活技能，避免重复广告
+        // 系统技能（IsSystem=true）由头部提示词按触发词或常驻规则注入全文，目录只列可激活技能，避免重复广告
         var allSkills = svc.GetAllSkills().Where(e => !e.IsSystem).ToList();
         if (allSkills.Count == 0) return String.Empty;
 

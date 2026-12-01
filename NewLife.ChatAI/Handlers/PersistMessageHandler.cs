@@ -1,4 +1,6 @@
-﻿using NewLife.AI.Interfaces;
+﻿using System.Security.Cryptography;
+using System.Text;
+using NewLife.AI.Interfaces;
 using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Handlers;
@@ -39,9 +41,6 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             // 用户消息
             if (context.UserMessage is DbChatMessage userMessage)
             {
-                // 提取最终 system 消息全文：与 FlushSystemSegments 逻辑对齐，
-                // 拼接 ContextMessages[首个system] + SystemSegments + TailSegments，完整还原发给 LLM 的内容
-                userMessage.ThinkingContent = BuildSystemSnapshot(context);
                 // Before 阶段 AvailableToolNames 尚未填充（由 BuildPipelineClient 在 Core 阶段填充），
                 // 此处保存用户 @引用的工具（SelectedTools），After 阶段再覆盖为实际注入 LLM 的工具
                 if (context.SelectedTools.Count > 0)
@@ -121,23 +120,30 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                     var checkpoint = NewLife.StarChat.Entity.AgentTaskCheckpoint.FindByTaskId($"conv_{assistantMsg.ConversationId}_msg_{assistantMsg.Id}");
                     if (checkpoint != null)
                     {
-                        checkpoint.Status = context.HasError ? 3 : 2;
+                        var waitingApproval = (context["ToolStopReason"] as String) == "WaitingForApproval";
+                        checkpoint.Status = context.HasError ? 3 : waitingApproval ? 1 : 2;
                         checkpoint.Update();
                     }
                 }
 #endif
             }
 
-            // 用户消息
+            // 用户消息：本轮请求装配快照。头/中/尾 system、工具定义、历史窗口与元数据分别落库，
+            // 供管理员面板、完整导出与 ChatRequestRebuilder 还原五大盒子
             if (context.UserMessage is DbChatMessage userMessage)
             {
-                userMessage.ThinkingContent = BuildSystemSnapshot(context);
+                userMessage.SystemHead = context[ChatContextKeys.SystemHead] as String;
+                userMessage.SystemMiddle = context[ChatContextKeys.SystemMiddle] as String;
+                userMessage.SystemTail = context[ChatContextKeys.SystemTail] as String;
+                userMessage.Tools = context[ChatContextKeys.Tools] as String;
+                userMessage.ContextMeta = BuildContextMeta(context).ToJson();
                 userMessage.ToolNames = context.AvailableToolNames?.Join();
                 userMessage.Update();
             }
 
-            // 会话
-            if (context.Conversation is Conversation conversation)
+            // 会话（网关会话的统计由 GatewayService.RecordGatewayConversationAsync 统一累计，
+            // 这里若再更新会用桩实体覆盖合并会话的历史累计值）
+            if (context.Conversation is Conversation conversation && !context.Source.HasFlag(ChatFlowSource.Gateway))
             {
                 conversation.LastMessageTime = DateTime.Now;
                 conversation.MessageCount = DbChatMessage.CountByConversationId(conversation.Id);
@@ -160,22 +166,74 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
         return Task.CompletedTask;
     }
 
-    /// <summary>构建本轮 system 上下文快照。首条 system（稳定头）+ SystemSegments/TailSegments（动态段），用于调试与重生成一致性</summary>
+    /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotFilter 采集事实，这里补齐哈希、模型参数与分段来源</summary>
     /// <param name="context">对话上下文</param>
-    /// <returns>完整 system 上下文文本</returns>
-    private static String? BuildSystemSnapshot(IChatContext context)
+    /// <returns>请求上下文元数据</returns>
+    private static ChatContextMeta BuildContextMeta(IChatContext context)
     {
-        var systemContent = context.ContextMessages?.FirstOrDefault(m => m.Role == "system")?.Content as String;
-        if (context.SystemSegments.Count == 0 && context.TailSegments.Count == 0) return systemContent;
+        var head = context[ChatContextKeys.SystemHead] as String;
+        var middle = context[ChatContextKeys.SystemMiddle] as String;
+        var tail = context[ChatContextKeys.SystemTail] as String;
+        var tools = context[ChatContextKeys.Tools] as String;
 
-        var parts = new List<String>(context.SystemSegments.Count + context.TailSegments.Count);
-        foreach (var s in context.SystemSegments)
-            parts.Add(s);
-        foreach (var s in context.TailSegments)
-            parts.Add(s);
+        // 兜底：过滤器未执行（缓存命中/提前取消）时，至少把头尾从上下文补上
+        if (head.IsNullOrEmpty() && context.ContextMessages?.FirstOrDefault(m => m.Role.EqualIgnoreCase("system"))?.Content is String h)
+            head = h;
+        if (tail.IsNullOrEmpty()) tail = context[ChatContextKeys.SystemTail] as String;
 
-        var extra = String.Join("\n\n", parts);
-        return systemContent.IsNullOrEmpty() ? extra : systemContent + "\n\n" + extra;
+        var meta = new ChatContextMeta
+        {
+            Version = 1,
+            HeadHash = Hash(head),
+            MiddleHash = Hash(middle),
+            TailHash = Hash(tail),
+            ToolsHash = Hash(tools),
+            HistoryIds = context[ChatContextKeys.HistoryIds] as Int64[] ?? [],
+            Compacted = context[ChatContextKeys.Compacted] is true,
+            EarlyTruncated = context[ChatContextKeys.EarlyTruncated] is true,
+            HardTruncated = context[ChatContextKeys.HardTruncated] is true,
+            Model = context.Options?.Model,
+            MaxOutputTokens = context.Options?.MaxTokens ?? 0,
+            Temperature = context.Options?.Temperature,
+            ThinkingMode = (Int32)context.ThinkingMode,
+            InputBudget = Convert.ToInt32(context[ChatContextKeys.InputBudget] ?? 0),
+            EvidenceSetId = context[ChatContextKeys.EvidenceSetId] as String,
+        };
+
+#if STARCHAT
+        // 分段来源：StarChat 的 PromptAssemblyLog 记录技能/记忆/知识等取舍
+        var decisions = NewLife.StarChat.Services.Evolution.PromptAssemblyLog.Read(context);
+        if (decisions.Count > 0)
+        {
+            var segments = new List<PromptSegment>(decisions.Count);
+            foreach (var item in decisions)
+            {
+                segments.Add(new PromptSegment
+                {
+                    Kind = item.Kind,
+                    Source = item.Source,
+                    Placement = item.Placement,
+                    Selected = item.Selected,
+                    Reason = item.Reason,
+                    Chars = item.Chars,
+                });
+            }
+            meta.Segments = segments;
+        }
+#endif
+
+        return meta;
+    }
+
+    /// <summary>计算文本指纹。SHA256 前 16 位，空文本返回 null</summary>
+    /// <param name="text">文本</param>
+    /// <returns>十六进制指纹</returns>
+    private static String? Hash(String? text)
+    {
+        if (text.IsNullOrEmpty()) return null;
+
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        return Convert.ToHexString(hash).ToLowerInvariant()[..16];
     }
 
     /// <summary>将用量统计写入 AI 回复消息实体（不保存）</summary>

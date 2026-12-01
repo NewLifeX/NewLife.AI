@@ -208,6 +208,27 @@ public class OllamaGatewayFormatTests
     }
 
     [Fact]
+    [DisplayName("FormatStreamEvents_Ollama_带finish_reason的工具块仍输出tool_calls帧")]
+    public void FormatStreamEvents_Ollama_ToolCallFrame_WithFinishReason()
+    {
+        var chunk = new ChatResponse
+        {
+            Model = "qwen3.6-flash",
+            Object = "chat.completion.chunk",
+            Created = DateTimeOffset.UtcNow,
+        };
+        chunk.AddToolCallDelta("call_1", "get_weather", "{\"city\":\"北京\"}", FinishReason.ToolCalls);
+
+        var events = GatewayService.FormatStreamEvents(chunk, GatewayProtocol.Ollama);
+        var frame = ParseFrame(Assert.Single(events));
+
+        Assert.False(frame.GetProperty("done").GetBoolean());
+        var tc = frame.GetProperty("message").GetProperty("tool_calls")[0];
+        Assert.Equal("get_weather", tc.GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal(JsonValueKind.Object, tc.GetProperty("function").GetProperty("arguments").ValueKind);
+    }
+
+    [Fact]
     [DisplayName("FormatStreamEvents_Ollama_结束帧输出done与usage")]
     public void FormatStreamEvents_Ollama_DoneFrame()
     {

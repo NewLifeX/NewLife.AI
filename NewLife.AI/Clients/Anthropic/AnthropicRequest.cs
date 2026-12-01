@@ -24,8 +24,8 @@ public class AnthropicRequest : IChatRequest
     /// <summary>消息列表。role 为 user / assistant</summary>
     public IList<AnthropicMessage> Messages { get; set; } = [];
 
-    /// <summary>系统提示词。Anthropic 将 system 作为独立顶级字段，转换时放入 messages 首条</summary>
-    public String? System { get; set; }
+    /// <summary>系统提示词。Anthropic 将 system 作为独立顶级字段，支持字符串或内容块数组（含 cache_control）</summary>
+    public Object? System { get; set; }
 
     /// <summary>最大生成令牌数。Anthropic 中为必填字段</summary>
     public Int32? MaxTokens { get; set; }
@@ -56,6 +56,12 @@ public class AnthropicRequest : IChatRequest
 
     /// <summary>元数据。Anthropic 支持 metadata.user_id 用于滥用追踪与用量归属</summary>
     public IDictionary<String, Object>? Metadata { get; set; }
+
+    /// <summary>工具选择策略。Anthropic 格式：{type:"auto"|"any"|"none"|"tool",name}</summary>
+    public Object? ToolChoice { get; set; }
+
+    /// <summary>服务等级。auto/default 等，Anthropic 用于成本与延迟取舍</summary>
+    public String? ServiceTier { get; set; }
     #endregion
 
     #region IChatRequest 适配
@@ -72,8 +78,8 @@ public class AnthropicRequest : IChatRequest
             if (_chatMessages == null)
             {
                 var messages = new List<ChatMessage>();
-                if (!String.IsNullOrEmpty(System))
-                    messages.Add(new ChatMessage { Role = "system", Content = System });
+                var system = CreateSystemMessage();
+                if (system != null) messages.Add(system);
                 foreach (var msg in Messages)
                     messages.Add(new ChatMessage { Role = msg.Role, Content = msg.Content });
                 _chatMessages = messages;
@@ -144,10 +150,6 @@ public class AnthropicRequest : IChatRequest
     [IgnoreDataMember]
     public Int32? Seed { get; set; }
 
-    /// <summary>工具选择策略</summary>
-    [IgnoreDataMember]
-    public Object? ToolChoice { get; set; }
-
     /// <summary>用户标识</summary>
     [IgnoreDataMember]
     public String? User { get; set; }
@@ -208,6 +210,12 @@ public class AnthropicRequest : IChatRequest
         if (!request.User.IsNullOrEmpty())
             result.Metadata = new Dictionary<String, Object> { ["user_id"] = request.User! };
 
+        // 工具选择策略 → Anthropic tool_choice 格式
+        result.ToolChoice = ConvertToolChoice(request.ToolChoice);
+
+        // 服务等级（统一 ChatOptions 或 Items 扩展键）
+        result.ServiceTier = (request as ChatOptions)?.ServiceTier ?? request["ServiceTier"] as String;
+
         // 思考模式：EnableThinking → thinking: {type, budget_tokens}，或 adaptive（新模型前向兼容）
         // Anthropic 官方约束：
         // 1) enabled 模式 budget_tokens 最小 1024 且必须小于 max_tokens，此处自动 clamp + 兜底提升
@@ -259,10 +267,32 @@ public class AnthropicRequest : IChatRequest
         {
             if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
             {
-                // 多条 system 消息合并（调用方可能分段注入），避免静默覆盖
-                var text = GetText(msg);
-                if (!String.IsNullOrEmpty(text))
-                    result.System = String.IsNullOrEmpty(result.System) ? text : result.System + "\n\n" + text;
+                // 多条 system 消息合并（调用方可能分段注入），避免静默覆盖；
+                // 仅当内容块带 cache_control 时才保留数组，普通文本仍输出字符串以减少协议差异
+                var hasCache = msg.Contents != null && msg.Contents.Any(c => c is TextContent t && !t.CacheControl.IsNullOrEmpty());
+                var blocks = hasCache ? BuildContentBlocks(msg) : null;
+                if (blocks != null)
+                {
+                    if (result.System is List<Object> exists)
+                        exists.AddRange(blocks);
+                    else if (result.System is String oldText && oldText.Length > 0)
+                        result.System = new List<Object> { new Dictionary<String, Object> { ["type"] = "text", ["text"] = oldText } }.Concat(blocks).ToList();
+                    else
+                        result.System = blocks;
+                }
+                else
+                {
+                    var text = GetText(msg);
+                    if (!String.IsNullOrEmpty(text))
+                    {
+                        if (result.System is List<Object> list)
+                            list.Add(new Dictionary<String, Object> { ["type"] = "text", ["text"] = text });
+                        else if (result.System is String current && current.Length > 0)
+                            result.System = current + "\n\n" + text;
+                        else
+                            result.System = text;
+                    }
+                }
                 continue;
             }
 
@@ -369,7 +399,7 @@ public class AnthropicRequest : IChatRequest
                 {
                     ["name"] = tool.Function.Name,
                     ["description"] = tool.Function.Description,
-                    ["input_schema"] = tool.Function.Parameters ?? new Dictionary<String, Object> { ["type"] = "object" },
+                    ["input_schema"] = JsonValueHelper.Normalize(tool.Function.Parameters) ?? new Dictionary<String, Object> { ["type"] = "object" },
                 });
             }
             result.Tools = tools;
@@ -431,6 +461,98 @@ public class AnthropicRequest : IChatRequest
         return blocks.Count > 0 ? blocks : null;
     }
 
+    /// <summary>OpenAI tool_choice 转 Anthropic tool_choice</summary>
+    /// <param name="toolChoice">OpenAI 风格策略：auto/none/required 或 {type:"function",function:{name}}</param>
+    /// <returns>Anthropic 风格策略，无法映射时返回 null</returns>
+    private static Object? ConvertToolChoice(Object? toolChoice)
+    {
+        if (toolChoice == null) return null;
+        if (toolChoice is String s)
+            return s.ToLowerInvariant() switch
+            {
+                "auto" => new Dictionary<String, Object?> { ["type"] = "auto" },
+                "none" => new Dictionary<String, Object?> { ["type"] = "none" },
+                "required" => new Dictionary<String, Object?> { ["type"] = "any" },
+                _ => null,
+            };
+
+        var dic = toolChoice is IDictionary<String, Object?> d ? d : toolChoice.ToDictionary();
+        var type = dic.TryGetValue("type", out var tv) ? tv as String : null;
+        if (type.EqualIgnoreCase("function"))
+        {
+            IDictionary<String, Object?>? fn = null;
+            if (dic.TryGetValue("function", out var f) && f != null)
+                fn = f as IDictionary<String, Object?> ?? f.ToDictionary();
+            var name = fn != null && fn.TryGetValue("name", out var n) ? n as String : null;
+            if (name.IsNullOrEmpty()) return null;
+            return new Dictionary<String, Object?> { ["type"] = "tool", ["name"] = name };
+        }
+
+        return null;
+    }
+
+    /// <summary>Anthropic tool_choice 转 OpenAI 风格策略</summary>
+    /// <param name="toolChoice">Anthropic 风格策略</param>
+    /// <returns>OpenAI 风格策略，无法映射时返回 null</returns>
+    private static Object? ConvertToOpenAIToolChoice(Object? toolChoice)
+    {
+        if (toolChoice == null) return null;
+        if (toolChoice is String s) return s;
+
+        var dic = toolChoice is IDictionary<String, Object?> d ? d : toolChoice.ToDictionary();
+        var type = dic.TryGetValue("type", out var tv) ? tv as String : null;
+        if (type.EqualIgnoreCase("auto")) return "auto";
+        if (type.EqualIgnoreCase("none")) return "none";
+        if (type.EqualIgnoreCase("any")) return "required";
+        if (type.EqualIgnoreCase("tool"))
+        {
+            var name = dic.TryGetValue("name", out var n) ? n as String : null;
+            return new Dictionary<String, Object?>
+            {
+                ["type"] = "function",
+                ["function"] = new Dictionary<String, Object?> { ["name"] = name },
+            };
+        }
+
+        return null;
+    }
+
+    /// <summary>将 Anthropic 顶级 system（字符串或内容块数组）转换为系统消息，保留内容块的 cache_control</summary>
+    /// <returns>系统消息；无系统提示词时返回 null</returns>
+    private ChatMessage? CreateSystemMessage()
+    {
+        // System.Text.Json 入站时内容块数组为 JsonElement，先归一化再还原文本块与 cache_control
+        var system = JsonValueHelper.Normalize(System);
+        if (system == null) return null;
+
+        if (system is String text)
+            return text.Length > 0 ? new ChatMessage { Role = "system", Content = text } : null;
+
+        if (system is IList<Object> blocks)
+        {
+            var contents = new List<AIContent>();
+            var plain = new List<String>();
+            foreach (var block in blocks)
+            {
+                var dic = block is IDictionary<String, Object?> d ? d : block.ToDictionary();
+                if (!(dic.TryGetValue("type", out var typeValue) && typeValue as String == "text")) continue;
+
+                var value = dic.TryGetValue("text", out var t) ? t + "" : "";
+                var item = new TextContent(value);
+                if (dic.TryGetValue("cache_control", out var cc) && cc is IDictionary<String, Object?> ccDic && ccDic.TryGetValue("type", out var ct))
+                    item.CacheControl = ct + "";
+                contents.Add(item);
+                plain.Add(value);
+            }
+
+            if (contents.Count == 0) return null;
+            return new ChatMessage { Role = "system", Content = String.Join("\n", plain), Contents = contents };
+        }
+
+        var stringValue = system + "";
+        return stringValue.Length > 0 ? new ChatMessage { Role = "system", Content = stringValue } : null;
+    }
+
     /// <summary>读取消息纯文本。优先 Content；为空时拼接 Contents 中的文本块，避免只读 Content 导致文本丢失</summary>
     /// <param name="msg">待转换消息</param>
     /// <returns>纯文本；无文本时返回 null</returns>
@@ -457,16 +579,18 @@ public class AnthropicRequest : IChatRequest
     {
         var messages = new List<ChatMessage>();
 
-        // 将顶级 system 字段转为首条系统消息
-        if (!String.IsNullOrEmpty(System))
-            messages.Add(new ChatMessage { Role = "system", Content = System });
+        // 将顶级 system 字段转为首条系统消息（保留内容块与 cache_control）
+        var system = CreateSystemMessage();
+        if (system != null) messages.Add(system);
 
         foreach (var msg in Messages)
         {
             var cm = new ChatMessage { Role = msg.Role };
+            // System.Text.Json 入站时 Content 数组为 JsonElement，先归一化再逐块恢复
+            var messageContent = JsonValueHelper.Normalize(msg.Content);
 
             // 内容块数组（text/thinking/redacted_thinking/tool_use/tool_result）逐块恢复；纯字符串内容直接透传
-            if (msg.Content is IList<Object> blocks)
+            if (messageContent is IList<Object> blocks)
             {
                 var textParts = new List<String>();
                 var reasoningParts = new List<String>();
@@ -512,7 +636,21 @@ public class AnthropicRequest : IChatRequest
                         case "tool_result":
                             toolResultId = dic.TryGetValue("tool_use_id", out var tid) ? tid + "" : null;
                             if (dic.TryGetValue("content", out var content) && content != null)
-                                textParts.Add(content + "");
+                            {
+                                // Anthropic 允许 content 为字符串或文本块数组；数组时提取 text 块，避免把集合类型名当成工具结果
+                                if (content is String contentText)
+                                    textParts.Add(contentText);
+                                else if (content is IList<Object> contentBlocks)
+                                {
+                                    foreach (var item in contentBlocks)
+                                    {
+                                        if (item is IDictionary<String, Object?> cd && cd.TryGetValue("text", out var ct) && ct != null)
+                                            textParts.Add(ct + "");
+                                    }
+                                }
+                                else
+                                    textParts.Add(content + "");
+                            }
                             break;
                     }
                 }
@@ -528,7 +666,7 @@ public class AnthropicRequest : IChatRequest
             }
             else
             {
-                cm.Content = msg.Content;
+                cm.Content = messageContent;
             }
 
             messages.Add(cm);
@@ -548,8 +686,9 @@ public class AnthropicRequest : IChatRequest
             FrequencyPenalty = FrequencyPenalty,
             EnableThinking = EnableThinking,
             ResponseFormat = ResponseFormat,
-            ToolChoice = ToolChoice,
+            ToolChoice = ConvertToOpenAIToolChoice(JsonValueHelper.Normalize(ToolChoice)),
             ParallelToolCalls = ParallelToolCalls,
+            ServiceTier = ServiceTier,
             Tools = ((IChatRequest)this).Tools,
             User = User,
             UserId = UserId,

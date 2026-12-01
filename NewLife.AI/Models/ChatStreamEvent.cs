@@ -137,6 +137,16 @@ public class ChatStreamEvent
     /// <returns></returns>
     public static ChatStreamEvent KnowledgeRefsEvent(String knowledgeRefs) => new() { Type = "knowledge_refs", KnowledgeRefs = knowledgeRefs };
 
+    /// <summary>知识证据事件。携带本轮证据集编号与逐条引用元数据，供前端展示与审计。</summary>
+    /// <param name="knowledgeEvidence">JSON 对象 {"evidenceSetId":"...","citations":[{"label":"S1","articleId":1,"title":"...","chunkIndex":0}]}</param>
+    /// <returns></returns>
+    public static ChatStreamEvent KnowledgeEvidenceEvent(String knowledgeEvidence) => new() { Type = "knowledge_evidence", KnowledgeRefs = knowledgeEvidence };
+
+    /// <summary>引用校验事件。携带本轮证据集编号与引用完整性校验结论（是否通过、是否弃答、未知编号、问题列表）。</summary>
+    /// <param name="citationVerification">JSON 对象 {"evidenceSetId":"...","passed":true,"abstained":false,"hasCitations":true,"unknownLabels":[],"issues":[]}</param>
+    /// <returns></returns>
+    public static ChatStreamEvent CitationVerificationEvent(String citationVerification) => new() { Type = "citation_verification", KnowledgeRefs = citationVerification };
+
     /// <summary>工具调用开始事件</summary>
     /// <param name="toolCallId">调用编号</param>
     /// <param name="name">工具名称</param>

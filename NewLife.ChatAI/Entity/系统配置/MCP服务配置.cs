@@ -207,23 +207,23 @@ public partial class McpServerConfig
             switch (name)
             {
                 case "Id": _Id = value.ToInt(); break;
-                case "Name": _Name = Convert.ToString(value); break;
-                case "Endpoint": _Endpoint = Convert.ToString(value); break;
+                case "Name": _Name = value?.ToString(); break;
+                case "Endpoint": _Endpoint = value?.ToString(); break;
                 case "TransportType": _TransportType = (NewLife.AI.Models.McpTransportType)value.ToInt(); break;
-                case "AuthType": _AuthType = Convert.ToString(value); break;
-                case "AuthToken": _AuthToken = Convert.ToString(value); break;
-                case "AvailableTools": _AvailableTools = Convert.ToString(value); break;
-                case "Triggers": _Triggers = Convert.ToString(value); break;
-                case "DisabledTools": _DisabledTools = Convert.ToString(value); break;
+                case "AuthType": _AuthType = value?.ToString(); break;
+                case "AuthToken": _AuthToken = value?.ToString(); break;
+                case "AvailableTools": _AvailableTools = value?.ToString(); break;
+                case "Triggers": _Triggers = value?.ToString(); break;
+                case "DisabledTools": _DisabledTools = value?.ToString(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
-                case "CreateIP": _CreateIP = Convert.ToString(value); break;
+                case "CreateIP": _CreateIP = value?.ToString(); break;
                 case "CreateTime": _CreateTime = value.ToDateTime(); break;
                 case "UpdateUserID": _UpdateUserID = value.ToInt(); break;
-                case "UpdateIP": _UpdateIP = Convert.ToString(value); break;
+                case "UpdateIP": _UpdateIP = value?.ToString(); break;
                 case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
-                case "Remark": _Remark = Convert.ToString(value); break;
+                case "Remark": _Remark = value?.ToString(); break;
                 default: base[name] = value; break;
             }
         }

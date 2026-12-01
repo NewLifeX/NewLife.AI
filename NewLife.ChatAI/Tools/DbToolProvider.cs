@@ -1,4 +1,4 @@
-﻿using NewLife.AI.Tools;
+using NewLife.AI.Tools;
 using NewLife.Log;
 using NewLife.Serialization;
 using XCode.Membership;
@@ -48,7 +48,7 @@ public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting, Cus
 
         // 缓存之上的用户级过滤：自定义工具按角色/部门/项目可见性裁剪 schema。
         // 仅在能解析到当前用户时过滤；匿名或后台场景返回全量，由 CallToolAsync 兜底拒绝。
-        var userId = ManageProvider.User?.ID ?? 0;
+        var userId = ManageProvider.User?.Id ?? 0;
         if (userId > 0 && _customToolsCache is { Count: > 0 })
             tools = [.. tools.Where(t => t.Function?.Name is not { } name || !_customToolsCache.TryGetValue(name, out var tool) || CustomToolService.IsVisibleTo(tool, userId))];
 

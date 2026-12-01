@@ -72,6 +72,27 @@ public class ToolRegistry : IToolProvider
         _aliases[alias] = target;
     }
 
+    /// <summary>解析工具名别名。别名返回目标工具名，否则返回原名</summary>
+    /// <param name="name">工具名或别名</param>
+    /// <returns>目标工具名</returns>
+    public String ResolveName(String name)
+    {
+        if (String.IsNullOrEmpty(name)) return name;
+        return _aliases.TryGetValue(name, out var target) ? target : name;
+    }
+
+    /// <summary>判断工具名或别名是否已注册</summary>
+    /// <param name="name">工具名或别名</param>
+    /// <returns>已注册返回 true</returns>
+    public Boolean Contains(String name)
+    {
+        if (String.IsNullOrEmpty(name)) return false;
+        return TryGetHandler(name, out _);
+    }
+
+    /// <summary>已注册的工具名别名。键为别名，值为目标工具名</summary>
+    public IReadOnlyDictionary<String, String> Aliases => _aliases;
+
     /// <summary>扫描类型 <typeparamref name="T"/> 中所有标注 <see cref="ToolDescriptionAttribute"/> 的公共方法并注册</summary>
     /// <typeparam name="T">包含工具方法的服务类型</typeparam>
     public void AddTools<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicMethods)] T>()
@@ -411,6 +432,16 @@ public class ToolRegistry : IToolProvider
 
         _tools.Add(tool);
         _handlers[toolName] = (args, ctx, ct) => InvokeMethodAsync(method, instance, args, ctx, ct);
+
+        // 特性声明的别名：只做服务端路由/历史归一化，不进入 LLM Schema
+        if (!String.IsNullOrWhiteSpace(attr?.Aliases))
+        {
+            foreach (var item in attr!.Aliases.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var alias = item.Trim();
+                if (!alias.IsNullOrEmpty() && !alias.EqualIgnoreCase(toolName)) AddToolAlias(alias, toolName);
+            }
+        }
     }
 
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Task<T>/ValueTask<T> 的 Result/AsTask 运行时反射；AOT 场景由调用方保留工具返回类型（冒烟工程通过 TrimmerRootAssembly 保证）")]

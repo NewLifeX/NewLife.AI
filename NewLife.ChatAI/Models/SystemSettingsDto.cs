@@ -81,6 +81,9 @@ public class SystemSettingsDto
 
     /// <summary>网关领域模式。关闭=纯净转发；开启=领域智能体（完整链+记录）</summary>
     public Boolean EnableGatewayDomainMode { get; set; }
+
+    /// <summary>网关会话合并。开启后按内容指纹把连续请求追加到同一会话</summary>
+    public Boolean EnableGatewaySessionMerge { get; set; }
     #endregion
 
     #region 工具与能力
@@ -216,6 +219,9 @@ public class SystemSettingsUpdateDto
 
     /// <summary>网关领域模式。关闭=纯净转发；开启=领域智能体（完整链+记录）</summary>
     public Boolean? EnableGatewayDomainMode { get; set; }
+
+    /// <summary>网关会话合并。开启后按内容指纹把连续请求追加到同一会话</summary>
+    public Boolean? EnableGatewaySessionMerge { get; set; }
     #endregion
 
     #region 工具与能力

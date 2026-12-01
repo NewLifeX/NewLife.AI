@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.ComponentModel;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -476,14 +477,15 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
     #region POST /v1/responses
 
     [WebHostFact]
-    [DisplayName("POST /v1/responses 等价于 /v1/chat/completions，正常返回响应")]
-    public async Task Responses_Endpoint_Works_Like_Chat()
+    [DisplayName("POST /v1/responses 按 Responses 协议返回 output 数组")]
+    public async Task Responses_Endpoint_ReturnsOutputArray()
     {
         var body = JsonBody(new
         {
             model = TestModel,
-            messages = new[] { new { role = "user", content = "你好" } },
-            max_tokens = 30,
+            input = "你好",
+            instructions = "你是助手",
+            max_output_tokens = 30,
             stream = false,
         });
 
@@ -494,7 +496,9 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
 
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         var doc = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
-        Assert.NotNull(doc?["choices"]);
+        Assert.Equal("response", doc?["object"]?.GetValue<String>());
+        Assert.Equal("completed", doc?["status"]?.GetValue<String>());
+        Assert.NotNull(doc?["output"]);
     }
 
     #endregion
@@ -524,9 +528,70 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
         // /v1/messages 返回 Anthropic 协议格式（type/content），不是 OpenAI 的 choices 格式
         Assert.Equal("message", doc["type"]?.GetValue<String>());
         Assert.NotNull(doc["content"]);
-        Assert.True(doc["content"]!.AsArray().Count > 0, "Anthropic content 不应为空");
-        var text = doc["content"]![0]?["text"]?.GetValue<String>();
+        var blocks = doc["content"]!.AsArray();
+        Assert.True(blocks.Count > 0, "Anthropic content 不应为空");
+        // 思考模型会在文本块之前输出 thinking 块，取第一个 text 块
+        var text = blocks.FirstOrDefault(e => e?["type"]?.GetValue<String>() == "text")?["text"]?.GetValue<String>();
         Assert.False(String.IsNullOrEmpty(text));
+    }
+
+    [WebHostFact]
+    [DisplayName("POST /v1/messages/count_tokens 返回 input_tokens")]
+    public async Task CountTokens_ReturnsInputTokens()
+    {
+        var body = JsonBody(new
+        {
+            model = TestModel,
+            messages = new[] { new { role = "user", content = "你好，请介绍一下自己" } },
+            max_tokens = 30,
+        });
+
+        var resp = await _http.PostAsync("v1/messages/count_tokens", body);
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var doc = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.True(doc?["input_tokens"]?.GetValue<Int32>() > 0);
+    }
+
+    #endregion
+
+    #region Google Gemini 原生协议
+
+    [WebHostFact]
+    [DisplayName("POST /v1beta/models/{model}:countTokens 返回 totalTokens")]
+    public async Task GeminiCountTokens_ReturnsTotalTokens()
+    {
+        var body = JsonBody(new
+        {
+            contents = new[] { new { role = "user", parts = new[] { new { text = "你好，介绍一下自己" } } } },
+        });
+
+        var resp = await _http.PostAsync($"v1beta/models/{TestModel}:countTokens", body);
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var doc = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.True(doc?["totalTokens"]?.GetValue<Int32>() > 0);
+    }
+
+    [WebHostFact]
+    [DisplayName("POST /v1beta/models/{model}:countTokens 支持 x-goog-api-key")]
+    public async Task GeminiCountTokens_XGoogApiKey()
+    {
+        var body = JsonBody(new
+        {
+            contents = new[] { new { role = "user", parts = new[] { new { text = "你好" } } } },
+        });
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"v1beta/models/{TestModel}:countTokens")
+        {
+            Content = body,
+        };
+        req.Headers.Add("x-goog-api-key", ApiKey);
+
+        var resp = await _httpNoAuth.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var doc = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.True(doc?["totalTokens"]?.GetValue<Int32>() > 0);
     }
 
     #endregion
