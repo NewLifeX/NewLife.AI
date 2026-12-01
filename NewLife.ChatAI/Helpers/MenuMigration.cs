@@ -35,6 +35,7 @@ public static class MenuMigration
             if (areas.Length == 0) return;
 
             // 先同步扫描当前程序集所有区域，确保新菜单已经建好
+            var scanFailed = false;
             foreach (var area in areas)
             {
                 try
@@ -43,8 +44,14 @@ public static class MenuMigration
                 }
                 catch (Exception ex)
                 {
+                    scanFailed = true;
                     XTrace.WriteException(ex);
                 }
+            }
+            if (scanFailed)
+            {
+                XTrace.WriteLine("Menu migration [{0}] postponed because area scan failed.", marker);
+                return;
             }
 
             // 当前区域控制器：全名与简单名两套索引，兼容控制器换区域后全名变化
