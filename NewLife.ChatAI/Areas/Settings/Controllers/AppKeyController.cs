@@ -7,16 +7,16 @@ using NewLife.Cube.ViewModels;
 using NewLife.Log;
 using NewLife.Web;
 using XCode.Membership;
-using static NewLife.ChatAI.Entity.DbAccessConfig;
+using static NewLife.ChatAI.Entity.AppKey;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Settings.Controllers;
 
-/// <summary>数据库访问配置。控制AI工具可访问的数据库表，支持白名单/黑名单和按角色授权</summary>
-[Menu(9891, true, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
-public class DbAccessConfigController : EntityController<DbAccessConfig>
+/// <summary>应用密钥。API网关访问凭证，用于外部系统调用模型服务</summary>
+[Menu(550, false, Icon = "fa-table", LastUpdate = "20261231")]
+[SettingsArea]
+public class AppKeyController : ChatEntityController<AppKey>
 {
-    static DbAccessConfigController()
+    static AppKeyController()
     {
         //LogOnChange = true;
 
@@ -32,19 +32,19 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
         //    var df = ListFields.AddListField("devices", null, "Onlines");
         //    df.DisplayName = "查看设备";
         //    df.Url = "Device?groupId={Id}";
-        //    df.DataVisible = e => (e as DbAccessConfig).Devices > 0;
+        //    df.DataVisible = e => (e as AppKey).Devices > 0;
         //    df.Target = "_frame";
         //}
         //{
         //    var df = ListFields.GetField("Kind") as ListField;
-        //    df.GetValue = e => ((Int32)(e as DbAccessConfig).Kind).ToString("X4");
+        //    df.GetValue = e => ((Int32)(e as AppKey).Kind).ToString("X4");
         //}
         //ListFields.TraceUrl("TraceId");
     }
 
     //private readonly ITracer _tracer;
 
-    //public DbAccessConfigController(ITracer tracer)
+    //public AppKeyController(ITracer tracer)
     //{
     //    _tracer = tracer;
     //}
@@ -52,13 +52,14 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
     /// <summary>高级搜索。列表页查询、导出Excel、导出Json、分享页等使用</summary>
     /// <param name="p">分页器。包含分页排序参数，以及Http请求参数</param>
     /// <returns></returns>
-    protected override IEnumerable<DbAccessConfig> Search(Pager p)
+    protected override IEnumerable<AppKey> Search(Pager p)
     {
+        var userId = p["userId"].ToInt(-1);
         var enable = p["enable"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return DbAccessConfig.Search(enable, start, end, p["Q"], p);
+        return AppKey.Search(userId, enable, start, end, p["Q"], p);
     }
 }

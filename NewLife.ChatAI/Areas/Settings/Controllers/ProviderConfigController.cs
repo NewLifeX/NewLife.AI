@@ -5,13 +5,13 @@ using NewLife.Cube.ViewModels;
 using NewLife.Web;
 using XCode.Membership;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Settings.Controllers;
 
 /// <summary>提供商配置。AI服务商的连接信息，一个协议类型可以有多个实例</summary>
 /// <remarks>实例化提供商配置控制器</remarks>
 /// <param name="modelService">模型服务</param>
-[Menu(9899, true, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
+[Menu(600, true, Icon = "fa-table", LastUpdate = "20261231")]
+[SettingsArea]
 public class ProviderConfigController(ModelService modelService) : EntityController<ProviderConfig>
 {
     static ProviderConfigController()
@@ -30,7 +30,7 @@ public class ProviderConfigController(ModelService modelService) : EntityControl
             //var df = ListFields.AddListField("models", null, "Name");
             //df.DisplayName = "模型列表";
             var df = ListFields.GetField("Name") as ListField;
-            df.Url = "/ChatAI/ModelConfig?providerId={Id}";
+            df.Url = "/Settings/ModelConfig?providerId={Id}";
             df.Target = "_frame";
         }
         //{

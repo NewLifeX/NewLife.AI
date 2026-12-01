@@ -1,0 +1,220 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<EntityModel xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:schemaLocation="https://newlifex.com https://newlifex.com/Model202509.xsd" Document="https://newlifex.com/xcode/model" ModelVersion="2.0.2026.130" xmlns="https://newlifex.com/Model202509.xsd">
+  <Option>
+    <!--类名模板。其中{name}替换为Table.Name，如{name}Model/I{name}Dto等-->
+    <ClassNameTemplate />
+    <!--显示名模板。其中{displayName}替换为Table.DisplayName-->
+    <DisplayNameTemplate />
+    <!--基类。可能包含基类和接口，其中{name}替换为Table.Name-->
+    <BaseClass>Entity</BaseClass>
+    <!--命名空间-->
+    <Namespace>NewLife.ChatAI.Entity</Namespace>
+    <!--引用命名空间-->
+    <ExtendNameSpace />
+    <!--输出目录-->
+    <Output>.\</Output>
+    <!--是否使用中文文件名。默认false-->
+    <ChineseFileName>True</ChineseFileName>
+    <!--用于生成Copy函数的参数类型。例如{name}或I{name}-->
+    <ModelNameForCopy />
+    <!--带有索引器。实现IModel接口-->
+    <HasIModel>False</HasIModel>
+    <!--可为null上下文。生成String?等-->
+    <Nullable>True</Nullable>
+    <!--数据库连接名-->
+    <ConnName>ChatAI</ConnName>
+    <!--模型类模版。设置后生成模型类，用于接口数据传输，例如{name}Model-->
+    <ModelClass />
+    <!--模型类输出目录。默认当前目录的Models子目录-->
+    <ModelsOutput>..\..\Models\</ModelsOutput>
+    <!--模型接口模版。设置后生成模型接口，用于约束模型类和实体类，例如I{name}-->
+    <ModelInterface />
+    <!--模型接口输出目录。默认当前目录的Interfaces子目录-->
+    <InterfacesOutput>..\..\..\NewLife.AI\Interfaces</InterfacesOutput>
+    <!--用户实体转为模型类的模型类。例如{name}或{name}DTO-->
+    <ModelNameForToModel />
+    <!--命名格式。Default/Upper/Lower/Underline-->
+    <NameFormat>Default</NameFormat>
+    <!--魔方区域显示名-->
+    <DisplayName>AI配置</DisplayName>
+    <!--魔方控制器输出目录-->
+    <CubeOutput>../../Areas/Settings/</CubeOutput>
+  </Option>
+  <Tables>
+    <Table Name="ProviderConfig" Description="提供商配置。AI服务商的连接信息，一个协议类型可以有多个实例">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="Code" DataType="String" Description="编码。提供商实例唯一标识，如my-openai" />
+        <Column Name="Name" DataType="String" Master="True" Description="名称。显示名称，如公司OpenAI账号" />
+        <Column Name="Provider" DataType="String" Description="实现类。IAiProvider实现类完整类名，如NewLife.AI.Providers.OpenAiProvider" />
+        <Column Name="Endpoint" DataType="String" ItemType="url" Length="200" Description="接口地址。API地址" />
+        <Column Name="ApiKey" DataType="String" ShowIn="Auto,-List,-Search" Length="200" Description="密钥。API访问密钥" />
+        <Column Name="ApiProtocol" DataType="String" Description="API协议。OpenAI/ChatCompletions、AnthropicMessages、Gemini、DashScope、Ollama、Bedrock；LiteLLM 接入点按此切换客户端" />
+        <Column Name="Organization" DataType="String" Length="200" Description="组织。提供商组织或业务空间标识，如阿里百炼业务空间(llm-xxx)、OpenAI组织。用于语音合成等场景的多端点派生" />
+        <Column Name="ModelFilter" DataType="String" ShowIn="Auto,-List" Length="500" Description="模型过滤。逗号分隔；foo=包含、=foo=精确、!foo=排除；为空时发现全部。如：claude,!embedding" />
+        <Column Name="ModelLimit" DataType="Int32" DefaultValue="10" Description="发现上限。单次模型发现的最大数量，0表示不限制，默认10" />
+        <Column Name="PriceFactor" DataType="Decimal" Precision="10" Scale="4" Description="价格系数。同步 LiteLLM /model/info 价格时乘以该系数（美元→人民币汇率+加价），0 表示不自动同步价格" Category="计费" />
+        <Column Name="RoleIds" DataType="String" Description="角色组。逗号分隔的角色ID列表，为空时不限制" />
+        <Column Name="DepartmentIds" DataType="String" Description="部门组。逗号分隔的部门ID列表，为空时不限制" />
+        <Column Name="Enable" DataType="Boolean" Description="启用" />
+        <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+        <Column Name="Remark" DataType="String" Length="500" Description="备注" Category="扩展" />
+      </Columns>
+      <Indexes>
+        <Index Columns="Code" Unique="True" />
+        <Index Columns="Provider" />
+      </Indexes>
+    </Table>
+    <Table Name="ModelConfig" Description="模型配置。后端接入的大语言模型，关联到具体的提供商实例">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="ProviderId" DataType="Int32" Map="ProviderConfig@Id@Name" Description="提供商。关联的提供商实例ID" />
+        <Column Name="Code" DataType="String" Description="编码。模型唯一标识" />
+        <Column Name="Name" DataType="String" Master="True" Description="名称。显示名称" />
+        <Column Name="UpstreamModel" DataType="String" Description="上游模型。实际发送给上游API的模型编码，为空时使用Code。用于将内部模型标识（如newlife-plus）映射到提供商模型名（如qwen3.6-plus）" />
+        <Column Name="ContextLength" DataType="Int32" ItemType="GMK" Description="上下文。模型支持的上下文窗口大小（令牌数）" />
+        <Column Name="SupportThinking" DataType="Boolean" Description="思考。是否支持思考模式" />
+        <Column Name="SupportFunction" DataType="Boolean" Description="函数调用。是否支持Function Calling" />
+        <Column Name="SupportVision" DataType="Boolean" Description="视觉。是否支持图片输入" />
+        <Column Name="SupportAudio" DataType="Boolean" Description="音频。是否支持音频输入输出" />
+        <Column Name="SupportSpeech" DataType="Boolean" Description="语音合成。是否支持语音合成/音频输出（TTS）" />
+        <Column Name="SupportImage" DataType="Boolean" Description="图像。是否支持文生图" />
+        <Column Name="SupportVideo" DataType="Boolean" Description="视频生成。是否支持文生视频" />
+        <Column Name="SupportEmbedding" DataType="Boolean" Description="嵌入向量。是否支持Embedding向量化接口，用于RAG/知识库等场景" />
+        <Column Name="SupportRerank" DataType="Boolean" Description="重排序。是否支持重排序接口，用于RAG场景" />
+        <Column Name="ReasoningEfforts" DataType="String" Description="推理强度。支持的推理强度值，逗号分隔如 high,max；空表示不支持" />
+        <Column Name="EnablePromptCache" DataType="Boolean" Description="提示缓存。开启后所有请求标记 cache_control 创建上下文缓存，缓存命中时大幅降低输入成本" Category="计费" />
+        <Column Name="SystemPrompt" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="2000" Description="系统提示词。模型级System Prompt，发送给上游的系统消息" />
+        <Column Name="Settings" DataType="String" ItemType="json" Length="2000" Description="模型设置。JSON格式的模型定制参数，如嵌入模型的编码格式(encodingFormat)、向量维度(dimensions)等。各模型能力对应的可用设置项见 EmbeddingModelSetting 类的文档注释" Category="扩展" />
+        <Column Name="RoleIds" DataType="String" Description="角色组。逗号分隔的角色ID列表，为空时不限制" />
+        <Column Name="DepartmentIds" DataType="String" Description="部门组。逗号分隔的部门ID列表，为空时不限制" />
+        <Column Name="ModelTime" DataType="DateTime" Description="模型时间。提供商侧的模型创建或最后更新时间" />
+        <Column Name="Enable" DataType="Boolean" Description="启用" />
+        <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
+        <Column Name="Locked" DataType="Boolean" Description="锁定。锁定后禁止程序自动覆盖模型特性，仅允许手动修改" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+        <Column Name="Remark" DataType="String" Length="500" Description="备注" Category="扩展" />
+      </Columns>
+      <Indexes>
+        <Index Columns="ProviderId,Code" Unique="True" />
+      </Indexes>
+    </Table>
+    <Table Name="AppKey" Description="应用密钥。API网关访问凭证，用于外部系统调用模型服务">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="UserId" DataType="Int32" Map="XCode.Membership.User@ID@$@UserName" Description="用户。密钥所属用户" />
+        <Column Name="Name" DataType="String" Master="True" Length="200" Description="名称。用户自定义标识，如业务系统A" />
+        <Column Name="Secret" DataType="String" ShowIn="Auto,-List,-Search" Length="200" Description="密钥。sk-前缀的随机字符串，创建时仅展示一次" />
+        <Column Name="Models" DataType="String" Length="200" Description="可用模型。逗号分隔的模型名称或编码，为空时不限制" />
+        <Column Name="Enable" DataType="Boolean" Description="启用" />
+        <Column Name="ExpireTime" DataType="DateTime" Description="过期时间。null表示永不过期" />
+        <Column Name="SystemPrompt" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="系统指令。通过该密钥接入的请求将在对话系统消息首部注入此提示词" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+        <Column Name="Remark" DataType="String" Length="500" Description="备注" Category="扩展" />
+      </Columns>
+      <Indexes>
+        <Index Columns="Secret" Unique="True" />
+        <Index Columns="UserId" />
+      </Indexes>
+    </Table>
+    <Table Name="UserSetting" Description="用户设置。用户的个性化配置">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="UserId" DataType="Int32" Map="XCode.Membership.User@ID@$@UserName" Description="用户。设置所属用户" />
+        <Column Name="Language" DataType="String" Description="语言。zh-CN/zh-TW/en" />
+        <Column Name="Theme" DataType="String" Description="主题。light/dark/system" />
+        <Column Name="FontSize" DataType="Int32" Description="字体大小。14~20，默认16" />
+        <Column Name="SendShortcut" DataType="String" Description="发送快捷键。Enter或Ctrl+Enter" />
+        <Column Name="DefaultModel" DataType="Int32" Description="默认模型。新会话的默认模型配置Id" />
+        <Column Name="DefaultThinkingMode" DataType="Int32" Description="默认思考模式。Auto=0, Think=1, Fast=2" Type="NewLife.AI.Models.ThinkingMode" />
+        <Column Name="ContextRounds" DataType="Int32" Description="上下文轮数。每次请求携带的历史对话轮数，默认10" />
+        <Column Name="Nickname" DataType="String" Description="AI称呼。你希望AI怎么称呼你" />
+        <Column Name="UserBackground" DataType="String" Length="500" Description="用户背景。你希望AI了解你的哪些信息，如职业、专长、偏好等" />
+        <Column Name="ResponseStyle" DataType="Int32" Description="回应风格。AI回复的风格偏好。Balanced=0, Precise=1, Vivid=2, Creative=3" Type="NewLife.AI.Models.ResponseStyle" />
+        <Column Name="SystemPrompt" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="2000" Description="系统提示词。全局System Prompt" />
+        <Column Name="AllowTraining" DataType="Boolean" Description="允许训练。是否允许反馈数据用于模型改进" />
+        <Column Name="McpEnabled" DataType="Boolean" Description="启用MCP。是否启用MCP工具调用" />
+        <Column Name="ShowToolCalls" DataType="Boolean" Description="显示工具调用。是否在对话中显示工具调用的入参和出参详情" />
+        <Column Name="DefaultSkill" DataType="String" Description="默认技能。新会话的默认技能编码" />
+        <Column Name="EnableLearning" DataType="Boolean" DefaultValue="true" Description="启用个人学习。用户级自学习开关，全局开关开启后此项生效" />
+        <Column Name="ContentWidth" DataType="Int32" Description="内容区宽度。标准960/宽屏1200/自适应0" />
+        <Column Name="ThinkingLayout" DataType="Int32" Description="推理过程布局。Default=0默认, AboveCollapsed=1上方折叠, AboveExpanded=2上方展开, Side=3右侧分栏" Type="NewLife.AI.Models.ThinkingLayout" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+      </Columns>
+      <Indexes>
+        <Index Columns="UserId" Unique="True" />
+      </Indexes>
+    </Table>
+    <Table Name="SuggestedQuestion" Description="推荐问题。欢迎页展示的推荐问题，支持缓存响应以加速体验">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="Title" DataType="String" Master="True" Length="100" Description="标题。欢迎页按钮显示的短标题" />
+        <Column Name="Question" DataType="String" Length="200" Description="问题。点击后发送给AI的完整提示词" />
+        <Column Name="ConversationId" DataType="Int64" Description="会话。关联的对话会话编号" />
+        <Column Name="MessageId" DataType="Int64" Description="消息。关联的助手消息编号，0=尚未缓存" />
+        <Column Name="Icon" DataType="String" Description="图标。Material Icon名称，如chat_bubble_outline" />
+        <Column Name="Color" DataType="String" Description="颜色。图标CSS颜色类，如text-blue-500" />
+        <Column Name="Enable" DataType="Boolean" Description="启用" />
+        <Column Name="CacheDuration" DataType="Int32" Description="缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟" />
+        <Column Name="HitCount" DataType="Int32" Description="命中次数。累计被用户提问的总次数" />
+        <Column Name="HeatScore" DataType="Double" Description="热度分数。时间衰减得分，72小时半衰期EMA，用于欢迎页排序" />
+        <Column Name="LastHitTime" DataType="DateTime" Description="最近命中时间。最后一次被用户提问的时间戳" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+      </Columns>
+      <Indexes>
+        <Index Columns="Enable" />
+      </Indexes>
+    </Table>
+    <Table Name="ChatPreset" Description="对话预设。保存模型+技能+SystemPrompt组合为预设模板">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="UserId" DataType="Int32" Map="XCode.Membership.User@ID@$@UserName" Description="用户。0=系统级预设" />
+        <Column Name="Name" DataType="String" Master="True" Length="100" Description="名称。预设模板名称" />
+        <Column Name="ModelId" DataType="Int32" Map="ModelConfig@Id@$@Name" Description="模型。关联的模型配置Id" />
+        <Column Name="ModelName" DataType="String" Description="模型名称。冗余存储模型名称，方便历史数据检索" />
+        <Column Name="SkillCode" DataType="String" Description="技能编码。关联的技能Code" />
+        <Column Name="SystemPrompt" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="-1" Description="系统提示词。预设的System Prompt" />
+        <Column Name="Prompt" DataType="String" Length="500" Description="提示词。选中预设时自动填入用户输入框的引导文本" />
+        <Column Name="ThinkingMode" DataType="Int32" Description="思考模式。Auto=0, Think=1, Fast=2" Type="NewLife.AI.Models.ThinkingMode" />
+        <Column Name="IsDefault" DataType="Boolean" Description="默认预设。是否为用户的默认预设" />
+        <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
+        <Column Name="Enable" DataType="Boolean" Description="启用" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+      </Columns>
+      <Indexes>
+        <Index Columns="UserId,Name" Unique="True" />
+      </Indexes>
+    </Table>
+  </Tables>
+</EntityModel>

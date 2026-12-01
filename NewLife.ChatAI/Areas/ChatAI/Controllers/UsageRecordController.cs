@@ -6,7 +6,7 @@ using XCode.Membership;
 namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
 
 /// <summary>用量记录。每次AI调用的Token消耗，支持按用户和AppKey双维度统计</summary>
-[Menu(9996, false, Icon = "fa-table", LastUpdate = "20260822")]
+[Menu(100, false, Icon = "fa-table", LastUpdate = "20261231")]
 [ChatAIArea]
 public class UsageRecordController : ChatEntityController<UsageRecord>
 {

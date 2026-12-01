@@ -9,11 +9,11 @@ using NewLife.Web;
 using XCode.Membership;
 using static NewLife.ChatAI.Entity.UserMemory;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Tools.Controllers;
 
 /// <summary>用户记忆。AI从对话和反馈中提取的用户信息碎片，是自学习系统的原始数据</summary>
-[Menu(9798, false, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
+[Menu(540, false, Icon = "fa-table", LastUpdate = "20261231")]
+[ToolsArea]
 public class UserMemoryController : ChatEntityController<UserMemory>
 {
     static UserMemoryController()

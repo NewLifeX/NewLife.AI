@@ -5,11 +5,11 @@ using NewLife.Cube.ViewModels;
 using NewLife.Web;
 using XCode.Membership;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Settings.Controllers;
 
 /// <summary>用户设置。用户的个性化配置</summary>
-[Menu(9896, true, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
+[Menu(590, true, Icon = "fa-table", LastUpdate = "20261231")]
+[SettingsArea]
 public class UserSettingController : ChatEntityController<UserSetting>
 {
     static UserSettingController()
@@ -21,7 +21,7 @@ public class UserSettingController : ChatEntityController<UserSetting>
 
         {
             var df = ListFields.GetField("UserName") as ListField;
-            df.Url = "/ChatAI/UserSetting?userId={UserId}";
+            df.Url = "/Settings/UserSetting?userId={UserId}";
             df.Target = "_blank";
         }
         //{

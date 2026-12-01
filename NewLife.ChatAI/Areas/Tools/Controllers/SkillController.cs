@@ -7,16 +7,16 @@ using NewLife.Cube.ViewModels;
 using NewLife.Log;
 using NewLife.Web;
 using XCode.Membership;
-using static NewLife.ChatAI.Entity.CustomTool;
+using static NewLife.ChatAI.Entity.Skill;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Tools.Controllers;
 
-/// <summary>自定义工具。管理员配置的SQL查询或HTTP接口工具，模型只需填写参数</summary>
-[Menu(40, true, Icon = "fa-table")]
-[ChatAIArea]
-public class CustomToolController : EntityController<CustomTool>
+/// <summary>技能。可复用的AI行为指令，Markdown格式的结构化提示文本</summary>
+[Menu(550, true, Icon = "fa-table", LastUpdate = "20261231")]
+[ToolsArea]
+public class SkillController : EntityController<Skill>
 {
-    static CustomToolController()
+    static SkillController()
     {
         //LogOnChange = true;
 
@@ -32,19 +32,19 @@ public class CustomToolController : EntityController<CustomTool>
         //    var df = ListFields.AddListField("devices", null, "Onlines");
         //    df.DisplayName = "查看设备";
         //    df.Url = "Device?groupId={Id}";
-        //    df.DataVisible = e => (e as CustomTool).Devices > 0;
+        //    df.DataVisible = e => (e as Skill).Devices > 0;
         //    df.Target = "_frame";
         //}
         //{
         //    var df = ListFields.GetField("Kind") as ListField;
-        //    df.GetValue = e => ((Int32)(e as CustomTool).Kind).ToString("X4");
+        //    df.GetValue = e => ((Int32)(e as Skill).Kind).ToString("X4");
         //}
         //ListFields.TraceUrl("TraceId");
     }
 
     //private readonly ITracer _tracer;
 
-    //public CustomToolController(ITracer tracer)
+    //public SkillController(ITracer tracer)
     //{
     //    _tracer = tracer;
     //}
@@ -52,15 +52,17 @@ public class CustomToolController : EntityController<CustomTool>
     /// <summary>高级搜索。列表页查询、导出Excel、导出Json、分享页等使用</summary>
     /// <param name="p">分页器。包含分页排序参数，以及Http请求参数</param>
     /// <returns></returns>
-    protected override IEnumerable<CustomTool> Search(Pager p)
+    protected override IEnumerable<Skill> Search(Pager p)
     {
-        var connectorKind = p["connectorKind"].ToInt(-1);
-        var connectorId = p["connectorId"].ToInt(-1);
+        var code = p["code"];
+        var category = p["category"];
+        var isSystem = p["isSystem"]?.ToBoolean();
         var enable = p["enable"]?.ToBoolean();
+        var isPrimary = p["isPrimary"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return CustomTool.Search(connectorKind, connectorId, enable, start, end, p["Q"], p);
+        return Skill.Search(code, category, isSystem, isPrimary, enable, start, end, p["Q"], p);
     }
 }

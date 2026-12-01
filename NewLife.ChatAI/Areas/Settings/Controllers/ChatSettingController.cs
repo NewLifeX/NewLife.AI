@@ -5,12 +5,12 @@ using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Services;
 using NewLife.Cube;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Settings.Controllers;
 
 /// <summary>对话设置控制器</summary>
 [DisplayName("对话设置")]
-[ChatAIArea]
-[Menu(5, true, Icon = "fa-wrench", LastUpdate = "20260821")]
+[SettingsArea]
+[Menu(570, true, Icon = "fa-wrench", LastUpdate = "20261231")]
 public class ChatSettingController : ConfigController<ChatSetting>
 {
     private Boolean _initialized;

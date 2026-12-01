@@ -10,7 +10,7 @@ using XCode.Membership;
 namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
 
 /// <summary>会话。一次完整的多轮对话上下文</summary>
-[Menu(9999, true, Icon = "fa-table", LastUpdate = "20260822")]
+[Menu(400, true, Icon = "fa-table", LastUpdate = "20261231")]
 [ChatAIArea]
 public class ConversationController : ChatEntityController<Conversation>
 {

@@ -7,33 +7,21 @@ using NewLife.Cube.ViewModels;
 using NewLife.Log;
 using NewLife.Web;
 using XCode.Membership;
-using static NewLife.ChatAI.Entity.SuggestedQuestion;
+using static NewLife.ChatAI.Entity.CustomTool;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Tools.Controllers;
 
-/// <summary>推荐问题。欢迎页展示的推荐问题，支持缓存响应以加速体验</summary>
-[Menu(9895, true, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
-public class SuggestedQuestionController : EntityController<SuggestedQuestion>
+/// <summary>自定义工具。管理员配置的SQL查询或HTTP接口工具，模型只需填写参数</summary>
+[Menu(560, true, Icon = "fa-table", LastUpdate = "20261231")]
+[ToolsArea]
+public class CustomToolController : EntityController<CustomTool>
 {
-    static SuggestedQuestionController()
+    static CustomToolController()
     {
         //LogOnChange = true;
 
-        ListFields.RemoveField("Question");
+        //ListFields.RemoveField("Id", "Creator");
         ListFields.RemoveCreateField().RemoveRemarkField();
-
-        // 缓存时长友好显示：-1=不缓存，0=当天，正数=N分钟
-        {
-            var lf = ListFields.GetField("CacheDuration") as ListField;
-            if (lf != null)
-                lf.GetValue = e => ((SuggestedQuestion)e).CacheDuration switch
-                {
-                    -1 => "不缓存",
-                    0 => "当天",
-                    var n => $"{n} 分钟",
-                };
-        }
 
         //{
         //    var df = ListFields.GetField("Code") as ListField;
@@ -44,19 +32,19 @@ public class SuggestedQuestionController : EntityController<SuggestedQuestion>
         //    var df = ListFields.AddListField("devices", null, "Onlines");
         //    df.DisplayName = "查看设备";
         //    df.Url = "Device?groupId={Id}";
-        //    df.DataVisible = e => (e as SuggestedQuestion).Devices > 0;
+        //    df.DataVisible = e => (e as CustomTool).Devices > 0;
         //    df.Target = "_frame";
         //}
         //{
         //    var df = ListFields.GetField("Kind") as ListField;
-        //    df.GetValue = e => ((Int32)(e as SuggestedQuestion).Kind).ToString("X4");
+        //    df.GetValue = e => ((Int32)(e as CustomTool).Kind).ToString("X4");
         //}
         //ListFields.TraceUrl("TraceId");
     }
 
     //private readonly ITracer _tracer;
 
-    //public SuggestedQuestionController(ITracer tracer)
+    //public CustomToolController(ITracer tracer)
     //{
     //    _tracer = tracer;
     //}
@@ -64,13 +52,15 @@ public class SuggestedQuestionController : EntityController<SuggestedQuestion>
     /// <summary>高级搜索。列表页查询、导出Excel、导出Json、分享页等使用</summary>
     /// <param name="p">分页器。包含分页排序参数，以及Http请求参数</param>
     /// <returns></returns>
-    protected override IEnumerable<SuggestedQuestion> Search(Pager p)
+    protected override IEnumerable<CustomTool> Search(Pager p)
     {
+        var connectorKind = p["connectorKind"].ToInt(-1);
+        var connectorId = p["connectorId"].ToInt(-1);
         var enable = p["enable"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return SuggestedQuestion.Search(enable, start, end, p["Q"], p);
+        return CustomTool.Search(connectorKind, connectorId, enable, start, end, p["Q"], p);
     }
 }

@@ -77,6 +77,10 @@ app.UseRequestLanguage();
 
 app.UseCube(app.Environment);
 
+// 一次性菜单迁移：旧区域菜单搬到新区域，并复制角色权限
+if (!app.Environment.IsEnvironment("Testing"))
+    MenuMigration.Run(typeof(Program).Assembly, "ChatAI.AreasV2");
+
 app.MapDefaultControllerRoute();
 app.MapControllers();
 

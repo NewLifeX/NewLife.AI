@@ -10,13 +10,13 @@
 
     var dic = new Dictionary<String, Object>
     {
-        [userName] = $"/ChatAI/UserSetting?userId={userId}",
+        [userName] = $"/Settings/UserSetting?userId={userId}",
         ["会话列表"] = $"/ChatAI/Conversation?userId={userId}",
         ["用量记录"] = $"/ChatAI/UsageRecord?userId={userId}",
-        ["用户记忆"] = $"/ChatAI/UserMemory?userId={userId}",
-        ["应用密钥"] = $"/ChatAI/AppKey?userId={userId}",
-        ["对话预设"] = $"/ChatAI/ChatPreset?userId={userId}",
-        ["技能"] = $"/ChatAI/Skill?userId={userId}",
+        ["用户记忆"] = $"/Tools/UserMemory?userId={userId}",
+        ["应用密钥"] = $"/Settings/AppKey?userId={userId}",
+        ["对话预设"] = $"/Settings/ChatPreset?userId={userId}",
+        ["技能"] = $"/Tools/Skill?userId={userId}",
     };
 }
 <div class="navbar-collapse text-center">

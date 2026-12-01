@@ -9,11 +9,11 @@ using NewLife.Web;
 using XCode.Membership;
 using static NewLife.ChatAI.Entity.ChatPreset;
 
-namespace NewLife.ChatAI.Areas.ChatAI.Controllers;
+namespace NewLife.ChatAI.Areas.Settings.Controllers;
 
 /// <summary>对话预设。保存模型+技能+SystemPrompt组合为预设模板</summary>
-[Menu(9894, true, Icon = "fa-table", LastUpdate = "20260822")]
-[ChatAIArea]
+[Menu(540, false, Icon = "fa-table", LastUpdate = "20261231")]
+[SettingsArea]
 public class ChatPresetController : ChatEntityController<ChatPreset>
 {
     static ChatPresetController()
