@@ -55,7 +55,7 @@ public class ModelExtendedTests
         Assert.Equal(0, (Int32)ThinkingMode.Auto);
         Assert.Equal(1, (Int32)ThinkingMode.Think);
         Assert.Equal(2, (Int32)ThinkingMode.Fast);
-        Assert.Equal(3, (Int32)ThinkingMode.Clarify);
+        Assert.Equal(3, (Int32)ThinkingMode.Plan);
     }
 
     [Fact]

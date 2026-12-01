@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using NewLife.AI.Interfaces;
 using NewLife.Serialization;
@@ -117,7 +117,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                 // 工具循环检查点：请求结束后落最终状态，避免下一轮把已完成任务误判为中断
                 if (assistantMsg.Id > 0)
                 {
-                    var checkpoint = NewLife.StarChat.Entity.AgentTaskCheckpoint.FindByTaskId($"conv_{assistantMsg.ConversationId}_msg_{assistantMsg.Id}");
+                    var checkpoint = NewLife.StarChat.Entity.AgentTask.FindByTaskId($"conv_{assistantMsg.ConversationId}_msg_{assistantMsg.Id}");
                     if (checkpoint != null)
                     {
                         var waitingApproval = (context["ToolStopReason"] as String) == "WaitingForApproval";
