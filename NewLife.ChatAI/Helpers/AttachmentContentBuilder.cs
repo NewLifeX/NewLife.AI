@@ -95,13 +95,13 @@ public static class AttachmentContentBuilder
                     var att = Attachment.FindById(id);
                     if (att == null)
                     {
-                        XTrace.WriteLine("[AttachmentContentBuilder] 附件不存在：Id={0}", id);
+                        XTrace.WriteLine("[AttachmentContentBuilder] attachment not found: Id={0}", id);
                         docParts.Add(BuildUnreadableNote($"#{id}", "附件不存在或已被删除"));
                         continue;
                     }
                     if (!att.Enable)
                     {
-                        XTrace.WriteLine("[AttachmentContentBuilder] 附件已停用：Id={0} FileName={1}", att.Id, att.FileName);
+                        XTrace.WriteLine("[AttachmentContentBuilder] attachment disabled: Id={0} FileName={1}", att.Id, att.FileName);
                         docParts.Add(BuildUnreadableNote(att.FileName ?? $"#{id}", "附件已停用"));
                         continue;
                     }
@@ -112,7 +112,7 @@ public static class AttachmentContentBuilder
                         var data = ReadAttachmentBytes(att);
                         if (data == null || data.Length == 0)
                         {
-                            XTrace.WriteLine("[AttachmentContentBuilder] 附件读取失败：Id={0} FileName={1} Storage={2}", att.Id, att.FileName, att.Storage);
+                            XTrace.WriteLine("[AttachmentContentBuilder] attachment read failed: Id={0} FileName={1} Storage={2}", att.Id, att.FileName, att.Storage);
                             docParts.Add(BuildUnreadableNote(name, "文件缺失或存储不可访问"));
                             continue;
                         }
@@ -127,7 +127,7 @@ public static class AttachmentContentBuilder
                             docParts.Add(BuildDocumentPart(name, docText, attachmentPathPrefix));
                         else
                         {
-                            XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：Id={0} FileName={1} ContentType={2}", att.Id, name, att.ContentType);
+                            XTrace.WriteLine("[AttachmentContentBuilder] attachment parse failed: Id={0} FileName={1} ContentType={2}", att.Id, name, att.ContentType);
                             docParts.Add(BuildUnreadableNote(name, "文件缺失或格式无法解析"));
                         }
                     }
@@ -400,7 +400,7 @@ public static class AttachmentContentBuilder
         }
         catch (Exception ex)
         {
-            XTrace.WriteLine("[AttachmentContentBuilder] Excel 预览失败：{0} {1}", fileName, ex.Message);
+            XTrace.WriteLine("[AttachmentContentBuilder] Excel preview failed: {0} {1}", fileName, ex.Message);
             return BuildLargeFileNote(fileName, size);
         }
     }
@@ -425,7 +425,7 @@ public static class AttachmentContentBuilder
         }
         catch (Exception ex)
         {
-            XTrace.WriteLine("[AttachmentContentBuilder] 附件内容嗅探失败：{0} {1}", fileName, ex.Message);
+            XTrace.WriteLine("[AttachmentContentBuilder] attachment content sniffing failed: {0} {1}", fileName, ex.Message);
         }
 
         Exception? lastError = null;
@@ -454,7 +454,7 @@ public static class AttachmentContentBuilder
         if (!plain.IsNullOrEmpty()) return TruncateDocument(plain);
 
         if (lastError != null)
-            XTrace.WriteLine("[AttachmentContentBuilder] 附件解析失败：{0} {1}", fileName, lastError.Message);
+            XTrace.WriteLine("[AttachmentContentBuilder] attachment parse failed: {0} {1}", fileName, lastError.Message);
 
         return null;
     }
@@ -670,7 +670,7 @@ public static class AttachmentContentBuilder
                     catch { }
                 }
 
-                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] 清理附件文本缓存 {0} 个", count);
+                if (count > 0) XTrace.WriteLine("[AttachmentContentBuilder] cleared {0} attachment text cache entries", count);
             }
             catch (Exception ex) { XTrace.WriteException(ex); }
         }

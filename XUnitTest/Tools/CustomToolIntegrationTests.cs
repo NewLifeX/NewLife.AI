@@ -238,7 +238,7 @@ public class CustomToolIntegrationTests : IClassFixture<ChatAIWebAppFactory>
 
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 new HttpToolExecutor(Logger.Null).ExecuteAsync(tool, "{}"));
-            Assert.Contains("token", ex.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.True(ex.Message.Contains("token", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("令牌"), ex.Message);
         }
         finally
         {
