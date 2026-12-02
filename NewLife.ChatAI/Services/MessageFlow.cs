@@ -1421,7 +1421,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (lastUsage != null) lastUsage.FinishReason = lastFinishReason ?? context.FinishReason;
 
         // 携带最终轮真实 finish_reason（ToolChatClient 多轮循环下为最后文本轮的 stop），供网关透传
-        yield return ChatStreamEvent.MessageDone(lastUsage, title: inlineTitle, finishReason: lastFinishReason);
+        var doneEvent = ChatStreamEvent.MessageDone(lastUsage, title: inlineTitle, finishReason: lastFinishReason);
+        // 拒答：把本地化的拦截文案随 message_done 下发，前端据此替换已展示的回答
+        if (lastFinishReason.EqualIgnoreCase("refusal"))
+            doneEvent.Message = L.T("The request was rejected by the provider's content safety policy.");
+        yield return doneEvent;
     }
 
     /// <summary>非流式 LLM 调用。链路最内层节点（非流式路径专用）：组装过滤器链 + 工具装配 + 单次 GetResponseAsync。

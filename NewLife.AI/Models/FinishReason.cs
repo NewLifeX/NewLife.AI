@@ -14,6 +14,9 @@ public enum FinishReason
 
     /// <summary>内容被安全策略过滤</summary>
     ContentFilter,
+
+    /// <summary>模型拒绝回答（安全策略或能力限制）</summary>
+    Refusal,
 }
 
 /// <summary>FinishReason 扩展方法</summary>
@@ -28,6 +31,7 @@ public static class FinishReasonHelper
         FinishReason.Length => "length",
         FinishReason.ToolCalls => "tool_calls",
         FinishReason.ContentFilter => "content_filter",
+        FinishReason.Refusal => "refusal",
         _ => "stop",
     };
 
@@ -40,6 +44,7 @@ public static class FinishReasonHelper
         "length" => FinishReason.Length,
         "tool_calls" => FinishReason.ToolCalls,
         "content_filter" => FinishReason.ContentFilter,
+        "refusal" => FinishReason.Refusal,
         _ => null,
     };
 }

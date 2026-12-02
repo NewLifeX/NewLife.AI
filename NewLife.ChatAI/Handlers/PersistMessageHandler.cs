@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using NewLife.AI.Interfaces;
+using NewLife.AI.Models;
 using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Handlers;
@@ -85,6 +86,14 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                 // 写入消息内容
                 assistantMsg.Content = context.ContentBuilder.ToString();
                 assistantMsg.ThinkingContent = context.ThinkingBuilder.ToString();
+
+                // 拒答：流式下发的文本无法撤回，但落库内容必须清空并替换为合规提示，
+                // 否则刷新页面或分享会话时会重新展示被拦截的内容
+                if (context.FinishReason.EqualIgnoreCase(FinishReason.Refusal.ToApiString()))
+                {
+                    assistantMsg.Content = L.T("The request was rejected by the provider's content safety policy.");
+                    assistantMsg.ThinkingContent = null;
+                }
                 var toolCalls = context.ToolCalls;
                 if (toolCalls.Count > 0)
                 {
