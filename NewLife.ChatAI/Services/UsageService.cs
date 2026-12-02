@@ -38,6 +38,7 @@ public class UsageService(IChatSetting chatSetting, ILog log)
                 OutputTokens = usage.OutputTokens,
                 TotalTokens = usage.TotalTokens,
                 CachedInputTokens = usage.CachedInputTokens,
+                CacheCreationTokens = usage.CacheCreationTokens,
                 ReasoningTokens = usage.ReasoningTokens,
                 InputAudioTokens = usage.InputAudioTokens,
                 InputTextTokens = usage.InputTextTokens,
@@ -70,9 +71,10 @@ public class UsageService(IChatSetting chatSetting, ILog log)
         var totalPrompt = records.Sum(e => e.InputTokens);
         var totalCompletion = records.Sum(e => e.OutputTokens);
         var totalTokens = records.Sum(e => e.TotalTokens);
+        var cachedTokens = records.Sum(e => e.CachedInputTokens);
         var lastActive = records.Count > 0 ? records.Max(e => e.CreateTime) : DateTime.MinValue;
 
-        return new UsageSummaryDto(conversations, messages, totalPrompt, totalCompletion, totalTokens, lastActive);
+        return new UsageSummaryDto(conversations, messages, totalPrompt, totalCompletion, totalTokens, lastActive, cachedTokens);
     }
 
     /// <summary>获取按日用量明细</summary>
@@ -92,7 +94,8 @@ public class UsageService(IChatSetting chatSetting, ILog log)
                 g.Count(),
                 g.Sum(e => e.InputTokens),
                 g.Sum(e => e.OutputTokens),
-                g.Sum(e => e.TotalTokens)))
+                g.Sum(e => e.TotalTokens),
+                g.Sum(e => e.CachedInputTokens)))
             .ToList();
     }
 
@@ -154,7 +157,8 @@ public class UsageService(IChatSetting chatSetting, ILog log)
                 g.Count(),
                 g.Sum(e => e.InputTokens),
                 g.Sum(e => e.OutputTokens),
-                g.Sum(e => e.TotalTokens)))
+                g.Sum(e => e.TotalTokens),
+                g.Sum(e => e.CachedInputTokens)))
             .ToList();
     }
     #endregion
@@ -162,10 +166,31 @@ public class UsageService(IChatSetting chatSetting, ILog log)
 
 #region DTO 定义
 /// <summary>用量摘要</summary>
-public record UsageSummaryDto(Int32 Conversations, Int32 Messages, Int32 InputTokens, Int32 OutputTokens, Int32 TotalTokens, DateTime LastActiveTime);
+/// <param name="Conversations">会话数</param>
+/// <param name="Messages">消息数</param>
+/// <param name="InputTokens">输入 Token 数</param>
+/// <param name="OutputTokens">输出 Token 数</param>
+/// <param name="TotalTokens">总 Token 数</param>
+/// <param name="LastActiveTime">最近活跃时间</param>
+/// <param name="CachedInputTokens">命中上下文缓存的输入 Token 数。已包含在 <paramref name="InputTokens"/> 内</param>
+public record UsageSummaryDto(Int32 Conversations, Int32 Messages, Int32 InputTokens, Int32 OutputTokens, Int32 TotalTokens, DateTime LastActiveTime, Int32 CachedInputTokens = 0)
+{
+    /// <summary>缓存命中率。命中缓存的输入 Token 占全部输入 Token 的比例，0~1；无输入时为 0</summary>
+    public Double CacheHitRate => InputTokens > 0 ? (Double)CachedInputTokens / InputTokens : 0;
+}
 
 /// <summary>按日用量</summary>
-public record DailyUsageDto(DateTime Date, Int32 Calls, Int32 InputTokens, Int32 OutputTokens, Int32 TotalTokens);
+/// <param name="Date">日期</param>
+/// <param name="Calls">调用次数</param>
+/// <param name="InputTokens">输入 Token 数</param>
+/// <param name="OutputTokens">输出 Token 数</param>
+/// <param name="TotalTokens">总 Token 数</param>
+/// <param name="CachedInputTokens">命中上下文缓存的输入 Token 数。已包含在 <paramref name="InputTokens"/> 内</param>
+public record DailyUsageDto(DateTime Date, Int32 Calls, Int32 InputTokens, Int32 OutputTokens, Int32 TotalTokens, Int32 CachedInputTokens = 0)
+{
+    /// <summary>缓存命中率。命中缓存的输入 Token 占全部输入 Token 的比例，0~1；无输入时为 0</summary>
+    public Double CacheHitRate => InputTokens > 0 ? (Double)CachedInputTokens / InputTokens : 0;
+}
 
 /// <summary>模型使用分布</summary>
 public record ModelUsageDto(Int32 ModelId, Int32 Calls, Int32 TotalTokens);

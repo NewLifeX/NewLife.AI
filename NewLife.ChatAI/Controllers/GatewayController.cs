@@ -554,6 +554,73 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     }
     #endregion
 
+    #region 长任务保活
+    /// <summary>快速返回阈值。任务在此时间内完成则走常规响应，保留原始状态码</summary>
+    private static readonly TimeSpan KeepAliveDelay = TimeSpan.FromSeconds(15);
+
+    /// <summary>保活间隔。超时未完成时每隔该时长向响应体写入一个空格</summary>
+    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
+
+    /// <summary>保活模式下的 JSON 序列化选项。与 MVC 默认一致使用 camelCase</summary>
+    private static readonly JsonSerializerOptions KeepAliveJsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>等待长耗时任务并在等待期间保活连接。图像生成等非流式接口容易被反向代理按空闲超时掐断，
+    /// 这里在超过 <see cref="KeepAliveDelay"/> 后先提交 200 并周期性写入空格（JSON 前导空白，不影响解析），
+    /// 任务完成后再写入正文，从而避免 60 秒空闲断连。</summary>
+    /// <typeparam name="T">结果类型</typeparam>
+    /// <param name="work">实际工作。尚未开始等待时调用一次</param>
+    /// <param name="onError">快速路径下的错误转换，保留各接口原有的状态码</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>常规响应或已手写正文的空结果</returns>
+    private async Task<IActionResult> OkWithKeepAliveAsync<T>(Func<Task<T>> work, Func<Exception, IActionResult> onError, CancellationToken cancellationToken)
+    {
+        var task = work();
+
+        // 快速完成：走常规响应，保留原有状态码与序列化行为
+        if (await Task.WhenAny(task, Task.Delay(KeepAliveDelay, cancellationToken)).ConfigureAwait(false) == task)
+        {
+            try
+            {
+                return Ok(await task.ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return onError(ex);
+            }
+        }
+
+        // 慢请求：响应已开始提交，状态码固定为 200，后续错误以 JSON 错误体返回
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "application/json; charset=utf-8";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        Response.Headers.CacheControl = "no-cache";
+        await Response.WriteAsync(" ", cancellationToken).ConfigureAwait(false);
+        await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+        while (!task.IsCompleted)
+        {
+            await Task.WhenAny(task, Task.Delay(KeepAliveInterval, cancellationToken)).ConfigureAwait(false);
+            if (task.IsCompleted) break;
+
+            await Response.WriteAsync(" ", cancellationToken).ConfigureAwait(false);
+            await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        Object payload;
+        try
+        {
+            payload = (await task.ConfigureAwait(false))!;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            payload = new { error = new { code = "UPSTREAM_ERROR", message = ex.Message } };
+        }
+
+        await Response.WriteAsync(JsonSerializer.Serialize(payload, KeepAliveJsonOptions), cancellationToken).ConfigureAwait(false);
+        return new EmptyResult();
+    }
+    #endregion
+
     #region 图像生成
     /// <summary>图像生成接口。按 model 字段路由到对应的图像生成服务商</summary>
     /// <param name="body">请求体，包含 model/prompt/size/n 等参数</param>
@@ -593,50 +660,53 @@ public class GatewayController(GatewayService gatewayService, ModelService model
 
         try
         {
-            using var imageClient = modelService.CreateClient(config)!;
-            if (imageClient is IImageClient nativeClient)
+            return await OkWithKeepAliveAsync<Object>(async () =>
             {
-                var imageRequest = new ImageGenerationRequest
+                using var imageClient = modelService.CreateClient(config)!;
+                if (imageClient is IImageClient nativeClient)
                 {
-                    Model = config.GetEffectiveModelCode(),
-                    Prompt = prompt!,
-                    N = body.TryGetValue("n", out var nObj) ? nObj?.ToInt() : null,
-                    Size = size,
-                    Quality = body.TryGetValue("quality", out var qObj) ? qObj?.ToString() : null,
-                    Style = body.TryGetValue("style", out var styleObj) ? styleObj?.ToString() : null,
-                    ResponseFormat = body.TryGetValue("response_format", out var rfObj) ? rfObj?.ToString() : null,
-                    User = body.TryGetValue("user", out var userObj) ? userObj?.ToString() : null,
-                    NegativePrompt = body.TryGetValue("negative_prompt", out var npObj) ? npObj?.ToString() : null,
-                    Background = body.TryGetValue("background", out var bgObj) ? bgObj?.ToString() : null,
-                    Moderation = body.TryGetValue("moderation", out var mdObj) ? mdObj?.ToString() : null,
-                    OutputFormat = body.TryGetValue("output_format", out var ofObj) ? ofObj?.ToString() : null,
-                    OutputCompression = body.TryGetValue("output_compression", out var ocObj) ? ocObj?.ToInt() : null,
-                    SafetyFilterLevel = body.TryGetValue("safety_filter_level", out var sfObj) ? sfObj?.ToString() : null,
-                    PersonGeneration = body.TryGetValue("person_generation", out var pgObj) ? pgObj?.ToString() : null,
-                    Seed = body.TryGetValue("seed", out var sdObj) ? sdObj?.ToInt() : null,
-                };
-                var response = await nativeClient.TextToImageAsync(imageRequest, cancellationToken).ConfigureAwait(false);
-                return Ok(NormalizeImageGenerationResponse(response, prompt!));
-            }
-
-            // 回退：部分服务商仅支持通过聊天接口生成图像
-            var fallback = await imageClient.GetResponseAsync(
-                [new AiChatMessage { Role = "user", Content = $"Generate an image: {prompt}. Size: {size}" }],
-                null,
-                cancellationToken).ConfigureAwait(false);
-
-            return Ok(new
-            {
-                created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                data = new[]
-                {
-                    new
+                    var imageRequest = new ImageGenerationRequest
                     {
-                        revised_prompt = prompt,
-                        content = fallback.Messages?.FirstOrDefault()?.Message?.Content,
-                    }
+                        Model = config.GetEffectiveModelCode(),
+                        Prompt = prompt!,
+                        N = body.TryGetValue("n", out var nObj) ? nObj?.ToInt() : null,
+                        Size = size,
+                        Quality = body.TryGetValue("quality", out var qObj) ? qObj?.ToString() : null,
+                        Style = body.TryGetValue("style", out var styleObj) ? styleObj?.ToString() : null,
+                        ResponseFormat = body.TryGetValue("response_format", out var rfObj) ? rfObj?.ToString() : null,
+                        User = body.TryGetValue("user", out var userObj) ? userObj?.ToString() : null,
+                        NegativePrompt = body.TryGetValue("negative_prompt", out var npObj) ? npObj?.ToString() : null,
+                        Background = body.TryGetValue("background", out var bgObj) ? bgObj?.ToString() : null,
+                        Moderation = body.TryGetValue("moderation", out var mdObj) ? mdObj?.ToString() : null,
+                        OutputFormat = body.TryGetValue("output_format", out var ofObj) ? ofObj?.ToString() : null,
+                        OutputCompression = body.TryGetValue("output_compression", out var ocObj) ? ocObj?.ToInt() : null,
+                        SafetyFilterLevel = body.TryGetValue("safety_filter_level", out var sfObj) ? sfObj?.ToString() : null,
+                        PersonGeneration = body.TryGetValue("person_generation", out var pgObj) ? pgObj?.ToString() : null,
+                        Seed = body.TryGetValue("seed", out var sdObj) ? sdObj?.ToInt() : null,
+                    };
+                    var response = await nativeClient.TextToImageAsync(imageRequest, cancellationToken).ConfigureAwait(false);
+                    return NormalizeImageGenerationResponse(response, prompt!);
                 }
-            });
+
+                // 回退：部分服务商仅支持通过聊天接口生成图像
+                var fallback = await imageClient.GetResponseAsync(
+                    [new AiChatMessage { Role = "user", Content = $"Generate an image: {prompt}. Size: {size}" }],
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+
+                return new
+                {
+                    created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    data = new[]
+                    {
+                        new
+                        {
+                            revised_prompt = prompt,
+                            content = fallback.Messages?.FirstOrDefault()?.Message?.Content,
+                        }
+                    }
+                };
+            }, ex => StatusCode(502, new { code = "IMAGE_GENERATION_FAILED", message = ex.Message }), cancellationToken).ConfigureAwait(false);
         }
         catch (HttpRequestException ex)
         {
@@ -739,25 +809,30 @@ public class GatewayController(GatewayService gatewayService, ModelService model
 
         try
         {
-            using var editClient = modelService.CreateClient(model)!;
-            if (!model.SupportImage || editClient is not IImageClient imageClient)
-                return BadRequest(new { code = "MODEL_UNSUPPORTED", message = L.T("Model '{0}' does not support image editing", model.Code) });
-
-            using var imageStream = imageFile.OpenReadStream();
-            using var maskStream = maskFile != null && maskFile.Length > 0 ? maskFile.OpenReadStream() : null;
-
-            var response = await imageClient.EditImageAsync(new ImageEditsRequest
+            return await OkWithKeepAliveAsync<Object>(async () =>
             {
-                Model = model.GetEffectiveModelCode(),
-                Prompt = prompt!,
-                Size = size,
-                ImageStream = imageStream,
-                ImageFileName = String.IsNullOrWhiteSpace(imageFile.FileName) ? "image.png" : imageFile.FileName,
-                MaskStream = maskStream,
-                MaskFileName = maskFile != null && !String.IsNullOrWhiteSpace(maskFile.FileName) ? maskFile.FileName : "mask.png",
-            }, cancellationToken).ConfigureAwait(false);
+                using var editClient = modelService.CreateClient(model)!;
+                if (!model.SupportImage || editClient is not IImageClient imageClient)
+                    throw new NotSupportedException(L.T("Model '{0}' does not support image editing", model.Code));
 
-            return Ok(NormalizeImageEditResponse(response, prompt!));
+                using var imageStream = imageFile.OpenReadStream();
+                using var maskStream = maskFile != null && maskFile.Length > 0 ? maskFile.OpenReadStream() : null;
+
+                var response = await imageClient.EditImageAsync(new ImageEditsRequest
+                {
+                    Model = model.GetEffectiveModelCode(),
+                    Prompt = prompt!,
+                    Size = size,
+                    ImageStream = imageStream,
+                    ImageFileName = String.IsNullOrWhiteSpace(imageFile.FileName) ? "image.png" : imageFile.FileName,
+                    MaskStream = maskStream,
+                    MaskFileName = maskFile != null && !String.IsNullOrWhiteSpace(maskFile.FileName) ? maskFile.FileName : "mask.png",
+                }, cancellationToken).ConfigureAwait(false);
+
+                return NormalizeImageEditResponse(response, prompt!);
+            }, ex => ex is NotSupportedException
+                ? BadRequest(new { code = "MODEL_UNSUPPORTED", message = ex.Message })
+                : StatusCode(502, new { code = "IMAGE_EDIT_FAILED", message = ex.Message }), cancellationToken).ConfigureAwait(false);
         }
         catch (NotSupportedException ex)
         {
