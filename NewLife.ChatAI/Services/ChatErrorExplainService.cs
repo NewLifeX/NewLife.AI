@@ -170,6 +170,7 @@ public class ChatErrorExplainService(ModelService? modelService, ICacheProvider?
             Detail = TruncateDetail(error.Raw),
             RequestId = error.RequestId,
             FromModel = true,
+            Retryable = IsRetryable(ChatErrorHelper.ClassifyCategory(error)),
         };
     }
 
@@ -181,6 +182,19 @@ public class ChatErrorExplainService(ModelService? modelService, ICacheProvider?
 
     /// <summary>规则文案：通用建议</summary>
     public const String DefaultAdvice = "Retry later; if the problem persists, send the raw error details below to the administrator.";
+
+    /// <summary>判断错误类别是否值得重试。限流、超时、服务端异常与未识别错误可重试；
+    /// 鉴权、额度、未开通、参数非法、模型不存在、上下文超限与内容审核需要改变配置或输入，重试无法解决</summary>
+    /// <param name="category">错误类别</param>
+    /// <returns>值得重试返回 true</returns>
+    public static Boolean IsRetryable(ChatErrorCategory category) => category switch
+    {
+        ChatErrorCategory.RateLimit => true,
+        ChatErrorCategory.Timeout => true,
+        ChatErrorCategory.ServerError => true,
+        ChatErrorCategory.Unknown => true,
+        _ => false,
+    };
 
     /// <summary>按类别生成规则解释（不调用模型）。供解释器缺席时兜底使用</summary>
     /// <param name="category">错误类别</param>
@@ -235,6 +249,7 @@ public class ChatErrorExplainService(ModelService? modelService, ICacheProvider?
             Detail = TruncateDetail(error?.Raw),
             RequestId = error?.RequestId,
             FromModel = false,
+            Retryable = IsRetryable(category),
         };
     }
 

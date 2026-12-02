@@ -927,7 +927,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             ? ChatErrorExplainService.BuildPlainText(explanation)
             : ChatErrorExplainService.BuildMarkdown(explanation);
 
-        var ev = ChatStreamEvent.ErrorEvent(explanation.Code, text, ex);
+        var ev = ChatStreamEvent.ErrorEvent(explanation.Code, text, ex, explanation.Retryable);
         ev.Error = rawMessage;
 
         context.HasError = true;

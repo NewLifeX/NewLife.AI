@@ -45,6 +45,9 @@ public class ChatStreamEvent
     /// <summary>错误描述</summary>
     public String? Message { get; set; }
 
+    /// <summary>是否可重试。前端据此决定是否展示重试入口；null 表示未知，false 表示鉴权/配额/内容策略等不可重试错误</summary>
+    public Boolean? Retryable { get; set; }
+
     /// <summary>令牌用量统计</summary>
     public UsageDetails? Usage { get; set; }
 
@@ -108,18 +111,13 @@ public class ChatStreamEvent
     public static ChatStreamEvent MessageDone(UsageDetails? usage = null, String? title = null, String? url = null, String? finishReason = null) =>
         new() { Type = "message_done", Usage = usage, Title = title, Url = url, FinishReason = finishReason };
 
-    /// <summary>错误事件</summary>
-    /// <param name="code">错误码</param>
-    /// <param name="message">错误描述</param>
-    /// <returns></returns>
-    public static ChatStreamEvent ErrorEvent(String code, String message) => ErrorEvent(code, message, null);
-
     /// <summary>错误事件。带异常时在 ai:StreamError 埋点上标记错误并保存异常栈，便于星尘监控定位根因</summary>
     /// <param name="code">错误码</param>
     /// <param name="message">错误描述</param>
     /// <param name="ex">异常。可为 null，仅记录消息文本</param>
+    /// <param name="retryable">是否可重试。null 表示未知，前端按默认展示重试入口</param>
     /// <returns></returns>
-    public static ChatStreamEvent ErrorEvent(String code, String message, Exception? ex)
+    public static ChatStreamEvent ErrorEvent(String code, String message, Exception? ex = null, Boolean? retryable = null)
     {
         using var span = DefaultTracer.Instance?.NewSpan("ai:StreamError", $"[{code}]{message}");
 
@@ -128,7 +126,7 @@ public class ChatStreamEvent
         if (span != null && ex != null)
             span.SetError(ex);
 
-        return new() { Type = "error", Code = code, Message = message };
+        return new() { Type = "error", Code = code, Message = message, Retryable = retryable };
     }
 
     /// <summary>SSE 保活心跳事件。无正式事件推送时每隔一段时间发送，防止反向代理因连接静默而断连</summary>

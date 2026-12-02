@@ -42,4 +42,8 @@ public class ChatErrorExplanation
 
     /// <summary>原因是否来自轻量模型分析。false 表示来自内置规则</summary>
     public Boolean FromModel { get; set; }
+
+    /// <summary>是否值得重试。true 表示稍后重试或重发可能成功（限流、超时、服务端异常、未识别错误）；
+    /// false 表示重试无法解决，需要更换密钥/模型、调整输入或补充额度（鉴权、额度、未开通、参数非法、模型不存在、上下文超限、内容审核）</summary>
+    public Boolean Retryable { get; set; }
 }
