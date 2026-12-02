@@ -44,31 +44,24 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
 
         var roleIds = GetRoleIds(context);
         var failures = new List<String>();
-        var groupedTables = schemaService.SearchTables(keywords, connName, failures: failures);
 
-        // 访问控制过滤：对每个连接下的表列表逐表检查
-        var filtered = new Dictionary<String, IList<IDataTable>>(StringComparer.OrdinalIgnoreCase);
-        var totalMatched = 0;
-        foreach (var kv in groupedTables)
+        // 访问控制在排序截取前过滤，避免不可访问的表挤占返回配额后误报"全部被过滤"
+        var blocked = 0;
+        var groupedTables = schemaService.SearchTables(keywords, connName, failures: failures, filter: table =>
         {
-            totalMatched += kv.Value.Count;
+            if (DbAccessConfig.IsTableAllowed(table.ConnName ?? "", table.TableName ?? "", roleIds)) return true;
 
-            var allowed = new List<IDataTable>();
-            foreach (var table in kv.Value)
-            {
-                if (DbAccessConfig.IsTableAllowed(kv.Key, table.TableName ?? "", roleIds))
-                    allowed.Add(table);
-            }
-            if (allowed.Count > 0)
-                filtered[kv.Key] = allowed;
-        }
+            blocked++;
+            return false;
+        });
 
-        log.Info("[SearchTable] Matched {0} tables ({1} after filtering)", totalMatched, filtered.Sum(kv => kv.Value.Count));
+        var totalAllowed = groupedTables.Sum(kv => kv.Value.Count);
+        log.Info("[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)", totalAllowed + blocked, totalAllowed, blocked);
 
         // 匹配但全部被权限过滤时，区分提示，避免误报"未找到"
-        var matchedButBlocked = groupedTables.Count > 0 && filtered.Count == 0;
+        var matchedButBlocked = blocked > 0 && groupedTables.Count == 0;
 
-        return BuildGroupedResult(filtered, connName, roleIds, failures, matchedButBlocked);
+        return BuildGroupedResult(groupedTables, connName, roleIds, failures, matchedButBlocked);
     }
 
     /// <summary>在指定数据库连接上执行SQL语句，返回结果集</summary>
