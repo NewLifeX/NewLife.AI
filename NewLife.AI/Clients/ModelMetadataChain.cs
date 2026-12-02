@@ -45,11 +45,14 @@ public record AiModelMetadata(
     Boolean FromFallbackPricing = false,
     String? Description = null)
 {
+    /// <summary>支持服务端联网搜索/网页读取。null 表示未声明</summary>
+    public Boolean? SupportWebSearch { get; init; }
+
     /// <summary>是否声明了任一能力位/上下文/推理强度字段。用于判断是否为能力覆盖，纯价格条目返回 false</summary>
     public Boolean HasCapability =>
         SupportThinking != null || SupportFunction != null || SupportVision != null || SupportAudio != null ||
         SupportSpeech != null || SupportImage != null || SupportVideo != null || SupportEmbedding != null ||
-        SupportRerank != null || ContextLength != null || ReasoningEfforts != null;
+        SupportRerank != null || SupportWebSearch != null || ContextLength != null || ReasoningEfforts != null;
 
     /// <summary>是否声明了任一字段（能力/名称/简介/价格）。全空表示解析器未识别该模型</summary>
     public Boolean HasAny =>
@@ -150,6 +153,7 @@ public static class ModelMetadataResolverChain
             SupportVideo = md.SupportVideo ?? block.SupportVideo,
             SupportEmbedding = md.SupportEmbedding ?? block.SupportEmbedding,
             SupportRerank = md.SupportRerank ?? block.SupportRerank,
+            SupportWebSearch = md.SupportWebSearch ?? block.SupportWebSearch,
             ContextLength = md.ContextLength ?? block.ContextLength,
             MaxOutputTokens = md.MaxOutputTokens ?? block.MaxOutputTokens,
             ReasoningEfforts = md.ReasoningEfforts ?? block.ReasoningEfforts,

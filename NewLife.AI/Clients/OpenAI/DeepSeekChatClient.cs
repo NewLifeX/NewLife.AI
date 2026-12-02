@@ -83,6 +83,45 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
         if (request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
             dic["title"] = new Dictionary<String, Object> { ["enabled"] = true };
 
+        // 服务端联网工具：仅 deepseek-flash 支持，声明后由模型自行决定搜索或阅读链接
+        var enableWebSearch = (request as ChatOptions)?.EnableWebSearch
+            ?? (request as ChatCompletionRequest)?.EnableWebSearch
+            ?? request["EnableWebSearch"] as Boolean?;
+        if (enableWebSearch == true &&
+            model.Contains("deepseek-flash", StringComparison.OrdinalIgnoreCase) &&
+            !(request.ToolChoice is String tc && tc.EqualIgnoreCase("none")))
+        {
+            var tools = new List<Object>();
+            if (dic.TryGetValue("tools", out var toolsObj) && toolsObj is IList<Object> existing)
+            {
+                foreach (var item in existing)
+                {
+                    // 避免重复声明；同名服务端工具只能出现一次
+                    if (item is IDictionary<String, Object> d &&
+                        d.TryGetValue("type", out var type) &&
+                        type is String s &&
+                        (s.EqualIgnoreCase("deepseek_web_search") || s.EqualIgnoreCase("deepseek_read_url")))
+                        continue;
+                    tools.Add(item);
+                }
+            }
+            tools.Insert(0, new Dictionary<String, Object> { ["type"] = "deepseek_web_search", ["name"] = "deepseek_web_search" });
+            tools.Insert(1, new Dictionary<String, Object> { ["type"] = "deepseek_read_url", ["name"] = "deepseek_read_url" });
+            dic["tools"] = tools;
+            // 服务端工具不能被 tool_choice 强制指定，但函数工具需要 auto 才能继续调用
+            dic["tool_choice"] = "auto";
+
+            // 声明联网工具后，以下参数由服务端接管，传入会被忽略（官方文档）
+            dic.Remove("temperature");
+            dic.Remove("top_p");
+            dic.Remove("presence_penalty");
+            dic.Remove("frequency_penalty");
+            dic.Remove("stop");
+            dic.Remove("seed");
+            dic.Remove("n");
+            dic.Remove("parallel_tool_calls");
+        }
+
         return dic;
     }
     #endregion

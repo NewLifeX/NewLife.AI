@@ -78,6 +78,7 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
                         Delta = choice.Delta,
                         FinishReason = FinishReasonHelper.Parse(choice.FinishReason),
                         Logprobs = choice.Logprobs,
+                        ServerToolEvent = choice.ServerToolEvent,
                     });
                 }
                 _messages = choices;
@@ -175,6 +176,7 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
                     Delta = choice.Delta,
                     FinishReason = FinishReasonHelper.Parse(choice.FinishReason),
                     Logprobs = choice.Logprobs,
+                    ServerToolEvent = choice.ServerToolEvent,
                 });
             }
             response.Messages = choices;
@@ -303,6 +305,9 @@ public class CompletionChoice
 
     /// <summary>对数概率。请求 logprobs=true 时返回</summary>
     public Object? Logprobs { get; set; }
+
+    /// <summary>服务端工具事件。DeepSeek 流式联网搜索的 call_started/call_completed 等进度事件</summary>
+    public Object? ServerToolEvent { get; set; }
 }
 
 /// <summary>OpenAI 令牌用量统计。使用 prompt_tokens/completion_tokens 命名</summary>

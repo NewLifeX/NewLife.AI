@@ -142,6 +142,14 @@ public partial class ChatMessage
     [BindColumn("ToolCalls", "工具调用。role=assistant时存实际调用链路ToolCallDto[]（含入参Arguments和执行结果Result）", "", ShowIn = "Auto,-List,-Search")]
     public String? ToolCalls { get => _ToolCalls; set { if (OnPropertyChanging("ToolCalls", value)) { _ToolCalls = value; OnPropertyChanged("ToolCalls"); } } }
 
+    private String? _ServerToolCalls;
+    /// <summary>服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传</summary>
+    [DisplayName("服务端工具")]
+    [Description("服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("ServerToolCalls", "服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传", "", ShowIn = "Auto,-List,-Search")]
+    public String? ServerToolCalls { get => _ServerToolCalls; set { if (OnPropertyChanging("ServerToolCalls", value)) { _ServerToolCalls = value; OnPropertyChanged("ServerToolCalls"); } } }
+
     private String? _ModelName;
     /// <summary>模型名称。实际使用的模型编码，方便回溯</summary>
     [DisplayName("模型名称")]
@@ -290,6 +298,7 @@ public partial class ChatMessage
             "SkillNames" => _SkillNames,
             "ToolNames" => _ToolNames,
             "ToolCalls" => _ToolCalls,
+            "ServerToolCalls" => _ServerToolCalls,
             "ModelName" => _ModelName,
             "MaxTokens" => _MaxTokens,
             "Temperature" => _Temperature,
@@ -326,6 +335,7 @@ public partial class ChatMessage
                 case "SkillNames": _SkillNames = value?.ToString(); break;
                 case "ToolNames": _ToolNames = value?.ToString(); break;
                 case "ToolCalls": _ToolCalls = value?.ToString(); break;
+                case "ServerToolCalls": _ServerToolCalls = value?.ToString(); break;
                 case "ModelName": _ModelName = value?.ToString(); break;
                 case "MaxTokens": _MaxTokens = value.ToInt(); break;
                 case "Temperature": _Temperature = value.ToDouble(); break;
@@ -457,6 +467,9 @@ public partial class ChatMessage
         /// <summary>工具调用。role=assistant时存实际调用链路ToolCallDto[]（含入参Arguments和执行结果Result）</summary>
         public static readonly Field ToolCalls = FindByName("ToolCalls");
 
+        /// <summary>服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传</summary>
+        public static readonly Field ServerToolCalls = FindByName("ServerToolCalls");
+
         /// <summary>模型名称。实际使用的模型编码，方便回溯</summary>
         public static readonly Field ModelName = FindByName("ModelName");
 
@@ -552,6 +565,9 @@ public partial class ChatMessage
 
         /// <summary>工具调用。role=assistant时存实际调用链路ToolCallDto[]（含入参Arguments和执行结果Result）</summary>
         public const String ToolCalls = "ToolCalls";
+
+        /// <summary>服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传</summary>
+        public const String ServerToolCalls = "ServerToolCalls";
 
         /// <summary>模型名称。实际使用的模型编码，方便回溯</summary>
         public const String ModelName = "ModelName";

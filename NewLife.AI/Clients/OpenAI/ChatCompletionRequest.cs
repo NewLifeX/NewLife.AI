@@ -110,6 +110,9 @@ public class ChatCompletionRequest : IChatRequest
     /// <summary>联网搜索选项</summary>
     public Object? WebSearchOptions { get; set; }
 
+    /// <summary>服务端联网工具。true=声明 deepseek_web_search/deepseek_read_url 等内置工具</summary>
+    public Boolean? EnableWebSearch { get; set; }
+
     /// <summary>随机种子。可复现的确定性生成（OpenAI 原生支持，经 Items["Seed"] 透传）</summary>
     public Int32? Seed { get; set; }
 
@@ -178,6 +181,7 @@ public class ChatCompletionRequest : IChatRequest
         result.Verbosity = options?.Verbosity ?? native?.Verbosity ?? request["Verbosity"] as String;
         result.Prediction = JsonValueHelper.Normalize(options?.Prediction ?? native?.Prediction ?? request["Prediction"]);
         result.WebSearchOptions = JsonValueHelper.Normalize(options?.WebSearchOptions ?? native?.WebSearchOptions ?? request["WebSearchOptions"]);
+        result.EnableWebSearch = options?.EnableWebSearch ?? native?.EnableWebSearch ?? request["EnableWebSearch"] as Boolean?;
 
         // 最大生成令牌数：OpenAI 推理模型（o 系列 / gpt-5）要求 max_completion_tokens，其余模型使用 max_tokens
         if (request.MaxTokens != null)
@@ -219,6 +223,8 @@ public class ChatCompletionRequest : IChatRequest
                 ToolCallId = msg.ToolCallId,
                 ToolCalls = msg.ToolCalls,
                 ReasoningContent = msg.ReasoningContent,
+                Annotations = msg.Annotations,
+                ServerToolCalls = msg.ServerToolCalls,
             };
 
             if (msg.Contents != null && msg.Contents.Count > 0)
@@ -264,6 +270,8 @@ public class ChatCompletionRequest : IChatRequest
             if (!msg.ToolCallId.IsNullOrEmpty()) m["tool_call_id"] = msg.ToolCallId!;
             // DeepSeek 思考模式：有工具调用的 assistant 轮次必须回传 reasoning_content，否则返回 400
             if (!msg.ReasoningContent.IsNullOrEmpty()) m["reasoning_content"] = msg.ReasoningContent!;
+            // DeepSeek 服务端工具：多轮对话原样回传，signature 才能把读过的网页拼回上下文
+            if (msg.ServerToolCalls != null) m["server_tool_calls"] = JsonValueHelper.Normalize(msg.ServerToolCalls);
 
             if (msg.ToolCalls != null && msg.ToolCalls.Count > 0)
             {
@@ -547,6 +555,7 @@ public class ChatCompletionRequest : IChatRequest
             Verbosity = Verbosity,
             Prediction = JsonValueHelper.Normalize(Prediction),
             WebSearchOptions = JsonValueHelper.Normalize(WebSearchOptions),
+            EnableWebSearch = EnableWebSearch,
             Items = Items,
         };
 

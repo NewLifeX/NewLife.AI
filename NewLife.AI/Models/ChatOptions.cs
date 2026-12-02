@@ -269,6 +269,14 @@ public class ChatOptions : IExtend
     /// <summary>联网搜索选项。OpenAI Chat Completions 的 web_search_options 参数</summary>
     public Object? WebSearchOptions { get; set; }
 
+    /// <summary>服务端联网工具。true=本轮声明服务商内置的联网搜索/网页读取工具；null/false=不声明</summary>
+    /// <remarks>
+    /// 与 <see cref="WebSearchOptions"/> 不同：这里声明的是由服务商在服务端执行的工具（如 DeepSeek 的
+    /// <c>deepseek_web_search</c>、<c>deepseek_read_url</c>），模型自行决定是否搜索或阅读链接。
+    /// 目前仅 DeepSeek <c>deepseek-flash</c> 支持，且不能通过 tool_choice 强制调用。
+    /// </remarks>
+    public Boolean? EnableWebSearch { get; set; }
+
     /// <summary>请求服务商在响应中附带会话标题的扩展键。值为 true 时，支持该能力的服务商（当前为 DeepSeek Chat Completions）在回答末尾顺带返回标题</summary>
     /// <remarks>标题不额外计费；建议仅在会话首轮开启，拿到标题后清除该键，避免工具循环重复请求</remarks>
     public const String EnableTitleKey = "EnableTitle";

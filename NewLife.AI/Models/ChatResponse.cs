@@ -196,6 +196,9 @@ public class ChatChoice
 
     /// <summary>对数概率。OpenAI logprobs 字段，保持原始结构透传</summary>
     public Object? Logprobs { get; set; }
+
+    /// <summary>服务端工具事件。DeepSeek 流式联网搜索的 call_started/call_completed 等进度事件</summary>
+    public Object? ServerToolEvent { get; set; }
 }
 
 /// <summary>Token用量统计</summary>

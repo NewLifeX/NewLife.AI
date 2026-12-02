@@ -3,6 +3,7 @@ using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.Log;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Services;
 
@@ -124,6 +125,15 @@ public class MessageFlowForGateway : MessageFlow
                     Type = "function",
                     Function = new FunctionCall { Name = tc.Name, Arguments = tc.Arguments },
                 }).ToList();
+            }
+            // 服务端联网工具：非流式网关原样透传 server_tool_calls 与引用
+            if (flow["ServerToolCalls"] is String stcJson && !stcJson.IsNullOrEmpty())
+            {
+                try { choice.Message.ServerToolCalls = new JsonParser(stcJson).Decode(); } catch { }
+            }
+            if (flow["WebCitations"] is String citationsJson && !citationsJson.IsNullOrEmpty())
+            {
+                try { choice.Message.Annotations = citationsJson.ToJsonEntity<IList<Object>>(); } catch { }
             }
         }
         return result;

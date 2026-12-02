@@ -94,6 +94,7 @@
         <Column Name="SkillNames" DataType="String" Length="2000" Description="技能列表。本轮激活的技能名称，多个逗号分隔" />
         <Column Name="ToolNames" DataType="String" Length="2000" Description="工具列表。role=user时记录本轮可用工具名（逗号分隔）；role=assistant时记录实际调用的工具名（逗号分隔）" />
         <Column Name="ToolCalls" DataType="String" ShowIn="Auto,-List,-Search" Length="-1" Description="工具调用。role=assistant时存实际调用链路ToolCallDto[]（含入参Arguments和执行结果Result）" />
+        <Column Name="ServerToolCalls" DataType="String" ShowIn="Auto,-List,-Search" Length="-1" Description="服务端工具。role=assistant时存服务商返回的server_tool_calls原始JSON（含signature），多轮对话原样回传" />
         <Column Name="ModelName" DataType="String" Description="模型名称。实际使用的模型编码，方便回溯" />
         <Column Name="MaxTokens" DataType="Int32" Description="最大Token数。本次请求的最大生成Token数限制" />
         <Column Name="Temperature" DataType="Double" Description="温度。本次请求的采样温度参数" />

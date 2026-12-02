@@ -142,6 +142,14 @@ public partial class ModelConfig
     [BindColumn("SupportRerank", "重排序。是否支持重排序接口，用于RAG场景", "")]
     public Boolean SupportRerank { get => _SupportRerank; set { if (OnPropertyChanging("SupportRerank", value)) { _SupportRerank = value; OnPropertyChanged("SupportRerank"); } } }
 
+    private Boolean _SupportWebSearch;
+    /// <summary>联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）</summary>
+    [DisplayName("联网搜索")]
+    [Description("联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("SupportWebSearch", "联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）", "")]
+    public Boolean SupportWebSearch { get => _SupportWebSearch; set { if (OnPropertyChanging("SupportWebSearch", value)) { _SupportWebSearch = value; OnPropertyChanged("SupportWebSearch"); } } }
+
     private String? _ReasoningEfforts;
     /// <summary>推理强度。支持的推理强度值，逗号分隔如 high,max；空表示不支持</summary>
     [DisplayName("推理强度")]
@@ -311,6 +319,7 @@ public partial class ModelConfig
             "SupportVideo" => _SupportVideo,
             "SupportEmbedding" => _SupportEmbedding,
             "SupportRerank" => _SupportRerank,
+            "SupportWebSearch" => _SupportWebSearch,
             "ReasoningEfforts" => _ReasoningEfforts,
             "EnablePromptCache" => _EnablePromptCache,
             "SystemPrompt" => _SystemPrompt,
@@ -349,6 +358,7 @@ public partial class ModelConfig
                 case "SupportVideo": _SupportVideo = value.ToBoolean(); break;
                 case "SupportEmbedding": _SupportEmbedding = value.ToBoolean(); break;
                 case "SupportRerank": _SupportRerank = value.ToBoolean(); break;
+                case "SupportWebSearch": _SupportWebSearch = value.ToBoolean(); break;
                 case "ReasoningEfforts": _ReasoningEfforts = value?.ToString(); break;
                 case "EnablePromptCache": _EnablePromptCache = value.ToBoolean(); break;
                 case "SystemPrompt": _SystemPrompt = value?.ToString(); break;
@@ -442,6 +452,7 @@ public partial class ModelConfig
     /// <param name="supportVideo">视频生成。是否支持文生视频</param>
     /// <param name="supportEmbedding">嵌入向量。是否支持Embedding向量化接口，用于RAG/知识库等场景</param>
     /// <param name="supportRerank">重排序。是否支持重排序接口，用于RAG场景</param>
+    /// <param name="supportWebSearch">联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）</param>
     /// <param name="enablePromptCache">提示缓存。开启后所有请求标记 cache_control 创建上下文缓存，缓存命中时大幅降低输入成本</param>
     /// <param name="locked">锁定。锁定后禁止程序自动覆盖模型特性，仅允许手动修改</param>
     /// <param name="enable">启用</param>
@@ -450,7 +461,7 @@ public partial class ModelConfig
     /// <param name="key">关键字</param>
     /// <param name="page">分页参数信息。可携带统计和数据权限扩展查询等信息</param>
     /// <returns>实体列表</returns>
-    public static IList<ModelConfig> Search(Int32 providerId, String? code, Boolean? supportThinking, Boolean? supportFunction, Boolean? supportVision, Boolean? supportAudio, Boolean? supportSpeech, Boolean? supportImage, Boolean? supportVideo, Boolean? supportEmbedding, Boolean? supportRerank, Boolean? enablePromptCache, Boolean? locked, Boolean? enable, DateTime start, DateTime end, String key, PageParameter page)
+    public static IList<ModelConfig> Search(Int32 providerId, String? code, Boolean? supportThinking, Boolean? supportFunction, Boolean? supportVision, Boolean? supportAudio, Boolean? supportSpeech, Boolean? supportImage, Boolean? supportVideo, Boolean? supportEmbedding, Boolean? supportRerank, Boolean? supportWebSearch, Boolean? enablePromptCache, Boolean? locked, Boolean? enable, DateTime start, DateTime end, String key, PageParameter page)
     {
         var exp = new WhereExpression();
 
@@ -465,6 +476,7 @@ public partial class ModelConfig
         if (supportVideo != null) exp &= _.SupportVideo == supportVideo;
         if (supportEmbedding != null) exp &= _.SupportEmbedding == supportEmbedding;
         if (supportRerank != null) exp &= _.SupportRerank == supportRerank;
+        if (supportWebSearch != null) exp &= _.SupportWebSearch == supportWebSearch;
         if (enablePromptCache != null) exp &= _.EnablePromptCache == enablePromptCache;
         if (locked != null) exp &= _.Locked == locked;
         if (enable != null) exp &= _.Enable == enable;
@@ -523,6 +535,9 @@ public partial class ModelConfig
 
         /// <summary>重排序。是否支持重排序接口，用于RAG场景</summary>
         public static readonly Field SupportRerank = FindByName("SupportRerank");
+
+        /// <summary>联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）</summary>
+        public static readonly Field SupportWebSearch = FindByName("SupportWebSearch");
 
         /// <summary>推理强度。支持的推理强度值，逗号分隔如 high,max；空表示不支持</summary>
         public static readonly Field ReasoningEfforts = FindByName("ReasoningEfforts");
@@ -625,6 +640,9 @@ public partial class ModelConfig
 
         /// <summary>重排序。是否支持重排序接口，用于RAG场景</summary>
         public const String SupportRerank = "SupportRerank";
+
+        /// <summary>联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）</summary>
+        public const String SupportWebSearch = "SupportWebSearch";
 
         /// <summary>推理强度。支持的推理强度值，逗号分隔如 high,max；空表示不支持</summary>
         public const String ReasoningEfforts = "ReasoningEfforts";

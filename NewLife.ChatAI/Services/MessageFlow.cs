@@ -270,6 +270,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             _ => flow.ModelConfig.SupportThinking ? true : null,
         };
         flow.Options.ReasoningEffort = request.ReasoningEffort;
+        // 服务端联网工具开关：仅在本轮请求显式开启时声明，模型不支持时由协议层忽略
+        flow.Options.EnableWebSearch = request.EnableWebSearch;
 
         // Step2: 构建对话上下文
         await BuildContextAsync(flow, request.Content, cancellationToken).ConfigureAwait(false);
@@ -1258,6 +1260,16 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             if (choice.FinishReason != null)
                 lastFinishReason = choice.FinishReason.Value.ToApiString();
 
+            // DeepSeek 服务端联网工具：进度事件在 choice.ServerToolEvent，
+            // 最终完整调用链（含 signature）在最后一个 chunk 的 delta.ServerToolCalls
+            if (choice.ServerToolEvent != null && TryParseServerToolEvent(choice.ServerToolEvent, out var stType, out var stCallId, out var stName, out var stPayload))
+            {
+                if (stType == "call_started")
+                    yield return ChatStreamEvent.ToolCallStart(stCallId!, stName!, stPayload);
+                else if (stType == "call_completed")
+                    yield return ChatStreamEvent.ToolCallDone(stCallId!, stPayload);
+            }
+
             var delta = choice.Delta;
             if (delta == null) continue;
 
@@ -1271,6 +1283,19 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             var text = delta.Content as String;
             if (!String.IsNullOrEmpty(text))
                 yield return ChatStreamEvent.ContentDelta(text);
+
+            // 服务端联网工具：保存原始调用链供多轮签名回传，并推送引用角标数据
+            if (delta.ServerToolCalls != null)
+            {
+                var stcJson = delta.ServerToolCalls.ToJson();
+                if (!stcJson.IsNullOrEmpty() && stcJson != "[]") context["ServerToolCalls"] = stcJson;
+            }
+            if (delta.Annotations is { Count: > 0 })
+            {
+                var citationJson = delta.Annotations.ToJson();
+                context["WebCitations"] = citationJson;
+                yield return ChatStreamEvent.WebCitationEvent(citationJson);
+            }
 
             // 透传模式：仅当 ToolChatClient 未装配时处理原始客户端的 tool_call delta
             if (!hasToolChatClient && delta.ToolCalls != null && delta.ToolCalls.Count > 0)
@@ -1417,6 +1442,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             var text = msg.Content as String;
             if (!String.IsNullOrEmpty(text))
                 context.ContentBuilder.Append(text);
+
+            // 服务端联网工具：保存原始调用链（含 signature）供多轮回传
+            if (msg.ServerToolCalls != null)
+            {
+                var stcJson = msg.ServerToolCalls.ToJson();
+                if (!stcJson.IsNullOrEmpty() && stcJson != "[]") context["ServerToolCalls"] = stcJson;
+            }
+            if (msg.Annotations is { Count: > 0 })
+                context["WebCitations"] = msg.Annotations.ToJson();
 
             // 透传工具调用：非流式响应中的 tool_calls 需保留到 context，
             // 供网关 CompletionGatewayAsync 原样透传给客户端（否则工具调用被丢弃）
@@ -1843,6 +1877,37 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 #endif
     }
 
+    /// <summary>解析服务端工具进度事件。兼容 NewLife 解析出的字典与其它序列化器产生的对象</summary>
+    /// <param name="raw">choice.ServerToolEvent 原始对象</param>
+    /// <param name="type">事件类型：call_started/call_completed/step_reasoning_done</param>
+    /// <param name="callId">调用编号</param>
+    /// <param name="name">工具名称。deepseek_web_search 或 deepseek_read_url</param>
+    /// <param name="payload">调用对象的 JSON，含 action 或 sources/page/error</param>
+    /// <returns>解析成功返回 true</returns>
+    private static Boolean TryParseServerToolEvent(Object raw, out String? type, out String? callId, out String? name, out String? payload)
+    {
+        type = callId = name = payload = null;
+        var dic = raw as IDictionary<String, Object>;
+        if (dic == null)
+        {
+            try { dic = raw.ToJson().ToJsonEntity<Dictionary<String, Object>>(); } catch { }
+        }
+        if (dic == null) return false;
+
+        type = dic.TryGetValue("type", out var t) ? t as String : null;
+        if (dic.TryGetValue("call", out var c) && c is IDictionary<String, Object> call)
+        {
+            callId = call.TryGetValue("id", out var id) ? id as String : null;
+            name = call.TryGetValue("type", out var n) ? n as String : null;
+            // call_started 只展示调用参数；call_completed 展示完整结果（sources/page/error）
+            payload = type == "call_started" && call.TryGetValue("action", out var action)
+                ? action.ToJson()
+                : call.ToJson();
+        }
+
+        return !type.IsNullOrEmpty();
+    }
+
     /// <summary>合并流式 tool_call 增量到收集列表。与 <see cref="ToolChatClient"/> 中的 MergeToolCallDelta 保持一致，
     /// 用于透传模式（无 ToolChatClient 时）将原始客户端流式返回的 tool_call delta 累积为完整工具调用描述</summary>
     /// <param name="collector">累积列表</param>
@@ -1995,6 +2060,12 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (msg.Role.EqualIgnoreCase("assistant") && !msg.ThinkingContent.IsNullOrEmpty())
             // STARCHAT：压缩存储由实体 OnLoad 自动还原明文，此处直接读属性
             aiMsg.ReasoningContent = msg.ThinkingContent;
+        // DeepSeek 服务端联网工具：server_tool_calls 原样回传，signature 才能把读过的网页拼回上下文
+        if (msg.Role.EqualIgnoreCase("assistant") && !msg.ServerToolCalls.IsNullOrEmpty())
+        {
+            // server_tool_calls 是顶层数组，必须用实例解析；静态 JsonParser.Decode 只支持对象
+            try { aiMsg.ServerToolCalls = new JsonParser(msg.ServerToolCalls!).Decode(); } catch { }
+        }
         return aiMsg;
     }
 

@@ -88,6 +88,7 @@
         <Column Name="SupportVideo" DataType="Boolean" Description="视频生成。是否支持文生视频" />
         <Column Name="SupportEmbedding" DataType="Boolean" Description="嵌入向量。是否支持Embedding向量化接口，用于RAG/知识库等场景" />
         <Column Name="SupportRerank" DataType="Boolean" Description="重排序。是否支持重排序接口，用于RAG场景" />
+        <Column Name="SupportWebSearch" DataType="Boolean" Description="联网搜索。是否支持服务端执行的联网搜索与网页读取（如 DeepSeek deepseek_web_search/deepseek_read_url）" />
         <Column Name="ReasoningEfforts" DataType="String" Description="推理强度。支持的推理强度值，逗号分隔如 high,max；空表示不支持" />
         <Column Name="EnablePromptCache" DataType="Boolean" Description="提示缓存。开启后所有请求标记 cache_control 创建上下文缓存，缓存命中时大幅降低输入成本" Category="计费" />
         <Column Name="SystemPrompt" DataType="String" ItemType="markdown" ShowIn="Auto,-List,-Search" Length="2000" Description="系统提示词。模型级System Prompt，发送给上游的系统消息" />

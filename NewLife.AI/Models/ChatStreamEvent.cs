@@ -60,6 +60,9 @@ public class ChatStreamEvent
 
     /// <summary>知识引用列表。knowledge_refs 事件专用，JSON 数组 [{"id":1,"title":"xxx"}]</summary>
     public String? KnowledgeRefs { get; set; }
+
+    /// <summary>网页引用列表。web_citation 事件专用，JSON 数组 [{"url":"...","title":"...","start_index":0,"end_index":10}]</summary>
+    public String? WebCitations { get; set; }
     #endregion
 
     #region 工厂方法
@@ -136,6 +139,11 @@ public class ChatStreamEvent
     /// <param name="knowledgeRefs">JSON 数组 [{"id":1,"title":"xxx"}]</param>
     /// <returns></returns>
     public static ChatStreamEvent KnowledgeRefsEvent(String knowledgeRefs) => new() { Type = "knowledge_refs", KnowledgeRefs = knowledgeRefs };
+
+    /// <summary>网页引用事件。携带本轮联网搜索回答的 URL 引用列表</summary>
+    /// <param name="webCitations">JSON 数组 [{"url":"...","title":"...","start_index":0,"end_index":10}]</param>
+    /// <returns></returns>
+    public static ChatStreamEvent WebCitationEvent(String webCitations) => new() { Type = "web_citation", WebCitations = webCitations };
 
     /// <summary>知识证据事件。携带本轮证据集编号与逐条引用元数据，供前端展示与审计。</summary>
     /// <param name="knowledgeEvidence">JSON 对象 {"evidenceSetId":"...","citations":[{"label":"S1","articleId":1,"title":"...","chunkIndex":0}]}</param>

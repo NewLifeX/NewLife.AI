@@ -15,6 +15,9 @@ public record SendMessageRequest(String Content, ThinkingMode ThinkingMode, IRea
     /// <summary>模型编号。当会话未绑定模型时，使用此字段指定的模型</summary>
     public Int32 ModelId { get; init; }
 
+    /// <summary>服务端联网工具。true=本轮声明 DeepSeek 等模型的内置联网搜索/网页读取工具；null/false=不声明</summary>
+    public Boolean? EnableWebSearch { get; init; }
+
     /// <summary>扩展选项。传递服务商专属参数，最终通过 ChatOptions.Items 注入管道。
     /// 支持的键（DashScope 原生协议）：
     /// EnableSearch(bool) / SearchStrategy(string) / EnableSource(bool) / ForcedSearch(bool)
@@ -62,6 +65,9 @@ public record MessageDto(Int64 Id, Int64 ConversationId, String Role, String Con
 
     /// <summary>工具调用列表</summary>
     public IReadOnlyList<ToolCallDto>? ToolCalls { get; set; }
+
+    /// <summary>服务端工具调用。DeepSeek 等返回的 server_tool_calls 原始 JSON（含 signature）</summary>
+    public String? ServerToolCalls { get; set; }
 
     /// <summary>输入Token数</summary>
     public Int32 InputTokens { get; set; }

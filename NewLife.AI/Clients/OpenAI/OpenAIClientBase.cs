@@ -165,6 +165,8 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             Role = dic["role"] as String ?? "",
             Content = dic["content"],
             ReasoningContent = dic["reasoning_content"] as String ?? dic["reasoning"] as String,
+            Annotations = dic["annotations"] as IList<Object>,
+            ServerToolCalls = dic.TryGetValue("server_tool_calls", out var stc) ? stc : null,
         };
 
         if (dic["tool_calls"] is IList<Object> tcList)

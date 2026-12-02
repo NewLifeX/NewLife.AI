@@ -36,6 +36,13 @@ public class ChatMessage : IExtend
     /// <summary>内容注解。OpenAI 联网搜索等场景返回的 URL 引用等元数据</summary>
     public IList<Object>? Annotations { get; set; }
 
+    /// <summary>服务端工具调用。DeepSeek 等协议返回的 server_tool_calls 原始结构，多轮对话需原样回传</summary>
+    /// <remarks>
+    /// 其中包含服务端搜索/阅读链接的调用链与 <c>signature</c>，回传后才能把读过的网页拼回上下文。
+    /// 仅作为协议透传字段，不参与本地工具执行。
+    /// </remarks>
+    public Object? ServerToolCalls { get; set; }
+
     /// <summary>扩展数据。用于在中间件管道中传递非结构化的自定义上下文（如 Anthropic 思考签名、redacted_thinking 数据等协议专属元数据，供多轮对话原样回传）</summary>
     [IgnoreDataMember]
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();

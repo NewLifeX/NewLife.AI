@@ -92,6 +92,9 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                     assistantMsg.ToolCalls = toolCalls.ToJson(new JsonOptions { IgnoreNullValues = true });
                     assistantMsg.ToolNames = toolCalls.Select(t => t.Name).Distinct().Join();
                 }
+                // DeepSeek 服务端联网工具：原始调用链单独保存，下一轮原样回传
+                if (context["ServerToolCalls"] is String serverToolCalls && !serverToolCalls.IsNullOrEmpty())
+                    assistantMsg.ServerToolCalls = serverToolCalls;
 
                 // 记录本轮激活的非系统技能（Loop 过程中可能变化，覆盖 Before 快照）
                 var activatedSkills = context.ActivatedSkills
