@@ -2437,13 +2437,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             parts.Add(chatSetting.SystemInstruction.Trim());
     }
 
-    /// <summary>添加多轮对话优先级段。固定注入：若只在第二轮才出现，会让首轮 system prompt 前缀在第二轮整体失效</summary>
+    /// <summary>添加多轮对话优先级提示段。恒注入而不是仅历史非空时注入：
+    /// 首轮与后续轮次的 system 内容保持一致，才能命中供应商的前缀缓存（Prompt Cache）；单轮场景下该提示无副作用。</summary>
     /// <param name="parts">系统提示词片段列表</param>
-    /// <param name="userHistoryCount">历史用户消息数。只要上下文里已有用户消息就注入，保证同一会话每轮 system 完全一致</param>
+    /// <param name="userHistoryCount">历史用户消息数。保留参数以兼容既有调用，恒注入后不再影响输出</param>
     private static void AddMultiTurnPriority(List<String> parts, Int32 userHistoryCount)
     {
-        if (userHistoryCount > 0)
-            parts.Add("请优先回应用户的最新消息。如果最新消息与之前的对话内容存在矛盾或方向变化，以最新消息为准。");
+        parts.Add("请优先回应用户的最新消息。如果最新消息与之前的对话内容存在矛盾或方向变化，以最新消息为准。");
     }
 
     #endregion
