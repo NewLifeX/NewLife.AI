@@ -10,7 +10,8 @@ namespace NewLife.ChatAI.Services;
 /// <remarks>实例化技能服务</remarks>
 /// <param name="chatSetting">AI对话系统配置</param>
 /// <param name="log">日志</param>
-public class SkillService(IChatSetting chatSetting, ILog log)
+/// <param name="customToolSource">外部工具来源，用于触发词匹配；为空时只匹配内置工具</param>
+public class SkillService(IChatSetting chatSetting, ILog log, ICustomToolSource? customToolSource = null)
 {
     /// <summary>@引用最大递归深度</summary>
     private const Int32 MaxReferenceDepth = 3;
@@ -537,13 +538,13 @@ public class SkillService(IChatSetting chatSetting, ILog log)
     /// <summary>获取启用的原生工具列表（用于触发词匹配）。可在子类中覆盖以支持测试</summary>
     protected virtual IList<NativeTool> GetNativeToolsForTriggerMatch() => NativeTool.FindAllEnabled();
 
-    /// <summary>获取启用的自定义工具列表（用于触发词匹配）。可在子类中覆盖以支持测试</summary>
+    /// <summary>获取启用的外部工具列表（用于触发词匹配）。可在子类中覆盖以支持测试</summary>
     /// <remarks>触发词匹配是增强能力，读取失败时退化为空列表，不影响对话主流程</remarks>
-    protected virtual IList<CustomTool> GetCustomToolsForTriggerMatch()
+    protected virtual IList<ToolDescriptor> GetCustomToolsForTriggerMatch()
     {
         try
         {
-            return CustomToolService.FindAllEnabled();
+            return customToolSource?.GetEnabledTools() ?? [];
         }
         catch (Exception ex)
         {
