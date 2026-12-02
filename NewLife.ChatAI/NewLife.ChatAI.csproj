@@ -8,7 +8,7 @@
     <Description>集对话前端、统一 AI 网关、Agent 平台于一身的完整 AI 应用。支持多轮对话、流式输出、函数调用、图像生成、会话管理与使用量统计</Description>
     <Company>新生命开发团队</Company>
     <Copyright>©2002-2026 NewLife</Copyright>
-    <VersionPrefix>1.7</VersionPrefix>
+    <VersionPrefix>1.8</VersionPrefix>
     <VersionSuffix>$([System.DateTime]::Now.ToString(`yyyy.MMdd`))</VersionSuffix>
     <Version>$(VersionPrefix).$(VersionSuffix)</Version>
     <FileVersion>$(Version)</FileVersion>
@@ -35,7 +35,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;AI;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>31 种运行时语言与前端 11 语种，修正阿拉伯语等 RTL 布局；网关新增按密钥能力开关与限流作用域；自学习支持用户级开关；新增 MessageStore 统一消息落库，思考内容压缩与工具调用分片存储；SSE 消息开始事件携带 UserMessageId；办公文档品牌设计系统与真实汇报风格；发布双通道（GitHub Packages + NuGet.org）</PackageReleaseNotes>
+    <PackageReleaseNotes>拆分 ChatAI 模型与后台区域，菜单迁移兼容区域命名空间为空；思考模式第四档改为任务模式，接入运行预算与长任务提示；编辑消息支持同时更新附件，消息流支持注入工具审批提供者；采集最终请求快照并随消息落库，MessageDto 增加 TaskId、耗时与首字时间；网关长任务保活与用量缓存命中率，拒答撤回与不可重试错误处理，首轮内联标题，系统提示词环境锚点，工具同步显示名超长修复；附件文本落盘缓存与大文件分页，大附件与超大表格有界预览，修复真实 Excel 识别并支持云存储；生成失败友好提示并保留已输出内容，默认对话模型排除重排/语音/嵌入；新增 net11.0 目标，补齐 30 种语言用户可见消息与运行日志译文</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
@@ -45,7 +45,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.1.1">
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.100">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
@@ -77,8 +77,8 @@
   <ItemGroup>
     <!-- 直接引用 NewLife.Core：PackageReference 默认不传递 analyzers/build，源生成器与 Locales 自动挂载需要直接引用 -->
     <PackageReference Include="NewLife.Core" Version="12.1.2026.1201" />
-    <PackageReference Include="NewLife.Cube.Core" Version="6.16.2026.1128-beta0715" />
-    <PackageReference Include="NewLife.Holiday" Version="1.5.2026.1107-beta0423" />
+    <PackageReference Include="NewLife.Cube.Core" Version="6.16.2026.1202-beta0426" />
+    <PackageReference Include="NewLife.Holiday" Version="1.6.2026.1201" />
     <PackageReference Include="NewLife.MySql" Version="1.7.2026.1201" />
     <PackageReference Include="NewLife.Office" Version="1.6.2026.1201" />
     <PackageReference Include="NewLife.XCode" Version="12.4.2026.1201" />

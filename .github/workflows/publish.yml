@@ -70,6 +70,7 @@ jobs:
       run: dotnet pack -c Release -o out -p:Version=${{ env.VERSION }} NewLife.AI.Extensions/NewLife.AI.Extensions.csproj
 
     - name: Pack ChatAI
+      # ChatAI 用户较少，经确认允许依赖 NewLife.Cube.Core 预发布版；Cube.Core 正式版发布后再升级
       run: dotnet pack -c Release -o out -p:Version=${{ env.VERSION }} NewLife.ChatAI/NewLife.ChatAI.csproj
 
     - name: Publish to GitHub Packages

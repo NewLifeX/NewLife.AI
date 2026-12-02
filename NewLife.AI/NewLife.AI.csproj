@@ -5,7 +5,7 @@
     <Description>Multi-protocol, multi-model AI infrastructure library with 46 providers, function calling, image generation and MCP tools. NativeAOT-ready, with 31 runtime languages.</Description>
     <Company>新生命开发团队</Company>
     <Copyright>©2002-2026 新生命开发团队</Copyright>
-    <VersionPrefix>1.7</VersionPrefix>
+    <VersionPrefix>1.8</VersionPrefix>
     <VersionSuffix>$([System.DateTime]::Now.ToString(`yyyy.MMdd`))</VersionSuffix>
     <Version>$(VersionPrefix).$(VersionSuffix)</Version>
     <FileVersion>$(Version)</FileVersion>
@@ -35,7 +35,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;AI;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>原生 AOT 就绪并随包保根，38 场景冒烟覆盖多系统多架构；31 种运行时语言与工具链路本地化；模型能力家族化与元数据解析链，修复 Anthropic/Bedrock/Azure/DeepSeek 协议一致性；消息落库与思考压缩重构；办公文档品牌设计系统；GitHub Packages 与 NuGet.org 双通道发版</PackageReleaseNotes>
+    <PackageReleaseNotes>新增 OpenAI Responses、Anthropic Messages、Gemini 原生协议与网关多协议端点；新增 call_tool 通用工具调度与自定义工具（SQL/HTTP），run_sql 默认只读；新增运行循环、任务检查点、运行预算与工具审批恢复；模型能力家族化、最大输出长度与价格系数，新增 LiteLLM 模型发现；DeepSeek 服务端联网工具与内联会话标题，推理强度归一化并按模型能力降级，拒答完成原因与错误可重试标记，系统提示词环境锚点；用量字节统计与缓存 Token 口径归一，稳定上下文前缀提升前缀缓存命中；工具结果超限写盘、附件文本缓存与有界预览；补齐 30 种语言用户可见消息与运行日志译文（31 个词表 463 条）</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
@@ -45,7 +45,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.401">
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="11.0.100">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
@@ -65,6 +65,7 @@
   <ItemGroup>
     <!-- 裁剪/AOT 保根 targets：随包分发，下游 PublishTrimmed/PublishAot 时自动把 NewLife.AI 加入 TrimmerRootAssembly -->
     <None Include="buildTransitive\NewLife.AI.targets" Pack="true" PackagePath="buildTransitive\" />
+    <None Include="buildTransitive\NewLife.AI.TrimmerRoots.xml" Pack="true" PackagePath="buildTransitive\" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\CosyVoiceVoices.json" />

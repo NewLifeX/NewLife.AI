@@ -1,0 +1,16 @@
+<!--
+  NewLife.Core 12.1.2026.1201 的配置源生成器在裁剪/AOT 后需要以下配置类型的无参构造。
+  缺少保根时，模块初始化会抛 TypeLoadException：
+  GenericArguments[0], 'NewLife.Common.SysConfig', on 'NewLife.Configuration.Config`1[TConfig]'
+  violates the constraint of type parameter 'TConfig'。
+
+  NewLife.AI 随包提供描述符，下游 PublishTrimmed/PublishAot 时自动生效，无需手工保根。
+  上游 Core 修复后可删除本文件及 targets 中的引用。
+-->
+<linker>
+  <assembly fullname="NewLife.Core">
+    <type fullname="NewLife.Common.SysConfig" preserve="all" />
+    <type fullname="NewLife.Setting" preserve="all" />
+    <type fullname="NewLife.Net.SocketSetting" preserve="all" />
+  </assembly>
+</linker>

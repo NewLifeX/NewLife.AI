@@ -93,6 +93,7 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 | `McpServer` / `McpToolManager` | 工具类型声明 `PublicMethods + PublicParameterlessConstructor + NonPublicConstructors`，`CreateInstance` 增加 `Activator` 非公构造回退；`Task<T>` 常用返回类型改模式匹配解包，避免 AOT 下反射读取 `Result` 失败；`IProgress<T>` 常用进度类型改为静态实例，避免 `MakeGenericType` 在 AOT 抛异常 |
 | `AotSmoke` | 项目引用不会导入包内 targets，显式 `<Import Project="..\NewLife.AI\buildTransitive\NewLife.AI.targets" />`，验证的就是随包分发的那份保根配置 |
 | `NewLife.AI.targets`（随包） | `buildTransitive` 目标：`PublishTrimmed` / `PublishAot` 时自动把 `NewLife.AI` 加入 `TrimmerRootAssembly`，下游应用无需手工保根；用 `.targets` 而非 `.props`，因为包内 props 在项目正文之前导入、取不到项目里设置的 `PublishAot` |
+| `NewLife.AI.TrimmerRoots.xml`（随包） | Core 12.1 配置源生成器在裁剪/AOT 后需要 `SysConfig`/`Setting`/`SocketSetting` 的无参构造，随包描述符在 `PublishTrimmed` / `PublishAot` 时自动保根，避免模块初始化抛 `TypeLoadException`；上游 Core 修复后可移除 |
 | `NewLife.AI.Extensions` | net8/net10 启用 `IsAotCompatible` + IL 告警 `WarningsAsErrors`；MCP 请求反序列化由 System.Text.Json 改走 `JsonHelper`（与 `HttpMcpServer`/`StdioMcpServer` 一致）；`MapMcp` 改为 `RequestDelegate` 重载注册端点（泛型 `Delegate` 重载带 `RequiresUnreferencedCode`/`RequiresDynamicCode`）；`AddMcp<T>` 与 `MapMcp<T>` 声明构造保留要求 |
 | `AotWebSmoke` | ASP.NET Core 宿主冒烟：Kestrel 起真服务跑 MCP `initialize` / `tools/list` / `tools/call` / 未知方法错误四条往返，验证路由、DI 与反序列化在原生发布件中可用 |
 
@@ -141,6 +142,7 @@ CI 工作流 `.github/workflows/aot.yml` 执行分析器检查与多 RID 矩阵�
 
 ### 5.1 工程经验（踩过的坑）
 
-- **ILC 的 XML 描述符不生效**：`TrimmerRootDescriptor` + `<assembly preserve="all" />` 会被 ILC 接受（响应文件里有 `--descriptor:`），但成员仍被裁剪——冒烟当场出现 13 个 JSON 序列化场景失败（`No parameterless constructor defined for type ...`）。可靠手段是 `TrimmerRootAssembly`。
+- **NewLife.AI 自身的 XML 描述符不生效**：`TrimmerRootDescriptor` + `<assembly preserve="all" />` 会被 ILC 接受（响应文件里有 `--descriptor:`），但 NewLife.AI 的反射成员仍被裁剪——冒烟当场出现 13 个 JSON 序列化场景失败（`No parameterless constructor defined for type ...`）。NewLife.AI 自身必须用 `TrimmerRootAssembly` 整程序集保根。
+- **具体类型描述符按需使用**：Core 配置源生成器的 `SysConfig`/`Setting`/`SocketSetting` 用 `<type preserve="all" />` 描述符即可，已在 `PublishTrimmed` 与 NativeAOT 下实测通过；比整程序集保根体积更小。
 - **保根必须整程序集**：只保留 9 个服务商类型时，协议报文/模型（`CompletionChoice`、`OllamaChatMessage`、工具 Schema 等）的构造器与属性被裁掉，同样 13 个场景失败。
 - **包内要用 `.targets` 不是 `.props`**：props 在项目正文之前导入，项目里写的 `<PublishAot>true</PublishAot>` 此时还没生效，条件判断落空；targets 在正文之后导入才是对的。

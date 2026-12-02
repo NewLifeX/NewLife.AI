@@ -16,5 +16,7 @@
   -->
   <ItemGroup Condition="'$(PublishTrimmed)' == 'true' Or '$(PublishAot)' == 'true'">
     <TrimmerRootAssembly Include="NewLife.AI" />
+    <!-- Core 12.1 配置源生成器的裁剪依赖，见同名 XML 说明；上游修复后可移除 -->
+    <TrimmerRootDescriptor Include="$(MSBuildThisFileDirectory)NewLife.AI.TrimmerRoots.xml" />
   </ItemGroup>
 </Project>
