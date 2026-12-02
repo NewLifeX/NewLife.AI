@@ -192,7 +192,7 @@ public class MessageFlowForGateway : MessageFlow
                 Seed = options?.Seed,
                 ResponseFormat = request?.ResponseFormat,
                 ParallelToolCalls = options?.ParallelToolCalls,
-                ReasoningEffort = options?.ReasoningEffort,
+                ReasoningEffort = ReasoningEffortHelper.Normalize(options?.ReasoningEffort, modelConfig.ReasoningEfforts),
                 // 高级透传参数：网关不解释这些字段，原样交给上游服务商
                 LogitBias = options?.LogitBias,
                 ServiceTier = options?.ServiceTier,

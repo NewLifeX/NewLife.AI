@@ -280,7 +280,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             ThinkingMode.Fast => false,
             _ => flow.ModelConfig.SupportThinking ? true : null,
         };
-        flow.Options.ReasoningEffort = request.ReasoningEffort;
+        flow.Options.ReasoningEffort = ReasoningEffortHelper.Normalize(request.ReasoningEffort, flow.ModelConfig.ReasoningEfforts);
         // 服务端联网工具开关：仅在本轮请求显式开启时声明，模型不支持时由协议层忽略
         flow.Options.EnableWebSearch = request.EnableWebSearch;
 
