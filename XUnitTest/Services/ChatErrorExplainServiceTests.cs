@@ -148,6 +148,33 @@ public class ChatErrorExplainServiceTests
         Assert.Equal(String.Empty, ChatErrorExplainService.CleanErrorMarker(null));
     }
 
+    [Fact]
+    [DisplayName("可重试性按类别判定：限流/超时/服务端可重试，鉴权/上下文超限/审核不可重试")]
+    public void IsRetryable_MapsByCategory()
+    {
+        Assert.True(ChatErrorExplainService.IsRetryable(ChatErrorCategory.RateLimit));
+        Assert.True(ChatErrorExplainService.IsRetryable(ChatErrorCategory.Timeout));
+        Assert.True(ChatErrorExplainService.IsRetryable(ChatErrorCategory.ServerError));
+        Assert.True(ChatErrorExplainService.IsRetryable(ChatErrorCategory.Unknown));
+
+        Assert.False(ChatErrorExplainService.IsRetryable(ChatErrorCategory.Auth));
+        Assert.False(ChatErrorExplainService.IsRetryable(ChatErrorCategory.Quota));
+        Assert.False(ChatErrorExplainService.IsRetryable(ChatErrorCategory.ContextTooLong));
+        Assert.False(ChatErrorExplainService.IsRetryable(ChatErrorCategory.ContentPolicy));
+    }
+
+    [Fact]
+    [DisplayName("规则解释携带可重试标记：限流为 true，未开通为 false")]
+    public async Task Explain_CarriesRetryable()
+    {
+        var explainer = new FakeExplainer();
+        var rateLimited = await explainer.ExplainAsync("{\"error\":{\"message\":\"rate limit exceeded, error code 429\"}}", "STREAM_ERROR", null, 0);
+        var notActivated = await explainer.ExplainAsync("{\"error\":{\"message\":\"The product is not activated\"}}", "STREAM_ERROR", null, 0);
+
+        Assert.True(rateLimited.Retryable);
+        Assert.False(notActivated.Retryable);
+    }
+
     #region 测试替身
     private sealed class FakeExplainer : ChatErrorExplainService
     {
