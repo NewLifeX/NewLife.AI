@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NewLife;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
@@ -1253,6 +1254,58 @@ public class NativeToolTests
         await nativeClient.GetResponseAsync("test", cancellationToken: default);
 
         Assert.Equal("call_001", capturedToolCallId);
+    }
+
+    [Fact]
+    [DisplayName("ToolCallContext.DirectToolNames 记录本轮直接暴露的工具名单")]
+    public async Task ToolChatClient_Context_CarriesDirectToolNames()
+    {
+        ISet<String>? captured = null;
+        var registry = new ToolRegistry();
+        registry.AddTool("direct_tool", (_, ctx, _) =>
+        {
+            captured = ctx?.DirectToolNames;
+            return Task.FromResult("ok");
+        });
+        registry.AddTool("filtered_tool", static (_, _, _) => Task.FromResult("no"));
+
+        var innerClient = new ToolCallThenReplyClient("direct_tool", "{}", "done");
+        var client = new ToolChatClient(innerClient, (IToolProvider)registry)
+        {
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "direct_tool" }
+        };
+        await client.GetResponseAsync("test", cancellationToken: default);
+
+        Assert.NotNull(captured);
+        Assert.Contains("direct_tool", captured!);
+        Assert.DoesNotContain("filtered_tool", captured!);
+    }
+
+    [Fact]
+    [DisplayName("端到端：直接工具经 call_tool 转发被拒绝并回喂纠正错误")]
+    public async Task ToolChatClient_CallToolForDirectTool_ReturnsCorrectiveError()
+    {
+        var executed = false;
+        var registry = new ToolRegistry();
+        registry.AddTool("echo", (_, _, _) =>
+        {
+            executed = true;
+            return Task.FromResult("ok");
+        }, "回显");
+        using var provider = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
+        registry.AddTools(new ToolDispatchToolService(provider));
+
+        var innerClient = new MessageCapturingClient("call_tool", "{\"name\":\"echo\",\"arguments\":{}}", "done");
+        var client = new ToolChatClient(innerClient, (IToolProvider)registry)
+        {
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "echo" }
+        };
+        await client.GetResponseAsync("test", cancellationToken: default);
+
+        var toolMsg = innerClient.SecondCallMessages?.FirstOrDefault(m => m.Role == "tool");
+        Assert.NotNull(toolMsg);
+        Assert.Contains("directly available", toolMsg!.Content as String ?? "");
+        Assert.False(executed);
     }
 
     [Fact]

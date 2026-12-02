@@ -133,6 +133,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         if (mergedTools.Count == 0)
             return await InnerClient.GetResponseAsync(request, cancellationToken).ConfigureAwait(false);
 
+        // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
+        var directToolNames = GetDirectToolNames(mergedTools);
+
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
@@ -157,7 +160,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, request, span, state, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, cancellationToken).ConfigureAwait(false))
         {
             var waitingRun = BuildRunResult(state, null);
             return AttachRunResult(new ChatResponse(), waitingRun);
@@ -262,7 +265,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 else
                 {
                     await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, cancellationToken).ConfigureAwait(false);
-                    var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id };
+                    var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id, DirectToolNames = directToolNames };
                     tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
                 }
             }
@@ -387,6 +390,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             yield break;
         }
 
+        // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
+        var directToolNames = GetDirectToolNames(mergedTools);
+
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
@@ -408,7 +414,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, request, span, state, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, cancellationToken).ConfigureAwait(false))
         {
             yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
             yield break;
@@ -668,7 +674,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                     ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, tc.Function.Arguments)]
                 };
 
-                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id };
+                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DirectToolNames = directToolNames };
                 tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
             }
 
@@ -1089,6 +1095,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     private async Task<Boolean> ResumePendingApprovalsAsync(
         List<ChatMessage> workMessages,
         Dictionary<String, IToolProvider> toolMap,
+        ISet<String>? directToolNames,
         IChatRequest request,
         ISpan? span,
         LoopState state,
@@ -1142,7 +1149,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             else
             {
                 await FireToolStartingAsync(name, args, cancellationToken).ConfigureAwait(false);
-                var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id };
+                var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DirectToolNames = directToolNames };
                 result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: true).ConfigureAwait(false);
             }
 
@@ -1822,6 +1829,22 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
         // 工具描述按当前界面语言本地化后再提交 LLM（英文源文 + 词表，缺译文回退源文）
         return (ToolSchemaLocalizer.Localize(tools), toolMap, [.. providerNames.Keys]);
+    }
+
+    /// <summary>提取直接暴露给模型的工具名集合，供 <see cref="ToolCallContext.DirectToolNames"/> 判定调度器是否被滥用</summary>
+    /// <param name="tools">本轮合并后提交 LLM 的工具定义</param>
+    /// <returns>工具名集合；列表为空时返回 null</returns>
+    private static ISet<String>? GetDirectToolNames(List<ChatTool> tools)
+    {
+        if (tools.Count == 0) return null;
+
+        var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        foreach (var tool in tools)
+        {
+            var name = tool.Function?.Name;
+            if (!name.IsNullOrEmpty()) names.Add(name!);
+        }
+        return names;
     }
 
     /// <summary>克隆 ChatOptions 并注入合并后的工具列表（不修改调用方的原始选项）</summary>

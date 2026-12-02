@@ -21,6 +21,10 @@ public class ToolCallContext : IExtend
     /// <summary>当前工具调用的唯一编号（由 LLM 分配，构造时固定）。工具方法内读取此值可将调用 ID 透传给 HITL 等回调机制</summary>
     public String? ToolCallId { get; init; }
 
+    /// <summary>本轮请求直接暴露给模型的工具名集合（已进入 tools 段，含系统工具）</summary>
+    /// <remarks>集合内的工具必须直接调用；经 call_tool 等调度器转发会被拒绝，调度器只服务不在集合中的工具</remarks>
+    public ISet<String>? DirectToolNames { get; init; }
+
     /// <summary>工具方法返回的 IToolResult。由 InvokeMethodAsync 写入，CallToolAsync 读取</summary>
     /// <remarks>可视化工具（show_xxx）直接返回 ToolResult 时，框架通过此属性将受众分离结果透传给 ToolChatClient</remarks>
     public IToolResult? ToolResult { get; set; }

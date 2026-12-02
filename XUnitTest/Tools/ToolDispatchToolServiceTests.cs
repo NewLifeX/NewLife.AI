@@ -94,6 +94,61 @@ public class ToolDispatchToolServiceTests
     }
 
     [Fact]
+    [DisplayName("CallTool—目标工具已直接暴露时拒绝转发并提示直接调用")]
+    public async Task CallTool_DirectlyExposedTool_ReturnsCorrectiveError()
+    {
+        var executed = false;
+        var registry = new ToolRegistry();
+        registry.AddTool("echo", (_, _, _) =>
+        {
+            executed = true;
+            return Task.FromResult("ok");
+        }, "回显");
+        using var provider = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
+        var svc = new ToolDispatchToolService(provider);
+        var ctx = new ToolCallContext { DirectToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "echo" } };
+
+        var result = await svc.CallTool("echo", "{}", ctx);
+
+        Assert.Contains("directly available", result);
+        Assert.Contains("call it directly", result);
+        Assert.DoesNotContain("\"result\"", result);
+        Assert.False(executed);
+    }
+
+    [Fact]
+    [DisplayName("CallTool—别名解析后命中直接工具同样拒绝转发")]
+    public async Task CallTool_AliasToDirectTool_ReturnsCorrectiveError()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTool("echo", static (_, _, _) => Task.FromResult("ok"), "回显");
+        registry.AddToolAlias("old_echo", "echo");
+        using var provider = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
+        var svc = new ToolDispatchToolService(provider);
+        var ctx = new ToolCallContext { DirectToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "echo" } };
+
+        var result = await svc.CallTool("old_echo", "{}", ctx);
+
+        Assert.Contains("tool 'echo' is directly available", result);
+    }
+
+    [Fact]
+    [DisplayName("CallTool—目标不在直接工具列表时正常转发")]
+    public async Task CallTool_NotInDirectList_Forwards()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTool("echo", static (_, _, _) => Task.FromResult("ok"), "回显");
+        using var provider = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
+        var svc = new ToolDispatchToolService(provider);
+        var ctx = new ToolCallContext { DirectToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "other" } };
+
+        var result = await svc.CallTool("echo", "{}", ctx);
+
+        Assert.Contains("ok", result);
+        Assert.DoesNotContain("directly available", result);
+    }
+
+    [Fact]
     [DisplayName("ToolSchemaBuilder—call_tool 是系统工具且参数稳定")]
     public void Schema_CallTool_IsStableSystemTool()
     {

@@ -8,6 +8,8 @@ namespace NewLife.AI.Tools;
 /// <para>使用方式：先调用 <c>search_resources(type=tool, detail=full)</c> 获取目标工具的参数定义，
 /// 再调用 <c>call_tool(name, arguments)</c>。这样 tools 段只需要保留一个固定的调度器，
 /// 不需要把每个新发现的工具 schema 都加进请求的 tools 字段。</para>
+/// <para>排他契约：本调度器只服务未进入当前 tools 段的工具。目标工具已在模型可见的工具列表中时，
+/// 必须直接调用；经本调度器转发会被拒绝并返回纠正错误，避免模型把所有调用都塞进调度器、隐藏参数与并行情景。</para>
 /// <para>调度器只负责按名称转发，目标工具的参数校验、权限与业务规则由目标工具自身负责。
 /// 转发前按工具提供者当前暴露的工具清单做一次可用性校验，避免绕过 NativeTool 开关、
 /// 自定义工具可见性与 MCP 工具范围调用未对当前用户开放的工具。</para>
@@ -25,7 +27,7 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
     /// <returns>包含目标工具名与执行结果的 JSON 字符串；失败时返回 error 字段</returns>
     [ToolDescription("call_tool", Category = "基础", IsSystem = true)]
     [DisplayName("调用工具")]
-    [Description("调用一个已注册的工具。先用 search_resources(type=tool, detail=full) 查看目标工具的参数定义，再传 name 和 arguments")]
+    [Description("调用一个未出现在当前工具列表中的工具。目标工具已在工具列表里时必须直接调用，经本工具转发会被拒绝。先用 search_resources(type=tool, detail=full) 查看目标工具的参数定义，再传 name 和 arguments")]
     public async Task<String> CallTool(
         [Description("目标工具名")] String name,
         [Description("目标工具参数，JSON 对象或 JSON 字符串；无参数传 {}")] Object? arguments = null,
@@ -40,6 +42,11 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
         var target = registry.ResolveName(name.Trim());
         if (target.EqualIgnoreCase("call_tool"))
             return new { tool = target, error = "call_tool cannot call itself" }.ToJson();
+
+        // 排他契约：目标工具已在模型可见的 tools 段中时必须直接调用。
+        // 返回可执行的纠正信息，促使模型下一轮改走直接调用，避免调度器吞掉所有工具调用
+        if (context?.DirectToolNames is { Count: > 0 } directToolNames && directToolNames.Contains(target))
+            return new { tool = target, error = $"tool '{target}' is directly available in the current tool list; call it directly instead of using call_tool" }.ToJson();
 
         var providers = ResolveProviders();
         if (providers.Length == 0) return new { tool = target, error = "tool providers unavailable" }.ToJson();
