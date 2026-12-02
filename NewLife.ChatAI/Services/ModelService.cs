@@ -293,6 +293,30 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
             .ToList();
     }
 
+    /// <summary>内置模型别名表。客户端写死自家模型名时按前缀归一到已配置的主模型；顺序敏感，长前缀在前。
+    /// 精确同名模型始终优先，别名只在精确匹配失败后生效</summary>
+    private static readonly KeyValuePair<String, String>[] _modelAliases =
+    [
+        new("claude-opus", "deepseek-v4-pro"),
+        new("claude-sonnet", "deepseek-flash"),
+        new("claude-haiku", "deepseek-flash"),
+    ];
+
+    /// <summary>解析模型别名。派生类可覆盖以接入配置化的别名表</summary>
+    /// <param name="modelCode">请求的模型名</param>
+    /// <returns>目标模型名；无别名返回 null</returns>
+    protected virtual String? ResolveModelAlias(String? modelCode)
+    {
+        if (String.IsNullOrWhiteSpace(modelCode)) return null;
+
+        foreach (var item in _modelAliases)
+        {
+            if (modelCode.StartsWith(item.Key, StringComparison.OrdinalIgnoreCase)) return item.Value;
+        }
+
+        return null;
+    }
+
     /// <summary>按模型编码查找第一个可用的模型配置（主备切换）。
     /// 遍历同编码的全部 ModelConfig（按 Sort 降序），检查提供商可用性（通过 IsProviderAvailable 回调），
     /// 返回第一个可用项。全部不可用时返回 null。</summary>
@@ -301,6 +325,16 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
     public ModelConfig? ResolveAvailableModelByCode(String? modelCode)
     {
         var models = ResolveModelsByCode(modelCode);
+        if (models.Count == 0)
+        {
+            // 别名兜底：Claude Code / Copilot 等客户端写死自家模型名，精确匹配失败时归一到已配置的目标模型
+            var alias = ResolveModelAlias(modelCode);
+            if (!alias.IsNullOrEmpty() && !alias.EqualIgnoreCase(modelCode))
+            {
+                log?.Info("Model '{0}' is aliased to '{1}'", modelCode, alias);
+                models = ResolveModelsByCode(alias);
+            }
+        }
         if (models.Count == 0) return null;
 
         foreach (var model in models)
