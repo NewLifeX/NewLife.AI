@@ -100,6 +100,25 @@ public class GatewayIntegrationTests : IDisposable, IClassFixture<ChatAIWebAppFa
     }
 
     [WebHostFact]
+    [DisplayName("GET /v1/models/{model} 返回单个模型，通配路由不产生歧义")]
+    public async Task GetModel_ByCode_Returns_Model()
+    {
+        var resp = await _http.GetAsync($"v1/models/{TestModel}");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var doc = JsonNode.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.NotNull(doc);
+        Assert.Equal("model", doc["object"]?.GetValue<String>());
+        Assert.False(String.IsNullOrEmpty(doc["id"]?.GetValue<String>()), "模型编码不应为空");
+
+        // 含斜杠的编码走通配路由；未配置时返回 404 而不是 500（路由歧义会抛 AmbiguousMatchException）
+        var missing = await _http.GetAsync("v1/models/unknown/with-slash");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        var missingDoc = JsonNode.Parse(await missing.Content.ReadAsStringAsync());
+        Assert.Equal("MODEL_NOT_FOUND", missingDoc?["code"]?.GetValue<String>());
+    }
+
+    [WebHostFact]
     [DisplayName("GET /v1/models 无效密钥返回 401 + INVALID_API_KEY")]
     public async Task ListModels_InvalidKey_Returns_401()
     {
