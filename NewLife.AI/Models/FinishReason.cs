@@ -15,7 +15,7 @@ public enum FinishReason
     /// <summary>内容被安全策略过滤</summary>
     ContentFilter,
 
-    /// <summary>模型拒绝回答（安全策略或能力限制）</summary>
+    /// <summary>模型拒绝回答（安全策略或能力限制）。供应商在流式末尾声明拒答，已下发的文本需要由前端撤回</summary>
     Refusal,
 }
 

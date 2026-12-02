@@ -1,86 +1,105 @@
 ﻿namespace NewLife.AI.Models;
 
-/// <summary>推理强度归一化工具。收敛服务商别名，并按模型声明的能力档位就近降级</summary>
+/// <summary>推理强度归一化帮助类。不同客户端会传入差异很大的档位名（minimal/medium/xhigh/ultra…），
+/// 而模型只接受自身支持的子集；这里把输入收敛到模型支持的档位，避免上游返回 400。</summary>
 /// <remarks>
-/// <para>通用别名：minimal 收敛为 low，ultra 收敛为 max。</para>
-/// <para>模型只声明部分档位时，按 low / high / max 三档就近映射；none 不受支持时不下发。</para>
+/// 两条规则：
+/// <list type="bullet">
+/// <item>通用别名收敛：minimal→low、ultra→max，其余标准档位保持不变，避免抹平模型真实支持的细档位</item>
+/// <item>按能力就近降级：模型支持列表存在时，优先精确匹配；不支持则按"就近"顺序落到最近档位，例如只支持 low/high/max 的模型收到 medium 会落到 high</item>
+/// </list>
 /// </remarks>
 public static class ReasoningEffortHelper
 {
-    /// <summary>归一化推理强度</summary>
-    /// <param name="input">请求中的推理强度，可为空</param>
-    /// <param name="supported">模型支持的档位，逗号分隔；为空时仅做别名收敛</param>
-    /// <returns>归一化后的档位；无有效值返回 null</returns>
-    public static String? Normalize(String? input, String? supported = null)
+    #region 常量
+    /// <summary>关闭思考。部分服务商（如 DeepSeek）用 none 表示关闭</summary>
+    public const String None = "none";
+
+    /// <summary>最低推理强度</summary>
+    public const String Low = "low";
+
+    /// <summary>中等推理强度</summary>
+    public const String Medium = "medium";
+
+    /// <summary>高推理强度，多数服务商的默认值</summary>
+    public const String High = "high";
+
+    /// <summary>超高推理强度</summary>
+    public const String XHigh = "xhigh";
+
+    /// <summary>最大推理强度</summary>
+    public const String Max = "max";
+
+    /// <summary>就近降级顺序。键为输入档位，值为从最接近到最远的候选档位</summary>
+    private static readonly Dictionary<String, String[]> _ladder = new(StringComparer.OrdinalIgnoreCase)
     {
-        if (String.IsNullOrWhiteSpace(input)) return null;
+        ["minimal"] = ["minimal", Low, Medium, High, Max],
+        [Low] = [Low, "minimal", Medium, High, Max],
+        [Medium] = [Medium, High, Low, Max],
+        [High] = [High, Max, Medium, Low],
+        [XHigh] = [XHigh, High, Max, Medium, Low],
+        [Max] = [Max, XHigh, High, Medium, Low],
+        ["ultra"] = [Max, XHigh, High, Medium, Low],
+    };
+    #endregion
 
-        var value = input.Trim().ToLowerInvariant();
-        if (value == "minimal") value = "low";
-        else if (value == "ultra") value = "max";
+    #region 方法
+    /// <summary>通用别名归一化。minimal→low、ultra→max，其余标准档位原样返回（转小写）</summary>
+    /// <param name="effort">原始推理强度</param>
+    /// <returns>归一化后的档位；空输入返回 null</returns>
+    public static String? Normalize(String? effort)
+    {
+        if (effort.IsNullOrWhiteSpace()) return null;
 
-        if (String.IsNullOrWhiteSpace(supported)) return value;
-
-        var levels = supported.Split(',');
-        var found = false;
-        for (var i = 0; i < levels.Length; i++)
+        return effort.Trim().ToLowerInvariant() switch
         {
-            var level = levels[i].Trim().ToLowerInvariant();
-            if (level.Length == 0) continue;
-            if (level == value) return value;
-            found = true;
-        }
-
-        // 模型未声明任何有效档位时按通用值下发
-        if (!found) return value;
-
-        // none 表示关闭推理，模型不支持该档位时不下发
-        if (value == "none") return null;
-
-        var tier = value switch
-        {
-            "low" => "low",
-            "medium" or "high" or "xhigh" => "high",
-            "max" => "max",
-            _ => value,
+            "minimal" => Low,
+            "ultra" => Max,
+            var value => value,
         };
+    }
 
-        for (var i = 0; i < levels.Length; i++)
+    /// <summary>按模型支持能力归一化推理强度。模型支持列表为空时只做别名归一化</summary>
+    /// <param name="effort">原始推理强度</param>
+    /// <param name="supportedEfforts">模型支持的档位，逗号分隔，如 "low,high,max"</param>
+    /// <returns>模型支持的档位；无法匹配时返回 null 表示不下发该参数</returns>
+    public static String? Normalize(String? effort, String? supportedEfforts)
+    {
+        var value = Normalize(effort);
+        if (value == null) return null;
+
+        // 未声明能力时保持原值，交给上游自行校验
+        if (supportedEfforts.IsNullOrWhiteSpace()) return value;
+
+        var parts = supportedEfforts!.Split(',');
+        var supported = new List<String>();
+        foreach (var part in parts)
         {
-            if (levels[i].Trim().Equals(tier, StringComparison.OrdinalIgnoreCase)) return tier;
+            var item = part.Trim();
+            if (item.Length > 0) supported.Add(item);
+        }
+        foreach (var item in supported)
+        {
+            if (item.Equals(value, StringComparison.OrdinalIgnoreCase)) return item.ToLowerInvariant();
         }
 
-        // 目标档位缺失时退化为最接近的支持档位；同距优先较低档，避免超出模型能力
-        var target = Rank(tier);
-        var best = (String?)null;
-        var bestDistance = Int32.MaxValue;
-        var bestRank = Int32.MaxValue;
-        for (var i = 0; i < levels.Length; i++)
-        {
-            var level = levels[i].Trim().ToLowerInvariant();
-            if (level.Length == 0) continue;
+        // none 表示关闭思考，模型不支持时不下发，避免被误判为未知档位
+        if (value == None) return null;
 
-            var rank = Rank(level);
-            var distance = Math.Abs(rank - target);
-            if (distance < bestDistance || (distance == bestDistance && rank < bestRank))
+        // 就近降级：取候选中第一个被模型支持的档位
+        if (_ladder.TryGetValue(value, out var candidates))
+        {
+            foreach (var candidate in candidates)
             {
-                best = level;
-                bestDistance = distance;
-                bestRank = rank;
+                foreach (var item in supported)
+                {
+                    if (item.Equals(candidate, StringComparison.OrdinalIgnoreCase)) return item.ToLowerInvariant();
+                }
             }
         }
 
-        return best ?? value;
+        // 完全没有交集时退回模型的首个档位，至少保证参数合法
+        return supported.Count > 0 ? supported[0].ToLowerInvariant() : null;
     }
-
-    private static Int32 Rank(String value) => value switch
-    {
-        "none" => 0,
-        "minimal" or "low" => 1,
-        "medium" => 2,
-        "high" => 3,
-        "xhigh" => 4,
-        "max" or "ultra" => 5,
-        _ => 2,
-    };
+    #endregion
 }

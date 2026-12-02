@@ -242,7 +242,7 @@ public class AnthropicResponse : IChatResponse
         "max_tokens" => FinishReason.Length,
         "model_context_window_exceeded" => FinishReason.Length,
         "tool_use" => FinishReason.ToolCalls,
-        "refusal" => FinishReason.ContentFilter,
+        "refusal" => FinishReason.Refusal,
         _ => null,
     };
 
@@ -431,6 +431,7 @@ public class AnthropicResponse : IChatResponse
         FinishReason.Length => "max_tokens",
         FinishReason.ToolCalls => "tool_use",
         FinishReason.ContentFilter => "refusal",
+        FinishReason.Refusal => "refusal",
         _ => "end_turn",
     };
     #endregion

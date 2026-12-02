@@ -45,7 +45,8 @@ public class ChatStreamEvent
     /// <summary>错误描述</summary>
     public String? Message { get; set; }
 
-    /// <summary>是否可重试。前端据此决定是否展示重试入口；null 表示未知，false 表示鉴权/配额/内容策略等不可重试错误</summary>
+    /// <summary>是否值得重试。true=稍后重试或重发可能成功；false=重试无法解决，需更换配置或输入；null=未判定。
+    /// 前端据此决定是否展示重试入口；仅 Web 来源的错误事件携带，网关保持协议原样不附加</summary>
     public Boolean? Retryable { get; set; }
 
     /// <summary>令牌用量统计</summary>
@@ -115,7 +116,7 @@ public class ChatStreamEvent
     /// <param name="code">错误码</param>
     /// <param name="message">错误描述</param>
     /// <param name="ex">异常。可为 null，仅记录消息文本</param>
-    /// <param name="retryable">是否可重试。null 表示未知，前端按默认展示重试入口</param>
+    /// <param name="retryable">是否值得重试。null 表示未判定，前端按默认展示重试入口</param>
     /// <returns></returns>
     public static ChatStreamEvent ErrorEvent(String code, String message, Exception? ex = null, Boolean? retryable = null)
     {
