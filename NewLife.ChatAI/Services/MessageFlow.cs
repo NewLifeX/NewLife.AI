@@ -1465,6 +1465,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         request["MaxInputTokens"] = budget.InputBudget;
 
         var response = ChatResponse.From(await directClient.GetResponseAsync(request, cancellationToken).ConfigureAwait(false));
+
+        // JSON Output 兜底：服务商在无法输出 JSON 时，可能把内容替换为空白却仍返回 stop（假成功）。
+        // 这里校验一次，不可解析则重试一次；仍失败则保持原样并记录日志，由上层按错误处理
+        if (RequiresJsonOutput(context.Options.ResponseFormat) && !IsJsonObjectOrArray(response.Messages?.FirstOrDefault()?.Message?.Content as String))
+        {
+            log?.Warn("JSON output is empty or invalid; retrying once");
+            var retryRequest = ChatRequest.Create(contextMessages, context.Options, stream: false);
+            retryRequest["IChatContext"] = context;
+            retryRequest["MaxInputTokens"] = budget.InputBudget;
+            response = ChatResponse.From(await directClient.GetResponseAsync(retryRequest, cancellationToken).ConfigureAwait(false));
+        }
         sw.Stop();
 
         //// 提取系统提示词（首个 system 消息）
@@ -2449,6 +2460,38 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         return content.IsNullOrEmpty() && message.ToolCalls.IsNullOrEmpty();
     }
 
+    #endregion
+
+    #region JSON 输出校验
+    /// <summary>是否要求 JSON 输出。兼容字符串与对象形式的 response_format</summary>
+    /// <param name="responseFormat">响应格式参数</param>
+    /// <returns>要求 JSON 输出返回 true</returns>
+    private static Boolean RequiresJsonOutput(Object? responseFormat)
+    {
+        if (responseFormat == null) return false;
+
+        var text = responseFormat as String ?? responseFormat.ToJson();
+        return text.Contains("json_object", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("json_schema", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>内容是否为合法 JSON 对象或数组。空内容、纯空白与非法 JSON 均返回 false</summary>
+    /// <param name="content">模型输出正文</param>
+    /// <returns>可解析为对象或数组返回 true</returns>
+    private static Boolean IsJsonObjectOrArray(String? content)
+    {
+        if (content.IsNullOrWhiteSpace()) return false;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(content);
+            return doc.RootElement.ValueKind is System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
     #endregion
 
     #region 实体映射
