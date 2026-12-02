@@ -516,6 +516,31 @@ public class ModelFamilyTests
 
         // 服务商层（OpenAI 兼容基类）在家族特性上补充通用价格探测
         var client = new OpenAIClientBase(new AiClientOptions { Endpoint = "https://example.com/v1" });
+        // GPT-5.6 Sol 促销于 2026-11-30 结束，恢复 5/0.5/30 标准价（×6.9）
+        var g56Price = client.InferModelCapabilities("gpt-5.6");
+        Assert.NotNull(g56Price);
+        Assert.Equal(34.5m, g56Price!.Pricing!.InputPrice);
+        Assert.Equal(207m, g56Price.Pricing.OutputPrice);
+        Assert.Equal(3.45m, g56Price.Pricing.CachedInputPrice);
+        // GPT-5.5/5.4 系列：官方未提供缓存写价格，CacheCreation 为 0
+        var g55 = client.InferModelCapabilities("gpt-5.5");
+        Assert.NotNull(g55);
+        Assert.Equal(34.5m, g55!.Pricing!.InputPrice);
+        Assert.Equal(207m, g55.Pricing.OutputPrice);
+        Assert.Equal(0m, g55.Pricing.CacheCreationPrice);
+        var g54mini = client.InferModelCapabilities("gpt-5.4-mini");
+        Assert.NotNull(g54mini);
+        Assert.Equal(5.175m, g54mini!.Pricing!.InputPrice);
+        Assert.Equal(31.05m, g54mini.Pricing.OutputPrice);
+        // Gemini 4 Carbon/Argon 自 2026-12-01 起为 4/0.2/20 标准价（×6.9）
+        var gemini4 = client.InferModelCapabilities("gemini-4-carbon");
+        Assert.NotNull(gemini4);
+        Assert.Equal(27.6m, gemini4!.Pricing!.InputPrice);
+        Assert.Equal(138m, gemini4.Pricing.OutputPrice);
+        // Step 5 缓存命中价自 2026-10-14 起为 0.70
+        var step5 = client.InferModelCapabilities("step-5");
+        Assert.NotNull(step5);
+        Assert.Equal(0.7m, step5!.Pricing!.CachedInputPrice);
         var o3 = client.InferModelCapabilities("o3-mini");
         Assert.NotNull(o3);
         Assert.True(o3!.SupportThinking);
@@ -561,6 +586,38 @@ public class ModelFamilyTests
         Assert.Equal("low,medium,high,xhigh", grok47.ReasoningEfforts);
         Assert.Equal(13.8m, grok47.Pricing!.InputPrice);
         Assert.Equal(41.4m, grok47.Pricing.OutputPrice);
+    }
+
+    [Fact]
+    [DisplayName("内置兼容服务商_旗舰模型注册与探测价格")]
+    public void BuiltinProvider_FlagshipPricing()
+    {
+        var client = new OpenAIClientBase(new AiClientOptions { Endpoint = "https://example.com/v1" });
+
+        var doubao = client.InferModelCapabilities("doubao-seed-2.1-pro");
+        Assert.NotNull(doubao);
+        Assert.Equal(6m, doubao!.Pricing!.InputPrice);
+        Assert.Equal(30m, doubao.Pricing.OutputPrice);
+        Assert.Equal(1.2m, doubao.Pricing.CachedInputPrice);
+
+        var spark = client.InferModelCapabilities("spark-x2.6");
+        Assert.NotNull(spark);
+        Assert.Equal(0.9m, spark!.Pricing!.InputPrice);
+        Assert.Equal(3.6m, spark.Pricing.OutputPrice);
+
+        var mini = client.InferModelCapabilities("minimax-m3.1-flash");
+        Assert.NotNull(mini);
+        Assert.Equal(1m, mini!.Pricing!.InputPrice);
+        Assert.Equal(4m, mini.Pricing.OutputPrice);
+
+        // [AiClientModel] 精确注册：显示名、最大输出与四档价格
+        var volc = AiClientRegistry.Default.GetDescriptor("VolcEngine");
+        Assert.NotNull(volc);
+        var info = volc!.FindModelInfo("doubao-seed-2.1-pro");
+        Assert.NotNull(info);
+        Assert.Equal(6m, info!.Pricing!.InputPrice);
+        Assert.Equal(30m, info.Pricing.OutputPrice);
+        Assert.Equal(262144, info.MaxOutputTokens);
     }
 
     [Theory]

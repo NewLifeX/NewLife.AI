@@ -13,8 +13,8 @@ namespace NewLife.AI.Clients.DashScope;
 [AiClientModel("qwen3.7-flash", "Qwen3.7 Flash", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 0.2, OutputPrice = 0.8, CachedInputPrice = 0.04, CacheCreationPrice = 0.25)]
 // Omni 全模态（最新 3.8 / 3.5 系列）
 [AiClientModel("qwen3.8-omni-flash", "Qwen3.8 Omni Flash", Thinking = true, Vision = true, Audio = true, FunctionCalling = true, ContextLength = 1048576, InputPrice = 0.8, OutputPrice = 2.7, CachedInputPrice = 0.08)]
-[AiClientModel("qwen3.5-omni-plus", "Qwen3.5 Omni Plus", Vision = true, Audio = true, Speech = true, FunctionCalling = false, InputPrice = 3.5, OutputPrice = 14, CachedInputPrice = 0.35)]
-[AiClientModel("qwen3.5-omni-flash", "Qwen3.5 Omni Flash", Vision = true, Audio = true, Speech = true, FunctionCalling = false, InputPrice = 1.5, OutputPrice = 6, CachedInputPrice = 0.15)]
+[AiClientModel("qwen3.5-omni-plus", "Qwen3.5 Omni Plus", Vision = true, Audio = true, Speech = true, FunctionCalling = false, InputPrice = 7, OutputPrice = 53, CachedInputPrice = 0.7)]
+[AiClientModel("qwen3.5-omni-flash", "Qwen3.5 Omni Flash", Vision = true, Audio = true, Speech = true, FunctionCalling = false, InputPrice = 2.2, OutputPrice = 18, CachedInputPrice = 0.22)]
 // TTS 主力 + 图像编辑（无新版替代）
 [AiClientModel("qwen3-tts-flash", "千问3 TTS Flash", Speech = true, FunctionCalling = false, InputPrice = 0.2)]
 [AiClientModel("qwen-image-edit", "Qwen Image Edit", ImageGeneration = true, FunctionCalling = false, InputPrice = 0.2)]
