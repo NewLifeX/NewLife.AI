@@ -504,6 +504,8 @@ export default {
     tokenBreakdown: 'Token 分布',
     modelDistribution: '模型使用分布',
     dailyUsage: '每日用量',
+    cacheHitRate: '缓存命中率',
+    cachedTokens: '命中缓存',
     date: '日期',
     calls: '调用次数',
     empty: '暂无用量数据',
@@ -702,6 +704,7 @@ export default {
     completionFailed: '补全失败',
     unsupportedFileType: '不支持的文件类型：.{{ext}}',
     intentGateUnsupported: '抱歉，暂不支持该问题。',
+    contentRefused: '该回答未通过内容安全审核，已被拦截。请调整提问内容后重试。',
   },
   time: {
     justNow: '刚刚',

@@ -504,6 +504,8 @@ export default {
     tokenBreakdown: 'Token Breakdown',
     modelDistribution: 'Model Usage Distribution',
     dailyUsage: 'Daily Usage',
+    cacheHitRate: 'Cache Hit Rate',
+    cachedTokens: 'Cached',
     date: 'Date',
     calls: 'Calls',
     empty: 'No usage data yet',
@@ -702,6 +704,7 @@ export default {
     completionFailed: 'Completion failed',
     unsupportedFileType: 'Unsupported file type: .{{ext}}',
     intentGateUnsupported: 'Sorry, this question is not supported yet.',
+    contentRefused: 'This answer was withheld by the content safety policy. Please adjust your question and try again.',
   },
   time: {
     justNow: 'just now',

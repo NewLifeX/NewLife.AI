@@ -35,6 +35,8 @@ export interface Message {
   model?: string
   feedbackType?: number
   attachments?: string
+  /** 错误是否可重试。false 表示重新生成也无法解决，需更换模型或调整输入 */
+  retryable?: boolean
 }
 
 export interface ToolCall {

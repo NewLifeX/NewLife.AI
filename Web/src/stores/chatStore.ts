@@ -35,6 +35,19 @@ const thinkingModeMap: Record<ThinkingModeKey, number> = {
   think: 1, // ThinkingMode.Think → enable_thinking: true
 }
 
+/** 拒答收尾补丁。供应商在流式末尾返回 refusal 时，已下发的文本无法撤回，
+ * 但展示上必须删除回答并换成合规提示，避免用户看到被拦截的内容 */
+function refusalPatch(event: ChatStreamEvent): Partial<Message> | null {
+  if (event.finishReason !== 'refusal') return null
+  return {
+    content: i18n.t('errors.contentRefused'),
+    thinkingContent: '',
+    thinkingSegments: undefined,
+    status: 'error',
+    retryable: false,
+  }
+}
+
 interface ChatState {
   conversations: Conversation[]
   activeConversationId: string | undefined
@@ -382,18 +395,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
           case 'message_done':
             if (assistantMsgId != null) {
-              set((s) => ({
-                messages: s.messages.map((m) =>
-                  m.id === assistantMsgId ? { ...m, status: 'done', usage: event.usage } : m,
-                ),
-                isGenerating: false,
-                _abortController: null,
-                _generatingMsgId: null,
-                // 如果后端返回了自动生成的标题，直接更新会话列表
-                conversations: event.title
-                  ? s.conversations.map((c) => c.id === finalConvId ? { ...c, title: event.title! } : c)
-                  : s.conversations,
-              }))
+              {
+                const refusal = refusalPatch(event)
+                set((s) => ({
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId ? { ...m, ...(refusal ?? { status: 'done' as const }), usage: event.usage } : m,
+                  ),
+                  isGenerating: false,
+                  _abortController: null,
+                  _generatingMsgId: null,
+                  // 如果后端返回了自动生成的标题，直接更新会话列表
+                  conversations: event.title
+                    ? s.conversations.map((c) => c.id === finalConvId ? { ...c, title: event.title! } : c)
+                    : s.conversations,
+                }))
+              }
               // 刷新会话列表以获取后端自动生成的标题
               if (!event.title) get().loadConversations()
             }
@@ -546,25 +562,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
               }))
             }
             break
-          case 'message_done':
+          case 'message_done': {
+            const refusal = refusalPatch(event)
             set((s) => ({
               isGenerating: false,
               _abortController: null,
               _generatingMsgId: null,
               messages: s.messages.map((m) =>
                 m.id === currentId
-                  ? { ...m, status: 'done' as const, usage: event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens, totalTokens: event.usage.totalTokens } : m.usage }
+                  ? { ...m, ...(refusal ?? { status: 'done' as const }), usage: event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens, totalTokens: event.usage.totalTokens } : m.usage }
                   : m,
               ),
             }))
             break
+          }
           case 'error':
             set((s) => ({
               isGenerating: false,
               _abortController: null,
               _generatingMsgId: null,
               messages: s.messages.map((m) =>
-                m.id === currentId ? { ...m, content: appendErrorBlock(m.content, getErrorMessage(event, i18n.t('errors.generic'))), status: 'error' as const } : m,
+                m.id === currentId ? { ...m, content: appendErrorBlock(m.content, getErrorMessage(event, i18n.t('errors.generic'))), status: 'error' as const, retryable: event.retryable } : m,
               ),
             }))
             break
@@ -642,9 +660,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
               break
             case 'message_done':
               if (assistantMsgId != null) {
+                const refusal = refusalPatch(event)
                 set((s) => ({
                   messages: s.messages.map((m) =>
-                    m.id === assistantMsgId ? { ...m, status: 'done' as const, usage: event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens, totalTokens: event.usage.totalTokens } : m.usage } : m,
+                    m.id === assistantMsgId ? { ...m, ...(refusal ?? { status: 'done' as const }), usage: event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens, totalTokens: event.usage.totalTokens } : m.usage } : m,
                   ),
                   isGenerating: false,
                   _abortController: null,

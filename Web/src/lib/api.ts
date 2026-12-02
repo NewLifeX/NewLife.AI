@@ -362,12 +362,16 @@ export interface ChatStreamEvent {
   error?: string
   code?: string
   message?: string
+  /** 是否值得重试。false 表示重试无法解决，需要更换模型/密钥或调整输入 */
+  retryable?: boolean
   usage?: {
     inputTokens?: number
     outputTokens?: number
     totalTokens?: number
   }
   title?: string
+  /** 完成原因。message_done 时携带，refusal 表示被内容安全策略拒答 */
+  finishReason?: string
 }
 
 export async function streamMessage(
@@ -744,6 +748,8 @@ export interface UsageSummary {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  cachedInputTokens?: number
+  cacheHitRate?: number
   lastActiveTime?: string
 }
 
@@ -753,6 +759,8 @@ export interface DailyUsage {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  cachedInputTokens?: number
+  cacheHitRate?: number
 }
 
 export interface ModelUsage {

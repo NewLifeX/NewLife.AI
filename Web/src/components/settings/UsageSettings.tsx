@@ -66,6 +66,15 @@ export function UsageSettings() {
               <div className="w-3 h-3 rounded-full bg-green-500" />
               <span className="text-sm text-gray-600 dark:text-gray-400">{t('usage.outputTokens')}: {formatNumber(summary.outputTokens)}</span>
             </div>
+            {(summary.cachedInputTokens ?? 0) > 0 && (
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-cyan-500" />
+                <span className="text-sm text-gray-600 dark:text-gray-400">
+                  {t('usage.cachedTokens')}: {formatNumber(summary.cachedInputTokens ?? 0)}
+                  {' '}({(100 * (summary.cacheHitRate ?? 0)).toFixed(1)}%)
+                </span>
+              </div>
+            )}
           </div>
           {summary.totalTokens > 0 && (
             <div className="mt-3 w-full h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden flex">
@@ -123,6 +132,7 @@ export function UsageSettings() {
                   <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">{t('usage.calls')}</th>
                   <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">{t('usage.inputTokens')}</th>
                   <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">{t('usage.outputTokens')}</th>
+                  <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">{t('usage.cacheHitRate')}</th>
                   <th className="px-3 py-2 text-right font-medium text-gray-600 dark:text-gray-400">{t('usage.totalTokens')}</th>
                 </tr>
               </thead>
@@ -133,6 +143,9 @@ export function UsageSettings() {
                     <td className="px-3 py-2 text-right text-gray-600 dark:text-gray-400">{d.calls}</td>
                     <td className="px-3 py-2 text-right text-gray-600 dark:text-gray-400">{formatNumber(d.inputTokens)}</td>
                     <td className="px-3 py-2 text-right text-gray-600 dark:text-gray-400">{formatNumber(d.outputTokens)}</td>
+                    <td className="px-3 py-2 text-right text-gray-600 dark:text-gray-400">
+                      {(d.cachedInputTokens ?? 0) > 0 ? `${(100 * (d.cacheHitRate ?? 0)).toFixed(1)}%` : '-'}
+                    </td>
                     <td className="px-3 py-2 text-right font-medium text-gray-700 dark:text-gray-300">{formatNumber(d.totalTokens)}</td>
                   </tr>
                 ))}

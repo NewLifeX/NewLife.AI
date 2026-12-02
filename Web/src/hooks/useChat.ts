@@ -176,6 +176,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
                   ...m,
                   status: 'error',
                   content: m.content || (event.error ?? i18n.t('errors.generic')),
+                  retryable: event.retryable,
                 }))
                 break
             }

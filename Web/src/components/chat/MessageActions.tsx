@@ -12,6 +12,8 @@ interface MessageActionsProps {
   onDelete?: () => void
   liked?: boolean
   disliked?: boolean
+  /** 隐藏“重新生成”按钮。用于重试无法解决的错误 */
+  hideRegenerate?: boolean
   className?: string
 }
 
@@ -27,6 +29,7 @@ export function MessageActions({
   onDelete,
   liked = false,
   disliked = false,
+  hideRegenerate = false,
   className,
 }: MessageActionsProps) {
   const { t } = useTranslation()
@@ -47,9 +50,11 @@ export function MessageActions({
       <button className={cn(btnBase, copied && 'text-green-500')} onClick={handleCopy} title={t('common.copy')}>
         <Icon name={copied ? 'check' : 'content_copy'} variant="outlined" size="lg" />
       </button>
-      <button className={btnBase} onClick={onRegenerate} title={t('common.regenerate')}>
-        <Icon name="refresh" variant="outlined" size="lg" />
-      </button>
+      {!hideRegenerate && (
+        <button className={btnBase} onClick={onRegenerate} title={t('common.regenerate')}>
+          <Icon name="refresh" variant="outlined" size="lg" />
+        </button>
+      )}
       {onLike && (
         <button className={cn(btnBase, liked && 'text-primary')} onClick={onLike} title={t('common.like')}>
           <Icon name="thumb_up" variant={liked ? 'filled' : 'outlined'} size="lg" />

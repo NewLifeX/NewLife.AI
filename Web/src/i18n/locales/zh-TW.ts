@@ -506,6 +506,8 @@ export default {
     tokenBreakdown: 'Token 分佈',
     modelDistribution: '模型使用分佈',
     dailyUsage: '每日用量',
+    cacheHitRate: '快取命中率',
+    cachedTokens: '命中快取',
     date: '日期',
     calls: '呼叫次數',
     empty: '暫無用量資料',
@@ -704,6 +706,7 @@ export default {
     completionFailed: '補全失敗',
     unsupportedFileType: '不支援的檔案類型：.{{ext}}',
     intentGateUnsupported: '抱歉，暫不支援此問題。',
+    contentRefused: '此回答未通過內容安全審核，已被攔截。請調整提問內容後重試。',
   },
   time: {
     justNow: '剛剛',

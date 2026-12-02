@@ -332,6 +332,7 @@ export function ChatPage({
               onShare={msg.role === 'assistant' ? () => setShowShareDialog(true) : undefined}
               createdAt={msg.createdAt}
               isError={msg.status === 'error'}
+              retryable={msg.retryable}
               usage={msg.usage}
               model={msg.model}
             />

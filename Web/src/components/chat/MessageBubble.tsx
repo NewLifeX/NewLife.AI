@@ -44,6 +44,8 @@ interface MessageBubbleProps {
   rawContent?: string
   createdAt?: string
   isError?: boolean
+  /** 错误是否可重试。false 时隐藏“重新生成”，避免用户反复重试必然失败的操作 */
+  retryable?: boolean
   usage?: TokenUsage
   model?: string
   className?: string
@@ -183,6 +185,7 @@ export function MessageBubble({
   rawContent,
   createdAt,
   isError = false,
+  retryable,
   usage,
   model,
   className,
@@ -399,6 +402,7 @@ export function MessageBubble({
             onCopy={onCopy}
             onLike={onLike}
             onRegenerate={onRegenerate}
+            hideRegenerate={isError && retryable === false}
             onDislike={onDislike}
             onShare={onShare}
             onDelete={onDelete}
