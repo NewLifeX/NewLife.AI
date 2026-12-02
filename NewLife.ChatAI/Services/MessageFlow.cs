@@ -5,6 +5,7 @@ using System.Text;
 using NewLife.AI.Clients;
 using NewLife.AI.Filters;
 using NewLife.AI.Tools;
+using NewLife.ChatAI.Handlers;
 using NewLife.Collections;
 using NewLife.Log;
 using NewLife.Serialization;
@@ -1167,6 +1168,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         UsageDetails? lastUsage = null;
         Int64 thinkingStart = 0;
         String? lastFinishReason = null;
+        String? inlineTitle = null;
         var streamSw = Stopwatch.StartNew();
 
         // 透传模式（无 ToolChatClient）下，原始客户端流式返回的 tool_call delta 需在此累积并转换为 SSE 事件
@@ -1194,6 +1196,27 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 lastUsage = chunk.Usage;
                 context.Usage = chunk.Usage;
             }
+
+            // 服务商内联标题（DeepSeek title）：随回答末尾返回，捕获后写入会话并由 message_done 下发
+            if (inlineTitle == null && chunk is ITitledChatResponse { Title: { Length: > 0 } rawTitle })
+            {
+                var title = TitleGenerationHandler.NormalizeTitle(rawTitle);
+                if (!title.IsNullOrEmpty())
+                {
+                    inlineTitle = title;
+                    context[TitleGenerationHandler.InlineTitleKey] = title;
+                    // 拿到标题后不再向后续工具轮请求，避免重复等待
+                    context.Options[ChatOptions.EnableTitleKey] = null;
+                    if (context is MessageFlowContext mfc && mfc.Conversation != null)
+                        mfc.Conversation.Title = title;
+                }
+            }
+
+            // 标题只跟随首个 LLM 轮请求：首轮结束仍未拿到标题则清除标志，回退轻量模型，避免工具多轮重复等待
+            if (inlineTitle == null &&
+                context.Options[ChatOptions.EnableTitleKey] is true &&
+                chunk.Messages?.FirstOrDefault()?.FinishReason != null)
+                context.Options[ChatOptions.EnableTitleKey] = null;
 
             // ToolChatClient 发射的工具调用事件：由 ToolChatClient 完成工具执行后的聚合事件
             if (chunk is ChatResponse cr && cr.ToolCallEvents is { Count: > 0 } events)
@@ -1320,7 +1343,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 context["ToolStopReason"] = nameof(ToolLoopStopReason.WaitingForApproval);
                 log?.Warn("Tool loop is waiting for human approval");
                 yield return ChatStreamEvent.ContentDelta("\n\n> 任务已暂停，等待人工审批。批准后会自动继续。");
-                yield return ChatStreamEvent.MessageDone(lastUsage, finishReason: lastFinishReason);
+                yield return ChatStreamEvent.MessageDone(lastUsage, title: inlineTitle, finishReason: lastFinishReason);
                 yield break;
             }
 
@@ -1339,7 +1362,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (lastUsage != null) lastUsage.FinishReason = lastFinishReason ?? context.FinishReason;
 
         // 携带最终轮真实 finish_reason（ToolChatClient 多轮循环下为最后文本轮的 stop），供网关透传
-        yield return ChatStreamEvent.MessageDone(lastUsage, finishReason: lastFinishReason);
+        yield return ChatStreamEvent.MessageDone(lastUsage, title: inlineTitle, finishReason: lastFinishReason);
     }
 
     /// <summary>非流式 LLM 调用。链路最内层节点（非流式路径专用）：组装过滤器链 + 工具装配 + 单次 GetResponseAsync。

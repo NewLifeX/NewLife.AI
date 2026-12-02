@@ -13,6 +13,12 @@ namespace NewLife.ChatAI.Handlers;
 [ChatHandlerOrder(30)]
 public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope
 {
+    /// <summary>内联标题待返回标记。OnBefore 选择服务商内联标题时设置，OnAfter 据此决定是否回退</summary>
+    public const String InlineTitlePendingKey = "InlineTitlePending";
+
+    /// <summary>已捕获的内联标题。MessageFlow 从响应中拿到标题后写入，供 OnAfter 判断无需回退</summary>
+    public const String InlineTitleKey = "InlineTitle";
+
     /// <summary>模型服务（供派生类访问）</summary>
     protected readonly ModelService ModelServiceInstance = modelService;
 
@@ -23,7 +29,7 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
     protected readonly ILog? Log = log;
 
     /// <inheritdoc/>
-    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
 
     /// <inheritdoc/>
     /// <remarks>标题生成依赖持久化会话，网关和渠道无 Web 会话列表，标题无实际意义，因此仅在 Web 来源启用</remarks>
@@ -38,7 +44,6 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
         if (!setting.AutoGenerateTitle) return Task.CompletedTask;
         if (context is not MessageFlowContext flow) return Task.CompletedTask;
 
-        var conversation = context.Conversation;
         // 已有实质助手回复则跳过（标题已定型）；预插入的空内容占位消息不计入
         if (flow.HistoryMessages.Any(m => m.Role.EqualIgnoreCase("assistant") && !m.Content.IsNullOrEmpty())) return Task.CompletedTask;
 
@@ -49,13 +54,53 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
 
         if (titleText.IsNullOrEmpty()) return Task.CompletedTask;
 
+        // 服务商内联标题（DeepSeek）：首轮长消息由主回答顺带生成，无需额外请求；短消息仍走下方直接采用/后台生成
+        var cleanMsg = titleText.Replace("\n", " ").Replace("\r", "").Trim();
+        if (cleanMsg.Length > 16 && CanUseInlineTitle(flow))
+        {
+            context.Options[ChatOptions.EnableTitleKey] = true;
+            context[InlineTitlePendingKey] = true;
+            return Task.CompletedTask;
+        }
+
         // 异步生成：与主 LLM 调用并行执行，不阻塞响应流
         _ = Task.Run(() => GenerateTitleAsync(flow, titleText, CancellationToken.None));
         return Task.CompletedTask;
     }
 
     /// <inheritdoc/>
-    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+    {
+        if (context is not MessageFlowContext flow) return Task.CompletedTask;
+        if (context[InlineTitlePendingKey] is not true) return Task.CompletedTask;
+        if (context[InlineTitleKey] is String title && !title.IsNullOrEmpty()) return Task.CompletedTask;
+
+        // 内联标题未返回（拒答/出错/超时）：回退到现有轻量模型异步生成，不阻塞 message_done
+        var titleText = ExtractTitleText(context.UserMessage?.Content);
+        if (titleText.IsNullOrEmpty() && !context.UserMessage?.Attachments.IsNullOrEmpty() == true)
+            titleText = "[图片] 对话";
+        if (titleText.IsNullOrEmpty()) return Task.CompletedTask;
+
+        _ = Task.Run(() => GenerateTitleAsync(flow, titleText, CancellationToken.None));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>判断当前模型是否支持服务商内联标题。默认仅 DeepSeek 官方对话模型启用，派生类可覆盖</summary>
+    /// <param name="flow">上下文</param>
+    /// <returns>支持返回 true</returns>
+    protected virtual Boolean CanUseInlineTitle(MessageFlowContext flow)
+    {
+        if (flow.ModelConfig is not ModelConfig model || !model.IsChatModel) return false;
+
+        // reasoner 始终推理且限制较多，保守起见不启用内联标题，继续走轻量模型
+        var code = model.GetEffectiveModelCode();
+        if (code.Contains("reasoner", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var provider = model.ProviderInfo;
+        if (provider == null || !provider.Enable) return false;
+
+        return provider.Provider.EqualIgnoreCase("DeepSeek") || provider.Provider.EqualIgnoreCase("深度求索");
+    }
 
     /// <summary>异步生成会话标题。短文本直接采用，否则调用模型生成。派生类可覆盖以增强</summary>
     /// <param name="flow">上下文</param>
@@ -112,11 +157,10 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
                     "Title",
                     cancellationToken).ConfigureAwait(false);
 
-                if (!String.IsNullOrWhiteSpace(title))
+                title = NormalizeTitle(title);
+                if (title != null)
                 {
-                    title = title.Trim().Trim('"', '\u201c', '\u201d', '\'', '\u300a', '\u300b');
-                    if (title.Length > 30) title = title[..30];
-                    span?.AppendTag(title!);
+                    span?.AppendTag(title);
 
                     // 写入内容缓存
                     if (cleanMsg.Length < 64 && !title.IsNullOrEmpty())
@@ -143,6 +187,19 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
             conversation.Update();
         }
         return fallbackTitle;
+    }
+
+    /// <summary>规范化会话标题。清理换行与首尾空白、成对引号，并限制最大长度</summary>
+    /// <param name="title">原始标题</param>
+    /// <returns>规范化后的标题；空值或清理后为空时返回 null</returns>
+    public static String? NormalizeTitle(String? title)
+    {
+        if (title.IsNullOrWhiteSpace()) return null;
+
+        title = title.Replace("\r", "").Replace("\n", " ").Trim().Trim('"', '\u201c', '\u201d', '\'', '\u300a', '\u300b').Trim();
+        if (title.Length > 30) title = title[..30];
+
+        return title.IsNullOrWhiteSpace() ? null : title;
     }
 
     /// <summary>从用户消息中提取纯文本，支持 JSON 编码的多模态内容数组。用于标题生成等场景</summary>

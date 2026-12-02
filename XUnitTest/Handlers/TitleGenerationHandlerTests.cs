@@ -173,6 +173,125 @@ public class TitleGenerationHandlerTests
 
     #endregion
 
+    #region OnBefore — 内联标题分支
+
+    [Fact]
+    [DisplayName("OnBefore—首轮长消息支持内联标题时设置请求标志并跳过后台生成")]
+    public async Task OnBefore_InlineTitle_SetsRequestFlag()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 0 },
+            UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
+        };
+
+        await handler.OnBefore(flow, CancellationToken.None);
+
+        Assert.True(flow.Options[ChatOptions.EnableTitleKey] is true);
+        Assert.True(flow[TitleGenerationHandler.InlineTitlePendingKey] is true);
+        Assert.Equal(0, handler.GenerateCount);
+    }
+
+    [Fact]
+    [DisplayName("OnBefore—短消息不使用内联标题，仍走直接采用/后台生成")]
+    public async Task OnBefore_ShortMessage_DoesNotUseInlineTitle()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 0 },
+            UserMessage = new DbChatMessage { Content = "你好" },
+        };
+
+        await handler.OnBefore(flow, CancellationToken.None);
+
+        Assert.Null(flow.Options[ChatOptions.EnableTitleKey]);
+        Assert.Null(flow[TitleGenerationHandler.InlineTitlePendingKey]);
+    }
+
+    [Fact]
+    [DisplayName("OnBefore—已有助手回复时不使用内联标题")]
+    public async Task OnBefore_HasAssistantReply_DoesNotUseInlineTitle()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 2 },
+            UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
+            HistoryMessages = [new DbChatMessage { Role = "assistant", Content = "已有回复" }],
+        };
+
+        await handler.OnBefore(flow, CancellationToken.None);
+
+        Assert.Null(flow.Options[ChatOptions.EnableTitleKey]);
+        Assert.Null(flow[TitleGenerationHandler.InlineTitlePendingKey]);
+    }
+
+    #endregion
+
+    #region OnAfter — 内联标题回退
+
+    [Fact]
+    [DisplayName("OnAfter—已捕获内联标题时不回退轻量模型")]
+    public async Task OnAfter_HasInlineTitle_DoesNotFallback()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 0 },
+            UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
+        };
+        flow[TitleGenerationHandler.InlineTitlePendingKey] = true;
+        flow[TitleGenerationHandler.InlineTitleKey] = "已有标题";
+
+        await handler.OnAfter(flow, CancellationToken.None);
+
+        Assert.Equal(0, handler.GenerateCount);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—内联标题未返回时回退轻量模型")]
+    public async Task OnAfter_NoInlineTitle_FallsBack()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 0 },
+            UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
+        };
+        flow[TitleGenerationHandler.InlineTitlePendingKey] = true;
+
+        await handler.OnAfter(flow, CancellationToken.None);
+
+        var title = await handler.Generated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("fallback", title);
+    }
+
+    #endregion
+
+    #region NormalizeTitle
+
+    [Theory]
+    [DisplayName("NormalizeTitle—清理引号/换行并限制长度")]
+    [InlineData("\"北京明天天气\"", "北京明天天气")]
+    [InlineData("  《会话标题》  ", "会话标题")]
+    [InlineData("第一行\n第二行", "第一行 第二行")]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void NormalizeTitle_Cases(String? input, String? expected)
+        => Assert.Equal(expected, TitleGenerationHandler.NormalizeTitle(input));
+
+    [Fact]
+    [DisplayName("NormalizeTitle—超过 30 字截断")]
+    public void NormalizeTitle_TooLong_Truncated()
+    {
+        var title = TitleGenerationHandler.NormalizeTitle(new String('字', 40));
+        Assert.Equal(30, title!.Length);
+    }
+
+    #endregion
+
     #region OnBefore — 总是返回 CompletedTask
 
     [Fact]
@@ -187,6 +306,24 @@ public class TitleGenerationHandlerTests
     #endregion
 
     // ── 测试辅助 ──────────────────────────────────────────────────────────
+
+    /// <summary>可控内联标题判定的测试子类；GenerateTitleAsync 覆写为计数并返回固定标题</summary>
+    private sealed class TestInlineTitleHandler : TitleGenerationHandler
+    {
+        public TaskCompletionSource<String?> Generated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Int32 GenerateCount;
+
+        public TestInlineTitleHandler() : base(null!, new ChatSetting { AutoGenerateTitle = true }, null!, null, null) { }
+
+        protected override Boolean CanUseInlineTitle(MessageFlowContext flow) => true;
+
+        public override Task<String?> GenerateTitleAsync(MessageFlowContext flow, String userMessage, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref GenerateCount);
+            Generated.TrySetResult("fallback");
+            return Task.FromResult<String?>("fallback");
+        }
+    }
 
     /// <summary>最简假上下文实现，不是 MessageFlowContext，触发处理器早返回路径</summary>
     private sealed class FakeContext : IChatContext
