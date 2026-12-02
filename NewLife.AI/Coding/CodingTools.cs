@@ -18,6 +18,9 @@ public class CodingTools(String? workspacePath = null)
     /// <summary>命令执行超时上限（毫秒）。10 分钟，RunCommandAsync 与 GetErrorsAsync 共用（A-20）</summary>
     private const Int32 MaxCommandTimeoutMs = 600_000;
 
+    /// <summary>内容搜索跳过目录。统一以 / 分隔，兼容 Windows 与 Linux/macOS</summary>
+    private static readonly String[] _skipDirs = ["/obj/", "/bin/", "/node_modules/", "/.git/", "/dist/", "/out/", "/TestResults/"];
+
     #region 属性
     /// <summary>工作区根路径。设置后所有文件操作限制在此范围内；为 null 时不限制</summary>
     public String? WorkspacePath { get; set; } = workspacePath;
@@ -61,28 +64,36 @@ public class CodingTools(String? workspacePath = null)
             if (to < from) return Task.FromResult($"Error: 起始行 {from} 大于结束行 {to}");
 
             var sb = Pool.StringBuilder.Get();
-            var totalLines = 0;
-            var appended = 0;
-            foreach (var line in File.ReadLines(fullPath))
+            try
             {
-                totalLines++;
-                if (totalLines < from) continue;
-                if (totalLines > to) break;
+                var totalLines = 0;
+                var appended = 0;
+                foreach (var line in File.ReadLines(fullPath))
+                {
+                    totalLines++;
+                    if (totalLines < from) continue;
+                    if (totalLines > to) break;
 
-                sb.AppendLine($"{totalLines,6}: {line}");
-                appended++;
+                    sb.AppendLine($"{totalLines,6}: {line}");
+                    appended++;
+                }
+
+                if (appended == 0)
+                    return Task.FromResult($"Error: 起始行 {from} 超出文件总行数 {totalLines}");
+
+                // 修正 header（先插入行数信息再输出，避免大文件前缀信息缺失）
+                var header = $"// {path} (lines {from}-{Math.Min(to, totalLines)} of {totalLines})\n";
+                var body = sb.ToString();
+                if (to < totalLines)
+                    body += $"// ... ({totalLines - to} more lines omitted)";
+
+                return Task.FromResult(header + body);
             }
-
-            if (appended == 0)
-                return Task.FromResult($"Error: 起始行 {from} 超出文件总行数 {totalLines}");
-
-            // 修正 header（先插入行数信息再输出，避免大文件前缀信息缺失）
-            var header = $"// {path} (lines {from}-{Math.Min(to, totalLines)} of {totalLines})\n";
-            var body = sb.Return(true);
-            if (to < totalLines)
-                body += $"// ... ({totalLines - to} more lines omitted)";
-
-            return Task.FromResult(header + body);
+            finally
+            {
+                // 提前返回与异常路径都必须归还池化实例
+                sb.Return(true);
+            }
         }
         catch (Exception ex)
         {
@@ -104,10 +115,12 @@ public class CodingTools(String? workspacePath = null)
         var fullPath = ResolvePath(path);
         if (fullPath == null)
         {
-            // 工作区外路径，尝试审批
-            var approved = await TryApproveAsync("write_file", path);
+            // 工作区外路径：相对路径必须以工作区为基准解析，避免审批一个路径、实际写到进程当前目录
+            fullPath = ResolveOutsidePath(path);
+            if (fullPath == null) return "Error: 路径无效";
+
+            var approved = await TryApproveAsync("write_file", $"{path} -> {fullPath}");
             if (!approved) return "Error: 路径超出工作区范围，审批未通过";
-            fullPath = Path.GetFullPath(path);
         }
 
         try
@@ -317,26 +330,25 @@ public class CodingTools(String? workspacePath = null)
             // A-21：AllDirectories 遇无权限子目录整体抛异常，改为递归遍历跳过无权限目录
             var files = EnumerateFilesSafe(searchRoot, filePattern);
 
-            // 跳过常见非文本目录
-            var skipDirs = new[] { "\\obj\\", "\\bin\\", "\\node_modules\\", "\\.git\\", "\\dist\\", "\\out\\", "\\TestResults\\" };
-
             foreach (var file in files)
             {
-                if (skipDirs.Any(d => file.Contains(d))) continue;
+                if (IsSkippedPath(file)) continue;
                 if (results.Count >= max) { cancelled = true; break; }
 
                 try
                 {
-                    var lines = File.ReadAllLines(file);
-                    for (var i = 0; i < lines.Length; i++)
+                    // 流式读取：命中上限或文件很大时无需把整份文件读入内存
+                    var lineNo = 0;
+                    foreach (var line in File.ReadLines(file))
                     {
+                        lineNo++;
                         if (results.Count >= max) { cancelled = true; break; }
-                        if (regex.IsMatch(lines[i]))
+                        if (regex.IsMatch(line))
                         {
                             var relativePath = WorkspacePath != null && file.StartsWith(WorkspacePath, StringComparison.OrdinalIgnoreCase)
                                 ? file[(WorkspacePath.Length + 1)..]
                                 : file;
-                            results.Add($"{relativePath}:{i + 1}: {lines[i].Trim()}");
+                            results.Add($"{relativePath}:{lineNo}: {line.Trim()}");
                         }
                     }
                 }
@@ -384,12 +396,19 @@ public class CodingTools(String? workspacePath = null)
         if (String.IsNullOrWhiteSpace(command))
             return "Error: 命令不能为空";
 
-        var workingDir = String.IsNullOrEmpty(workDir) ? WorkspacePath : ResolvePath(workDir);
+        var requestedWorkDir = workDir;
+        var workingDir = String.IsNullOrEmpty(requestedWorkDir)
+            ? WorkspacePath ?? Environment.CurrentDirectory
+            : ResolvePath(requestedWorkDir);
         if (workingDir == null)
         {
-            var approved = await TryApproveAsync("run_command", $"{command} (workDir: {workDir})");
+            // 工作区外路径：相对路径以工作区为基准解析，审批信息同时给出原始路径与目标路径
+            var targetPath = ResolveOutsidePath(requestedWorkDir);
+            if (targetPath == null) return "Error: 工作目录无效";
+
+            var approved = await TryApproveAsync("run_command", $"{command} (workDir: {requestedWorkDir} -> {targetPath})");
             if (!approved) return "Error: 工作目录超出工作区范围，审批未通过";
-            workingDir = String.IsNullOrEmpty(workDir) ? Environment.CurrentDirectory : Path.GetFullPath(workDir);
+            workingDir = targetPath;
         }
 
         var timeoutMs = (timeout ?? 120) * 1000;
@@ -615,6 +634,19 @@ public class CodingTools(String? workspacePath = null)
         }
     }
 
+    /// <summary>判断文件是否位于构建产物或依赖目录。路径统一为 / 分隔后按忽略大小写匹配，兼容 Windows 与 Linux/macOS</summary>
+    /// <param name="file">文件完整路径</param>
+    /// <returns>应跳过时返回 true</returns>
+    internal static Boolean IsSkippedPath(String file)
+    {
+        var normalized = file.Replace('\\', '/');
+        foreach (var dir in _skipDirs)
+        {
+            if (normalized.IndexOf(dir, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        }
+        return false;
+    }
+
     /// <summary>解析并验证路径。在工作区内返回全路径，超出范围返回 null</summary>
     /// <param name="path">待解析路径，可为 null（null/空白时返回工作区根）</param>
     private String? ResolvePath(String? path)
@@ -641,6 +673,27 @@ public class CodingTools(String? workspacePath = null)
                 || normalizedPath.StartsWith(normalizedWorkspace + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                 ? fullPath
                 : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>解析工作区外路径。相对路径以工作区为基准，避免按进程当前目录解析导致审批路径与实际路径不一致</summary>
+    /// <param name="path">原始路径</param>
+    /// <returns>全路径；空白或无效路径返回 null</returns>
+    private String? ResolveOutsidePath(String? path)
+    {
+        if (String.IsNullOrWhiteSpace(path)) return null;
+
+        try
+        {
+            // 相对路径：先与工作区根组合，保持与 ResolvePath 一致的语义
+            if (!Path.IsPathRooted(path) && !String.IsNullOrEmpty(WorkspacePath))
+                path = Path.Combine(WorkspacePath, path);
+
+            return Path.GetFullPath(path);
         }
         catch
         {

@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Coding;
+using NewLife.AI.Tools;
 using Xunit;
 
 namespace XUnitTest.Coding;
@@ -173,6 +176,34 @@ public class TestClass
         Assert.Contains("超出工作区", result);
     }
 
+    [Fact]
+    [DisplayName("write_file—工作区外相对路径按工作区基准解析并审批")]
+    public async Task WriteFile_OutsideWorkspace_RelativePath_UsesWorkspaceBase()
+    {
+        var outsideName = $"{Path.GetFileName(_tempDir)}_outside_{Guid.NewGuid():N}";
+        var parent = Path.GetDirectoryName(_tempDir.TrimEnd(Path.DirectorySeparatorChar))!;
+        var outsideDir = Path.Combine(parent, outsideName);
+        var relativePath = Path.Combine("..", outsideName, "approved.txt");
+
+        var provider = new RecordingApprovalProvider();
+        _tools.ApprovalProvider = provider;
+        try
+        {
+            var result = await _tools.WriteFileAsync(relativePath, "approved-content");
+
+            var expected = Path.Combine(outsideDir, "approved.txt");
+            Assert.True(File.Exists(expected), $"预期写入 {expected}，实际结果：{result}");
+            Assert.Equal("approved-content", File.ReadAllText(expected));
+            Assert.Single(provider.Calls);
+            Assert.Contains(relativePath, provider.Calls[0].Details);
+            Assert.Contains(expected, provider.Calls[0].Details);
+        }
+        finally
+        {
+            if (Directory.Exists(outsideDir)) Directory.Delete(outsideDir, true);
+        }
+    }
+
     #endregion
 
     #region list_dir
@@ -247,6 +278,67 @@ public class TestClass
         Assert.Contains("找到 1 条匹配", result);
     }
 
+    [Fact]
+    [DisplayName("grep_search—跳过目录识别兼容 Unix 分隔符")]
+    public void IsSkippedPath_UnixSeparators()
+    {
+        Assert.True(CodingTools.IsSkippedPath("/repo/node_modules/pkg/a.cs"));
+        Assert.True(CodingTools.IsSkippedPath("/repo/obj/Debug/a.cs"));
+        Assert.True(CodingTools.IsSkippedPath("/repo/.git/objects/a.cs"));
+        Assert.False(CodingTools.IsSkippedPath("/repo/src/a.cs"));
+    }
+
+    [Fact]
+    [DisplayName("grep_search—跳过 node_modules/obj/bin 等目录")]
+    public async Task GrepSearch_SkipsBuildAndDependencyDirs()
+    {
+        var marker = "SKIP_MARKER_" + Guid.NewGuid().ToString("N");
+        var skipDirs = new[] { "node_modules/pkg", "obj/Debug", "bin/Release", ".git/objects", "dist", "out", "TestResults" };
+        foreach (var dir in skipDirs)
+        {
+            var path = Path.Combine(_tempDir, dir.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(path);
+            File.WriteAllText(Path.Combine(path, "skip.cs"), marker);
+        }
+        File.WriteAllText(Path.Combine(_tempDir, "keep.cs"), marker);
+
+        var result = await _tools.GrepSearchAsync(marker);
+
+        Assert.Contains("keep.cs", result);
+        Assert.DoesNotContain("skip.cs", result);
+    }
+
+    #endregion
+
+    #region run_command
+
+    [Fact]
+    [DisplayName("run_command—工作区外相对目录审批信息包含原始路径")]
+    public async Task RunCommand_OutsideWorkspace_ApprovalDetailsIncludePath()
+    {
+        var outsideName = $"{Path.GetFileName(_tempDir)}_cmd_{Guid.NewGuid():N}";
+        var parent = Path.GetDirectoryName(_tempDir.TrimEnd(Path.DirectorySeparatorChar))!;
+        var outsideDir = Path.Combine(parent, outsideName);
+        Directory.CreateDirectory(outsideDir);
+
+        var relativePath = Path.Combine("..", outsideName);
+        var provider = new RecordingApprovalProvider();
+        _tools.ApprovalProvider = provider;
+        try
+        {
+            var result = await _tools.RunCommandAsync("echo ok", relativePath, timeout: 30);
+
+            Assert.Single(provider.Calls);
+            Assert.Contains(relativePath, provider.Calls[0].Details);
+            Assert.Contains(outsideDir, provider.Calls[0].Details);
+            Assert.Contains("exit code: 0", result);
+        }
+        finally
+        {
+            if (Directory.Exists(outsideDir)) Directory.Delete(outsideDir, true);
+        }
+    }
+
     #endregion
 
     #region ask_user
@@ -281,4 +373,15 @@ public class TestClass
     }
 
     #endregion
+
+    private sealed class RecordingApprovalProvider : IToolApprovalProvider
+    {
+        public List<(String ToolName, String? Details)> Calls { get; } = [];
+
+        public Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+        {
+            Calls.Add((toolName, argumentsJson));
+            return Task.FromResult(ToolApprovalResult.Allow);
+        }
+    }
 }
