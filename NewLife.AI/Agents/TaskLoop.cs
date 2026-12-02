@@ -204,7 +204,10 @@ public class TaskStep
 /// </example>
 public class TaskLoop
 {
-    private readonly Func<IList<ChatMessage>, CancellationToken, Task<IChatResponse>> _runAgent;
+    private readonly Func<IList<ChatMessage>, CancellationToken, Task<IChatResponse>>? _runAgent;
+    private readonly IChatClient? _client;
+    private readonly IToolSetting? _toolSetting;
+    private readonly IToolProvider[] _providers;
 
     /// <summary>任务循环选项</summary>
     public TaskLoopOptions Options { get; set; } = new();
@@ -217,28 +220,18 @@ public class TaskLoop
     public TaskLoop(Func<IList<ChatMessage>, CancellationToken, Task<IChatResponse>> runAgent)
     {
         _runAgent = runAgent ?? throw new ArgumentNullException(nameof(runAgent));
+        _providers = [];
     }
 
-    /// <summary>使用底层对话客户端和工具提供者构造任务循环。每轮内部走 <see cref="ToolChatClient"/> 工具循环</summary>
+    /// <summary>使用底层对话客户端和工具提供者构造任务循环。每次 RunAsync 复用同一个 <see cref="ToolChatClient"/>，保留熔断状态，且不释放调用方传入的客户端</summary>
     /// <param name="client">底层对话客户端</param>
     /// <param name="toolSetting">工具循环配置</param>
     /// <param name="providers">工具提供者</param>
     public TaskLoop(IChatClient client, IToolSetting? toolSetting = null, params IToolProvider[] providers)
     {
-        if (client == null) throw new ArgumentNullException(nameof(client));
-
-        _runAgent = async (messages, cancellationToken) =>
-        {
-            using var toolClient = new ToolChatClient(client, providers)
-            {
-                ToolSetting = toolSetting,
-                ApprovalProvider = ApprovalProvider,
-                DeferApprovals = Options.DeferApprovals,
-                PendingApprovals = Options.PendingApprovals,
-                ApprovalResponses = Options.ApprovalResponses,
-            };
-            return await toolClient.GetResponseAsync(ChatRequest.Create(messages, Options.ChatOptions), cancellationToken).ConfigureAwait(false);
-        };
+        _client = client ?? throw new ArgumentNullException(nameof(client));
+        _toolSetting = toolSetting;
+        _providers = providers ?? [];
     }
 
     /// <summary>运行任务循环，流式返回每一轮的快照</summary>
@@ -255,6 +248,26 @@ public class TaskLoop
     {
         if (goal == null) throw new ArgumentNullException(nameof(goal));
         if (evaluator == null) throw new ArgumentNullException(nameof(evaluator));
+
+        // 每次 RunAsync 复用一个工具包装器：熔断器与工具链状态跨外层轮次保留；
+        // LeaveOpen 保证只借用调用方客户端，不把它的释放权交给包装器
+        using ToolChatClient? toolClient = _client == null ? null : new ToolChatClient(_client, _providers)
+        {
+            ToolSetting = _toolSetting,
+            LeaveOpen = true,
+        };
+
+        Task<IChatResponse> RunAgentAsync(IList<ChatMessage> messages, CancellationToken token)
+        {
+            if (toolClient == null) return _runAgent!(messages, token);
+
+            // 审批状态可能由宿主在两轮之间更新，每次调用前刷新
+            toolClient.ApprovalProvider = ApprovalProvider;
+            toolClient.DeferApprovals = Options.DeferApprovals;
+            toolClient.PendingApprovals = Options.PendingApprovals;
+            toolClient.ApprovalResponses = Options.ApprovalResponses;
+            return toolClient.GetResponseAsync(ChatRequest.Create(messages, Options.ChatOptions), token);
+        }
 
         var messages = new List<ChatMessage>();
         if (!systemPrompt.IsNullOrEmpty())
@@ -390,7 +403,7 @@ public class TaskLoop
             }
             async Task<(TaskStep Step, Boolean Stop)> RunIterationAsync(Int32 current)
             {
-                var response = await _runAgent(messages, cancellationToken).ConfigureAwait(false);
+                var response = await RunAgentAsync(messages, cancellationToken).ConfigureAwait(false);
                 var output = response?.Text;
                 var toolRun = (response as ChatResponse)?.ToolRun;
                 if (toolRun != null)

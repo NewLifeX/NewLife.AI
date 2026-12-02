@@ -15,6 +15,9 @@ public abstract class DelegatingChatClient : IChatClient
     /// <summary>内层客户端。所有方法的默认转发目标</summary>
     protected IChatClient InnerClient { get; }
 
+    /// <summary>是否保留内层客户端。为 true 时 <see cref="Dispose()"/> 不释放 <see cref="InnerClient"/>，适用于只借用调用方客户端的包装器</summary>
+    public Boolean LeaveOpen { get; set; }
+
     #endregion
 
     #region 构造
@@ -62,7 +65,7 @@ public abstract class DelegatingChatClient : IChatClient
     /// <param name="disposing">是否释放托管资源</param>
     protected virtual void Dispose(Boolean disposing)
     {
-        if (disposing) InnerClient?.Dispose();
+        if (disposing && !LeaveOpen) InnerClient?.Dispose();
     }
 
     /// <summary>释放资源</summary>

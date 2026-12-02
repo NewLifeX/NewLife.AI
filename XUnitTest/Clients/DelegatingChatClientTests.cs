@@ -113,4 +113,16 @@ public class DelegatingChatClientTests
 
         Assert.True(inner.Disposed);
     }
+
+    [Fact]
+    [DisplayName("Dispose—LeaveOpen 时保留内层客户端")]
+    public void Dispose_LeaveOpen_KeepsInner()
+    {
+        var inner = new FakeInnerClient();
+        var delegating = new PassThroughDelegatingClient(inner) { LeaveOpen = true };
+
+        delegating.Dispose();
+
+        Assert.False(inner.Disposed);
+    }
 }

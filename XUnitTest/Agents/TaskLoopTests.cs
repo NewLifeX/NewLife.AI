@@ -63,6 +63,33 @@ public class TaskLoopTests
     }
 
     [Fact]
+    [DisplayName("任务循环：不释放调用方传入的客户端")]
+    public async Task InnerClient_NotDisposedAcrossRounds()
+    {
+        var client = new DisposeTrackingClient();
+        var loop = new TaskLoop(client, null)
+        {
+            Options = new TaskLoopOptions { MaxIterations = 3, MaxConsecutiveNoProgress = 0 },
+        };
+
+        var evaluator = new DelegateTaskEvaluator((context, cancellationToken) =>
+        {
+            var result = context.Iteration >= 2
+                ? TaskEvaluation.Done("ok")
+                : TaskEvaluation.Continue("again");
+            return new ValueTask<TaskEvaluation>(result);
+        });
+
+        var steps = new List<TaskStep>();
+        await foreach (var step in loop.RunAsync("goal", null, evaluator))
+            steps.Add(step);
+
+        Assert.Equal(2, steps.Count);
+        Assert.Equal(TaskLoopStopReason.Completed, steps[^1].StopReason);
+        Assert.Equal(0, client.DisposeCount);
+    }
+
+    [Fact]
     [DisplayName("任务循环：达到最大轮数时在最后一轮标记 MaxIterations")]
     public async Task MaxIterations_StopsOnLastStep()
     {
@@ -271,5 +298,18 @@ public class TaskLoopTests
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
+    }
+
+    private sealed class DisposeTrackingClient : IChatClient
+    {
+        public Int32 DisposeCount { get; private set; }
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult<IChatResponse>(Final("round"));
+
+        public IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public void Dispose() => DisposeCount++;
     }
 }
