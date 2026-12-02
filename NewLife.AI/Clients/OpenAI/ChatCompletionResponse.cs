@@ -12,7 +12,7 @@ namespace NewLife.AI.Clients.OpenAI;
 /// <item>流式块 object 为 chat.completion.chunk，使用 delta 而非 message</item>
 /// </list>
 /// </remarks>
-public class ChatCompletionResponse : IChatResponse
+public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
 {
     #region 属性
     /// <summary>响应编号</summary>
@@ -33,6 +33,9 @@ public class ChatCompletionResponse : IChatResponse
     /// <summary>服务等级。响应实际使用的 service_tier</summary>
     public String? ServiceTier { get; set; }
 
+    /// <summary>顶层会话标题。Anthropic Messages / Responses 协议使用；Chat Completions 协议位于 message.title / delta.title</summary>
+    public String? Title { get; set; }
+
     /// <summary>回复选择列表</summary>
     public IList<CompletionChoice>? Choices { get; set; }
 
@@ -41,6 +44,10 @@ public class ChatCompletionResponse : IChatResponse
     #endregion
 
     #region IChatResponse 适配
+    /// <summary>会话标题适配。优先顶层 Title，其次首个选择的 message.title / delta.title（Chat Completions 协议）</summary>
+    [IgnoreDataMember]
+    String? ITitledChatResponse.Title => Title ?? Choices?.FirstOrDefault()?.Message?.Title ?? Choices?.FirstOrDefault()?.Delta?.Title;
+
     /// <summary>创建时间戳。从 Unix 秒适配为 DateTimeOffset</summary>
     [IgnoreDataMember]
     DateTimeOffset IChatResponse.Created
@@ -153,6 +160,7 @@ public class ChatCompletionResponse : IChatResponse
             Model = Model,
             SystemFingerprint = SystemFingerprint,
             ServiceTier = ServiceTier,
+            Title = ((ITitledChatResponse)this).Title,
         };
 
         if (Choices != null)

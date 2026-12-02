@@ -31,3 +31,11 @@ public interface IChatResponse
     /// <summary>获取回复文本</summary>
     String? Text { get; }
 }
+
+/// <summary>带会话标题的对话响应。服务商在回答末尾顺带生成标题时实现此可选接口，避免给 <see cref="IChatResponse"/> 增加成员而破坏既有实现方</summary>
+/// <remarks>当前由 DeepSeek Chat Completions 的 <c>message.title</c> / <c>delta.title</c> 支持；标题不额外计费，建议仅在会话首轮请求</remarks>
+public interface ITitledChatResponse
+{
+    /// <summary>会话标题。未生成时为 null</summary>
+    String? Title { get; }
+}

@@ -5,7 +5,7 @@ using NewLife.AI.Tools;
 namespace NewLife.AI.Models;
 
 /// <summary>对话完成响应。内部统一模型，由各协议专用响应类（ChatCompletionResponse / AnthropicResponse / GeminiResponse）转换后输出</summary>
-public class ChatResponse : IChatResponse
+public class ChatResponse : IChatResponse, ITitledChatResponse
 {
     #region 属性
     /// <summary>响应编号</summary>
@@ -19,6 +19,9 @@ public class ChatResponse : IChatResponse
 
     /// <summary>模型编码</summary>
     public String? Model { get; set; }
+
+    /// <summary>会话标题。服务商在回答末尾顺带生成的标题（如 DeepSeek title），未生成时为 null</summary>
+    public String? Title { get; set; }
 
     /// <summary>服务端指纹。OpenAI 返回的后端配置标识，可用于排查模型行为漂移</summary>
     public String? SystemFingerprint { get; set; }
@@ -98,6 +101,7 @@ public class ChatResponse : IChatResponse
             Object = response.Object,
             Created = response.Created,
             Model = response.Model,
+            Title = (response as ITitledChatResponse)?.Title,
             Messages = response.Messages,
             Usage = response.Usage,
         };

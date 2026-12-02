@@ -79,6 +79,10 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
             dic.Remove("parallel_tool_calls");
         }
 
+        // 会话标题：上层仅在本会话首轮请求设置 EnableTitle；标题随回答顺带生成，不额外计费
+        if (request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
+            dic["title"] = new Dictionary<String, Object> { ["enabled"] = true };
+
         return dic;
     }
     #endregion

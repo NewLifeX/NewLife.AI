@@ -269,6 +269,10 @@ public class ChatOptions : IExtend
     /// <summary>联网搜索选项。OpenAI Chat Completions 的 web_search_options 参数</summary>
     public Object? WebSearchOptions { get; set; }
 
+    /// <summary>请求服务商在响应中附带会话标题的扩展键。值为 true 时，支持该能力的服务商（当前为 DeepSeek Chat Completions）在回答末尾顺带返回标题</summary>
+    /// <remarks>标题不额外计费；建议仅在会话首轮开启，拿到标题后清除该键，避免工具循环重复请求</remarks>
+    public const String EnableTitleKey = "EnableTitle";
+
     /// <summary>扩展数据。用于在中间件管道中传递非结构化的自定义上下文</summary>
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();
 

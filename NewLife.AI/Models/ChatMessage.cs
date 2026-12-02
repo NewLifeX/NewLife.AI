@@ -30,6 +30,9 @@ public class ChatMessage : IExtend
     /// <summary>拒答内容。OpenAI 结构化输出安全拒答时返回 refusal 字段</summary>
     public String? Refusal { get; set; }
 
+    /// <summary>会话标题。服务商在回答末尾顺带生成的会话标题（如 DeepSeek title），仅响应 message/delta 携带，请求消息不会发送</summary>
+    public String? Title { get; set; }
+
     /// <summary>内容注解。OpenAI 联网搜索等场景返回的 URL 引用等元数据</summary>
     public IList<Object>? Annotations { get; set; }
 
