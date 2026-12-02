@@ -466,6 +466,7 @@ public class ChatApplicationService
         entity.ContextRounds = settings.ContextRounds;
         entity.Nickname = settings.Nickname;
         entity.UserBackground = settings.UserBackground;
+        entity.City = settings.City;
         entity.ResponseStyle = settings.ResponseStyle;
         entity.SystemPrompt = settings.SystemPrompt;
         entity.AllowTraining = settings.AllowTraining;
@@ -695,6 +696,7 @@ public class ChatApplicationService
             EnableLearning = entity.EnableLearning,
             ContentWidth = entity.ContentWidth,
             ThinkingLayout = entity.ThinkingLayout,
+            City = entity.City,
         };
 
     /// <summary>归一化界面语言代码，兼容旧值 zh/en 与非标准区域，未识别时回退简体中文</summary>

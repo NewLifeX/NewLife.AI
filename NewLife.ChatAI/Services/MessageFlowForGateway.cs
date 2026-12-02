@@ -173,6 +173,7 @@ public class MessageFlowForGateway : MessageFlow
             Conversation = new Conversation { Id = conversationId, Enable = true },
             // 标记来源为 Gateway；是否持久化由领域模式（EnableGatewayDomainMode）配置决定
             Source = ChatFlowSource.Gateway,
+            Environment = new ChatEnvironment { Platform = "API" },
             ThinkingMode = request?.EnableThinking switch
             {
                 true => ThinkingMode.Think,

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -114,9 +115,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="newContent">编辑后的内容</param>
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="environment">本轮环境信息（时区/位置/客户端 IP），可为 null</param>
     /// <returns>SSE 事件流</returns>
-    public virtual IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, Int32 userId, CancellationToken cancellationToken)
-        => EditAndResendStreamAsync(messageId, newContent, null, userId, cancellationToken);
+    public virtual IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, Int32 userId, CancellationToken cancellationToken, ChatEnvironment? environment = null)
+        => EditAndResendStreamAsync(messageId, newContent, null, userId, cancellationToken, environment);
 
     /// <summary>编辑用户消息并流式重新发送。依次：更新消息内容 → 删除后续所有消息 → 构建上下文 → 委托管道生成</summary>
     /// <param name="messageId">用户消息编号</param>
@@ -125,7 +127,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>SSE 事件流</returns>
-    public virtual async IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    public virtual async IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken, ChatEnvironment? environment = null)
     {
         // Step 1: 验证参数与准备
         var flow = CreateFlowContext(messageId, "user", null, null, userId);
@@ -136,6 +138,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield return ChatStreamEvent.ErrorEvent(flow.Error.Code, flow.Error.Message);
             yield break;
         }
+
+        ApplyClientEnvironment(flow, environment);
 
         // 更新消息内容与附件
         var userMessage = flow.UserMessage!;
@@ -237,6 +241,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield return ChatStreamEvent.ErrorEvent(flow.Error.Code, flow.Error.Message);
             yield break;
         }
+
+        ApplyClientEnvironment(flow, new ChatEnvironment
+        {
+            TimeZoneId = request.ClientTimeZone,
+            Location = request.ClientLocation,
+            ClientIp = request.ClientIp,
+        });
 
         // 更新会话绑定的模型（首次发消息或 model_id=0 自动选模型时持久化实际使用的模型）
         var model = flow.ModelConfig;
@@ -430,6 +441,24 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     #region 步骤方法
 
+    /// <summary>当前消息流平台标识。Web 入口默认 Web，网关/渠道/定时任务由派生类覆盖</summary>
+    protected virtual String PlatformName => "Web";
+
+    /// <summary>把客户端环境写入本轮上下文。入口有请求参数时传入，构建上下文时再以 null 调用一次以补齐语言/位置</summary>
+    /// <param name="flow">流程上下文</param>
+    /// <param name="environment">客户端环境；null 表示仅按已有信息补齐</param>
+    protected virtual void ApplyClientEnvironment(MessageFlowContext flow, ChatEnvironment? environment)
+    {
+        if (environment == null) return;
+
+        flow.Environment = flow.Environment with
+        {
+            TimeZoneId = environment.TimeZoneId.IsNullOrEmpty() ? flow.Environment.TimeZoneId : environment.TimeZoneId,
+            Location = environment.Location.IsNullOrEmpty() ? flow.Environment.Location : environment.Location,
+            ClientIp = environment.ClientIp.IsNullOrEmpty() ? flow.Environment.ClientIp : environment.ClientIp,
+        };
+    }
+
     /// <summary>初始化流程上下文。按消息编号或会话编号查找实体、验证角色、解析模型，组装 <see cref="MessageFlowContext"/></summary>
     /// <remarks>
     /// 三种调用模式：
@@ -533,6 +562,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         //// Options.Items 与 context.Items 共享同一引用，后续对 context.Items 的写入无需再复制
         //flow.Options.Items = flow.Items;
 
+        flow.Environment = new ChatEnvironment { Platform = PlatformName };
+
         return flow;
     }
 
@@ -545,7 +576,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     {
         using var span = tracer?.NewSpan("ai:BuildContext");
 
-        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, flow.HistoryMessages, currentContent);
+        ApplyClientEnvironment(flow, null);
+        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, flow.HistoryMessages, currentContent, flow.Environment);
         flow.ContextMessages = contextMessages;
         DefaultSpan.Current?.AppendTag(contextMessages.Join("\n"));
 
@@ -574,7 +606,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         // 历史已由 LoadHistoryMessages 按块对齐裁剪，这里不再二次按条数裁剪：
         // 二次裁剪会逐条改变请求开头，与窗口对齐策略冲突，反而使这一轮的缓存前缀全部失效
-        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, beforeMessages);
+        ApplyClientEnvironment(flow, null);
+        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, beforeMessages, null, flow.Environment);
         flow.ContextMessages = contextMessages;
         DefaultSpan.Current?.AppendTag(contextMessages.Join("\n"));
 
@@ -586,14 +619,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="modelConfig">模型配置（可选，用于注入模型级系统提示词）</param>
     /// <param name="history">已按时间升序排列的历史消息列表</param>
     /// <param name="currentContent">当前用户消息内容（有值且历史超过 4 条时追加优先级提示）</param>
+    /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>OpenAI ChatMessage 格式的消息列表</returns>
-    protected virtual IList<AiChatMessage> BuildContextMessages(Int32 userId, ModelConfig? modelConfig, IList<DbChatMessage> history, String? currentContent = null)
+    protected virtual IList<AiChatMessage> BuildContextMessages(Int32 userId, ModelConfig? modelConfig, IList<DbChatMessage> history, String? currentContent = null, ChatEnvironment? environment = null)
     {
         var messages = new List<AiChatMessage>();
 
         // 注入系统提示词
         var userHistoryCount = history.Count(e => e.Role == "user");
-        var systemMsg = BuildSystemMessage(userId, modelConfig, userHistoryCount, tracer);
+        var systemMsg = BuildSystemMessage(userId, modelConfig, userHistoryCount, tracer, environment);
         if (systemMsg != null) messages.Add(systemMsg);
 
         foreach (var msg in history)
@@ -2074,16 +2108,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <see cref="GatewayService"/> 与 <see cref="MessageFlow"/> 均调用此方法，避免逻辑重复。</remarks>
     /// <param name="userId">当前用户编号</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。保留参数以兼容既有调用；多轮提示段恒注入，保证同一会话每轮 system 完全一致以命中前缀缓存</param>
     /// <param name="tracer">追踪器（可选）</param>
+    /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
-    public static AiChatMessage? BuildSystemMessage(Int32 userId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
+    public static AiChatMessage? BuildSystemMessage(Int32 userId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, ChatEnvironment? environment = null)
     {
         using var span = tracer?.NewSpan("ai:BuildSystemMessage", new { userId, model?.Name, userHistoryCount });
         var parts = new List<String>();
 
-        // 0. 当前日期（置首，确保 AI 在处理"今天"/"2号那天"等模糊表达时有明确锚点）
-        AddDateAnchor(parts);
+        // 0. 环境锚点（置首，确保 AI 在处理"今天"/"2号那天"/"在哪"等表达时有明确锚点）
+        AddEnvironmentAnchor(parts, environment, userId, true);
 
         // 1. 当前用户基础信息（基类只拼 DisplayName/Name/Roles，不查部门——派生类按需增强）
         AddUserBasicInfo(parts, userId);
@@ -2110,16 +2145,19 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <remarks>项目密钥由用户在项目内创建，代表项目接入而非个人使用；注入项目级指令 + 时间 + 模型级指令。AppKey.SystemPrompt（业务层）由调用方在合并时置首</remarks>
     /// <param name="projectId">项目编号。0 或不传时跳过项目级信息读取</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。保留参数以兼容既有调用；多轮提示段恒注入，保证同一会话每轮 system 完全一致以命中前缀缓存</param>
     /// <param name="tracer">追踪器（可选）</param>
+    /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
-    public static AiChatMessage? BuildSystemMessageForProject(Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null)
+    public static AiChatMessage? BuildSystemMessageForProject(Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, ChatEnvironment? environment = null)
     {
         using var span = tracer?.NewSpan("ai:BuildSystemMessageForProject", new { projectId, model?.Name, userHistoryCount });
         var parts = new List<String>();
 
-        // 0. 当前日期（降精度到日期级，保证 system prompt 前缀稳定以命中 Prompt Cache）
-        AddDateAnchor(parts);
+        // 0. 环境锚点（项目接入不含用户位置，平台固定为 API）
+        environment ??= new ChatEnvironment();
+        if (environment.Platform.IsNullOrEmpty()) environment = environment with { Platform = "API" };
+        AddEnvironmentAnchor(parts, environment, 0, false);
 
         // 1. 项目级系统提示词（StarChat 独有；AgentProject 不在 ChatAI 实体，故用条件编译）
         // 项目级指令定义 AI 整体行为与角色，优先级仅次于 AppKey.SystemPrompt（业务层）
@@ -2149,18 +2187,21 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="userId">当前用户编号。项目密钥下可为 0（未匹配到用户）或由网关按 user 字段解析后的真实用户</param>
     /// <param name="projectId">项目编号。0 或未指定时跳过项目级信息读取</param>
     /// <param name="model">模型配置（可选）</param>
-    /// <param name="userHistoryCount">当前上下文中历史消息条数。大于 0 时注入多轮优先级提示，保证同一会话每轮 system 一致</param>
+    /// <param name="userHistoryCount">当前上下文中历史消息条数。保留参数以兼容既有调用；多轮提示段恒注入，保证同一会话每轮 system 完全一致以命中前缀缓存</param>
     /// <param name="tracer">追踪器（可选）</param>
     /// <param name="includeProject">是否注入项目级指令。网关按 AppKey.EnableProjectContext 传入</param>
     /// <param name="includeUser">是否注入用户信息与个性化。网关按 AppKey.EnableUserProfile 传入</param>
+    /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
-    public static AiChatMessage? BuildSystemMessageForGateway(Int32 userId, Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, Boolean includeProject = true, Boolean includeUser = true)
+    public static AiChatMessage? BuildSystemMessageForGateway(Int32 userId, Int32 projectId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, Boolean includeProject = true, Boolean includeUser = true, ChatEnvironment? environment = null)
     {
         using var span = tracer?.NewSpan("ai:BuildSystemMessageForGateway", new { userId, projectId, model?.Name, userHistoryCount });
         var parts = new List<String>();
 
-        // 0. 当前日期（降精度到日期级，保证 system prompt 前缀稳定以命中 Prompt Cache）
-        AddDateAnchor(parts);
+        // 0. 环境锚点（关闭用户上下文时不注入位置，平台默认 API）
+        environment ??= new ChatEnvironment();
+        if (environment.Platform.IsNullOrEmpty()) environment = environment with { Platform = "API" };
+        AddEnvironmentAnchor(parts, environment, includeUser ? userId : 0, includeUser);
 
         // 1. 项目级系统提示词（StarChat 独有；AgentProject 不在 ChatAI 实体，故用条件编译）
         if (includeProject) AddProjectInstruction(parts, projectId);
@@ -2190,11 +2231,120 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     #region 系统提示词公共段（BuildSystemMessage 三方法共用，消重后单一事实源）
 
-    /// <summary>添加日期锚点段（置首）。降精度到日期级：毫秒级时间戳每次请求都会变化，破坏 Prompt Cache 前缀命中与重生成上下文一致性；
-    /// 精确时刻由"当前时间"系统工具（BuiltinToolService.GetCurrentTime）按需调用</summary>
-    private static void AddDateAnchor(List<String> parts)
+    /// <summary>添加环境锚点段（置首）。一行给出日期、星期、时区、位置、平台与语言，减少模型查时间/位置的工具调用</summary>
+    /// <remarks>
+    /// <para>日期只到天：毫秒级时间戳每次请求都会变化，破坏 Prompt Cache 前缀命中与重生成上下文一致性；精确时刻由 get_current_time 工具按需调用。</para>
+    /// <para>星期使用当前 UI 语言，语言名使用该语言自身书写；位置为空时整段省略。</para>
+    /// </remarks>
+    /// <param name="parts">系统提示词片段列表</param>
+    /// <param name="environment">环境信息；为空时按服务器本地时区与当前 UI 文化生成</param>
+    /// <param name="userId">用户编号。大于 0 且位置为空时读取用户设置城市</param>
+    /// <param name="includeLocation">是否注入位置。项目/关闭用户上下文时传 false</param>
+    private static void AddEnvironmentAnchor(List<String> parts, ChatEnvironment? environment, Int32 userId, Boolean includeLocation)
     {
-        parts.Add($"当前日期：{DateTimeOffset.Now:yyyy-MM-dd}");
+        var env = environment ?? new ChatEnvironment();
+        var timeZone = ResolveTimeZone(env.TimeZoneId) ?? TimeZoneInfo.Local;
+        var now = TimeZoneInfo.ConvertTime(env.Now, timeZone);
+
+        // 开关关闭时退回旧的日期锚点，保持既有行为
+        if (!ChatSetting.Current.EnableEnvironmentAnchor)
+        {
+            parts.Add($"当前日期：{now:yyyy-MM-dd}");
+            return;
+        }
+
+        var weekday = CultureInfo.CurrentUICulture.DateTimeFormat.GetDayName(now.DayOfWeek);
+        var language = env.Language.IsNullOrEmpty()
+            ? LanguageHelper.GetNativeName(CultureInfo.CurrentUICulture.Name)
+            : env.Language.Trim();
+        var platform = env.Platform.IsNullOrEmpty() ? "Web" : env.Platform.Trim();
+
+        var sb = Pool.StringBuilder.Get();
+        sb.Append("[环境] ");
+        sb.Append(now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        sb.Append(' ');
+        sb.Append(weekday);
+        sb.Append(" | ");
+        sb.Append(FormatTimeZone(timeZone, now));
+
+        if (includeLocation)
+        {
+            var location = env.Location;
+            if (location.IsNullOrEmpty() && userId > 0)
+                location = UserSetting.FindByUserId(userId)?.City;
+
+            location = SanitizeLocation(location);
+            if (!location.IsNullOrEmpty())
+            {
+                sb.Append(" | ");
+                sb.Append(location);
+            }
+        }
+
+        sb.Append(" | ");
+        sb.Append(platform);
+        sb.Append(" | ");
+        sb.Append(language);
+
+        parts.Add(sb.Return(true));
+    }
+
+    /// <summary>解析客户端时区。支持 IANA 与 Windows 标识，失败返回 null 由调用方回退服务器本地时区</summary>
+    /// <param name="id">时区标识</param>
+    /// <returns>时区信息；无法解析时返回 null</returns>
+    private static TimeZoneInfo? ResolveTimeZone(String? id)
+    {
+        if (id.IsNullOrWhiteSpace()) return null;
+
+        var key = id.Trim();
+        try { return TimeZoneInfo.FindSystemTimeZoneById(key); } catch { }
+
+        try
+        {
+            if (TimeZoneInfo.TryConvertIanaIdToWindowsId(key, out var windowsId) && !windowsId.IsNullOrEmpty())
+                return TimeZoneInfo.FindSystemTimeZoneById(windowsId);
+        }
+        catch { }
+
+        try
+        {
+            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(key, out var ianaId) && !ianaId.IsNullOrEmpty())
+                return TimeZoneInfo.FindSystemTimeZoneById(ianaId);
+        }
+        catch { }
+
+        return null;
+    }
+
+    /// <summary>格式化时区显示。优先使用 IANA 名，并附当前 UTC 偏移</summary>
+    /// <param name="timeZone">时区</param>
+    /// <param name="now">当前时刻</param>
+    /// <returns>时区显示文本，如 Asia/Shanghai (UTC+08:00)</returns>
+    private static String FormatTimeZone(TimeZoneInfo timeZone, DateTimeOffset now)
+    {
+        var id = timeZone.Id;
+        try
+        {
+            if (TimeZoneInfo.TryConvertWindowsIdToIanaId(id, out var iana) && !iana.IsNullOrEmpty()) id = iana;
+        }
+        catch { }
+
+        var offset = timeZone.GetUtcOffset(now);
+        var sign = offset < TimeSpan.Zero ? "-" : "+";
+        var abs = offset < TimeSpan.Zero ? offset.Negate() : offset;
+        return $"{id} (UTC{sign}{abs.Hours:00}:{abs.Minutes:00})";
+    }
+
+    /// <summary>清理位置文本。去掉换行与竖线分隔符，限制长度，避免破坏锚点格式</summary>
+    /// <param name="location">原始位置</param>
+    /// <returns>清理后的位置；空值返回 null</returns>
+    private static String? SanitizeLocation(String? location)
+    {
+        if (location.IsNullOrWhiteSpace()) return null;
+
+        var text = location.Trim().Replace('\r', ' ').Replace('\n', ' ').Replace('|', '/');
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        return text.Length > 80 ? text[..80] : text;
     }
 
     /// <summary>添加当前用户基础信息段。基类只拼 DisplayName/Name/Roles，不查部门——派生类按需增强</summary>

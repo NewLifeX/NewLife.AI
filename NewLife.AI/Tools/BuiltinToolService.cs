@@ -12,7 +12,7 @@ public class BuiltinToolService
     #region 时间工具
 
     /// <summary>获取当前日期和时间信息，包括完整日期、星期、时间、时区、Unix时间戳等</summary>
-    [ToolDescription("get_current_time", Category = "基础", Triggers = "current time,today,tomorrow,yesterday", IsSystem = true)]
+    [ToolDescription("get_current_time", Category = "基础", Triggers = "current time,today,tomorrow,yesterday", IsSystem = false)]
     [DisplayName("Current Time")]
     [Description("Get the current date and time, including the full date, day of week, time, time zone, and Unix timestamp")]
     public String GetCurrentTime()

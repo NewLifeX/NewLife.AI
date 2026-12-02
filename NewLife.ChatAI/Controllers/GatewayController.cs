@@ -22,8 +22,18 @@ namespace NewLife.ChatAI.Controllers;
 /// 通过 Authorization: Bearer {appkey} 进行认证。
 /// </remarks>
 [ApiController]
-public class GatewayController(GatewayService gatewayService, ModelService modelService, ChatSetting chatSetting, MessageFlowForGateway gatewayMessageFlow) : ControllerBase
+public class GatewayController(GatewayService gatewayService, ModelService modelService, ChatSetting chatSetting, MessageFlowForGateway gatewayMessageFlow, IChatLocationResolver? locationResolver = null) : ControllerBase
 {
+    /// <summary>获取客户端 IP。IPv4-mapped IPv6 转为 IPv4，供环境锚点解析位置</summary>
+    /// <returns>客户端 IP 字符串；无法获取时返回 null</returns>
+    private String? GetClientIp()
+    {
+        var ip = HttpContext.Connection.RemoteIpAddress;
+        if (ip == null) return null;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        return ip.ToString();
+    }
+
     #region 模型列表
     /// <summary>列出可用模型。兼容 OpenAI GET /v1/models 协议。支持可选查询参数做关键字和能力过滤</summary>
     /// <param name="key">可选。API 密钥（sk-xxx），作为 Authorization 头的替代方式。未提供时返回所有公开模型</param>
@@ -1161,7 +1171,15 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 }
             }
 
-            var messages = gatewayService.BuildContextMessages(request, appKey, config, chatSetting.EnableGatewayDomainMode);
+            var clientIp = GetClientIp();
+            var environment = new ChatEnvironment
+            {
+                Platform = "API",
+                TimeZoneId = Request.Headers["X-Client-Timezone"].FirstOrDefault(),
+                ClientIp = clientIp,
+                Location = locationResolver?.Resolve(appKey.UserId, clientIp, Request.Headers["X-Client-City"].FirstOrDefault()),
+            };
+            var messages = gatewayService.BuildContextMessages(request, appKey, config, chatSetting.EnableGatewayDomainMode, environment: environment);
             var convId = request.ConversationId.ToLong();
 
             if (request.Stream)

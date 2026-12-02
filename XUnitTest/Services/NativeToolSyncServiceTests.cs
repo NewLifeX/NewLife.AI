@@ -171,12 +171,12 @@ public class NativeToolSyncServiceTests
     // ── IsSystem 属性验证 ─────────────────────────────────────────────────
 
     [Fact]
-    [DisplayName("get_current_time 标注为系统工具（IsSystem=true）")]
-    public void GetCurrentTime_IsSystemTool()
+    [DisplayName("get_current_time 不是系统工具（日期/星期/时区已由环境锚点提供）")]
+    public void GetCurrentTime_IsNotSystemTool()
     {
         var method = typeof(BuiltinToolService).GetMethod(nameof(BuiltinToolService.GetCurrentTime))!;
         var attr = method.GetCustomAttribute<ToolDescriptionAttribute>()!;
-        Assert.True(attr.IsSystem);
+        Assert.False(attr.IsSystem);
     }
 
     [Fact]

@@ -40,6 +40,16 @@ public abstract class ChatSseControllerBase : ChatApiControllerBase
     /// <summary>SSE 心跳事件（单例复用，避免每次分配）</summary>
     private static readonly ChatStreamEvent _heartbeatEvent = ChatStreamEvent.Heartbeat();
 
+    /// <summary>获取客户端 IP。IPv4-mapped IPv6 转为 IPv4，供环境锚点解析位置</summary>
+    /// <returns>客户端 IP 字符串；无法获取时返回 null</returns>
+    protected String? GetClientIp()
+    {
+        var ip = HttpContext?.Connection.RemoteIpAddress;
+        if (ip == null) return null;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        return ip.ToString();
+    }
+
     /// <summary>设置 SSE 响应头</summary>
     protected void SetSseHeaders()
     {

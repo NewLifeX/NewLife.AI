@@ -43,6 +43,8 @@ public class MessagesController(ChatApplicationService chatService, IMessageFlow
     {
         // 速率限制检查：在设置 SSE 头之前返回 429，前端可直接解析 JSON
         var userId = GetCurrentUserId();
+        // 客户端 IP 由服务端覆盖写入，忽略请求体同名字段，防止伪造位置
+        request = request with { ClientIp = GetClientIp() };
         if (!rateLimiter.IsAllowed(userId, chatSetting.MaxMessagesPerMinute))
         {
             Response.StatusCode = 429;
@@ -95,7 +97,13 @@ public class MessagesController(ChatApplicationService chatService, IMessageFlow
 
         using var span = tracer?.NewSpan("ai:ResendStream", new { id, request.Content });
         SetSseHeaders();
-        await StreamEventsAsync(messageService.EditAndResendStreamAsync(id, request.Content, request.AttachmentIds, userId, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var environment = new ChatEnvironment
+        {
+            TimeZoneId = request.ClientTimeZone,
+            Location = request.ClientLocation,
+            ClientIp = GetClientIp(),
+        };
+        await StreamEventsAsync(messageService.EditAndResendStreamAsync(id, request.Content, request.AttachmentIds, userId, cancellationToken, environment), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>重新生成回复（非流式）</summary>

@@ -109,6 +109,9 @@ public class MessageFlowContext : IChatContext
 
     #region IChatContext 新增字段（向新中间件抽象过渡，独立存储）
 
+    /// <summary>本轮对话环境。日期/星期/时区/位置/平台/语言，用于系统提示词头部</summary>
+    public ChatEnvironment Environment { get; set; } = new();
+
     /// <summary>思考模式（IChatContext 新增）</summary>
     public ThinkingMode ThinkingMode { get; set; }
 

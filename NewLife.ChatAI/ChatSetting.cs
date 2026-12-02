@@ -68,6 +68,11 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("全局系统指令。注入每一个用户的每一次对话，置于模型指令之后、优先级最低，仅作兜底行为准则。为空时不注入")]
     public String SystemInstruction { get; set; } = "";
 
+    /// <summary>启用环境锚点。在系统提示词头部注入日期、星期、时区、位置、平台与语言，减少模型查时间/位置的工具调用；关闭时仅保留日期</summary>
+    [Category("对话行为")]
+    [Description("启用环境锚点。在系统提示词头部注入日期、星期、时区、位置、平台与语言；关闭时仅保留日期锚点")]
+    public Boolean EnableEnvironmentAnchor { get; set; } = true;
+
     /// <summary>自动生成标题。首条消息后是否自动生成会话标题</summary>
     [Category("对话行为")]
     [Description("自动生成标题。首条消息后是否自动生成会话标题")]

@@ -18,6 +18,15 @@ public record SendMessageRequest(String Content, ThinkingMode ThinkingMode, IRea
     /// <summary>服务端联网工具。true=本轮声明 DeepSeek 等模型的内置联网搜索/网页读取工具；null/false=不声明</summary>
     public Boolean? EnableWebSearch { get; init; }
 
+    /// <summary>客户端时区。浏览器 IANA 时区（如 Asia/Shanghai），用于计算用户本地日期</summary>
+    public String? ClientTimeZone { get; init; }
+
+    /// <summary>客户端位置。用户显式提供的城市，优先于用户设置与 IP 解析</summary>
+    public String? ClientLocation { get; init; }
+
+    /// <summary>客户端 IP。由入口从连接信息写入，忽略请求体同名字段</summary>
+    public String? ClientIp { get; init; }
+
     /// <summary>扩展选项。传递服务商专属参数，最终通过 ChatOptions.Items 注入管道。
     /// 支持的键（DashScope 原生协议）：
     /// EnableSearch(bool) / SearchStrategy(string) / EnableSource(bool) / ForcedSearch(bool)

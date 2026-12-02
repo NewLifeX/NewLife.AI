@@ -55,6 +55,7 @@ public static class ChatAIExtensions
         services.AddScoped<IMessageFlow, MessageFlowForWeb>();
         services.AddSingleton<IChatSetting>(_ => ChatSetting.Current);
         services.AddSingleton(_ => ChatSetting.Current);
+        services.AddSingleton<IChatLocationResolver, ChatLocationResolver>();
         services.AddSingleton<SkillService>();
         services.AddSingleton<UsageService>();
         services.AddSingleton<ModelService>();

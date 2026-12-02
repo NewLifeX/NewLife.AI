@@ -110,6 +110,14 @@ public partial class UserSetting
     [BindColumn("UserBackground", "用户背景。你希望AI了解你的哪些信息，如职业、专长、偏好等", "")]
     public String? UserBackground { get => _UserBackground; set { if (OnPropertyChanging("UserBackground", value)) { _UserBackground = value; OnPropertyChanged("UserBackground"); } } }
 
+    private String? _City;
+    /// <summary>所在地。用于环境锚点，留空时按 IP 归属地推断</summary>
+    [DisplayName("所在地")]
+    [Description("所在地。用于环境锚点，留空时按 IP 归属地推断")]
+    [DataObjectField(false, false, true, 50)]
+    [BindColumn("City", "所在地。用于环境锚点，留空时按 IP 归属地推断", "")]
+    public String? City { get => _City; set { if (OnPropertyChanging("City", value)) { _City = value; OnPropertyChanged("City"); } } }
+
     private NewLife.AI.Models.ResponseStyle _ResponseStyle;
     /// <summary>回应风格。AI回复的风格偏好。Balanced=0, Precise=1, Vivid=2, Creative=3</summary>
     [DisplayName("回应风格")]
@@ -256,6 +264,7 @@ public partial class UserSetting
             "ContextRounds" => _ContextRounds,
             "Nickname" => _Nickname,
             "UserBackground" => _UserBackground,
+            "City" => _City,
             "ResponseStyle" => _ResponseStyle,
             "SystemPrompt" => _SystemPrompt,
             "AllowTraining" => _AllowTraining,
@@ -288,6 +297,7 @@ public partial class UserSetting
                 case "ContextRounds": _ContextRounds = value.ToInt(); break;
                 case "Nickname": _Nickname = value?.ToString(); break;
                 case "UserBackground": _UserBackground = value?.ToString(); break;
+                case "City": _City = value?.ToString(); break;
                 case "ResponseStyle": _ResponseStyle = (NewLife.AI.Models.ResponseStyle)value.ToInt(); break;
                 case "SystemPrompt": _SystemPrompt = value?.ToString(); break;
                 case "AllowTraining": _AllowTraining = value.ToBoolean(); break;
@@ -422,6 +432,9 @@ public partial class UserSetting
         /// <summary>用户背景。你希望AI了解你的哪些信息，如职业、专长、偏好等</summary>
         public static readonly Field UserBackground = FindByName("UserBackground");
 
+        /// <summary>所在地。用于环境锚点，留空时按 IP 归属地推断</summary>
+        public static readonly Field City = FindByName("City");
+
         /// <summary>回应风格。AI回复的风格偏好。Balanced=0, Precise=1, Vivid=2, Creative=3</summary>
         public static readonly Field ResponseStyle = FindByName("ResponseStyle");
 
@@ -505,6 +518,9 @@ public partial class UserSetting
 
         /// <summary>用户背景。你希望AI了解你的哪些信息，如职业、专长、偏好等</summary>
         public const String UserBackground = "UserBackground";
+
+        /// <summary>所在地。用于环境锚点，留空时按 IP 归属地推断</summary>
+        public const String City = "City";
 
         /// <summary>回应风格。AI回复的风格偏好。Balanced=0, Precise=1, Vivid=2, Creative=3</summary>
         public const String ResponseStyle = "ResponseStyle";

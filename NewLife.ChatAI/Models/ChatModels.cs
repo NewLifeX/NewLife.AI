@@ -136,6 +136,9 @@ public record UserSettingsDto(String Language, String Theme, Int32 FontSize, Str
     /// <summary>是否启用 MCP</summary>
     public Boolean McpEnabled { get; set; } = true;
 
+    /// <summary>所在地。用于环境锚点，留空时按 IP 归属地推断</summary>
+    public String? City { get; set; }
+
     /// <summary>显示工具调用。是否在对话中显示工具调用的入参和出参详情</summary>
     public Boolean ShowToolCalls { get; set; }
 

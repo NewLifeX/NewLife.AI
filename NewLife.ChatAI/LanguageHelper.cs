@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 
 namespace NewLife.ChatAI;
@@ -74,4 +75,62 @@ public static class LanguageHelper
     /// <param name="name">语言名称</param>
     /// <returns></returns>
     public static Boolean IsRtl(String? name) => RtlCultures.Any(e => e.EqualIgnoreCase(NormalizeCulture(name)));
+
+    /// <summary>获取语言的母语名称。使用该语言自身书写，如 中文、English、日本語，用于环境锚点告诉模型应使用的语言</summary>
+    /// <param name="culture">语言代码或名称</param>
+    /// <returns>母语名称；无法识别时回退当前 UI 文化的母语名称，再回退 English</returns>
+    public static String GetNativeName(String? culture)
+    {
+        var key = NormalizeCulture(culture) ?? culture?.Trim();
+        var name = key switch
+        {
+            "zh-CN" => "中文",
+            "zh-TW" => "中文繁體",
+            "en-US" => "English",
+            "ja-JP" => "日本語",
+            "ko-KR" => "한국어",
+            "de-DE" => "Deutsch",
+            "fr-FR" => "Français",
+            "es-ES" => "Español",
+            "pt-BR" => "Português",
+            "it-IT" => "Italiano",
+            "nl-NL" => "Nederlands",
+            "pl-PL" => "Polski",
+            "cs-CZ" => "Čeština",
+            "sv-SE" => "Svenska",
+            "da-DK" => "Dansk",
+            "nb-NO" => "Norsk bokmål",
+            "fi-FI" => "Suomi",
+            "el-GR" => "Ελληνικά",
+            "ro-RO" => "Română",
+            "hu-HU" => "Magyar",
+            "ru-RU" => "Русский",
+            "uk-UA" => "Українська",
+            "tr-TR" => "Türkçe",
+            "ar-SA" => "العربية",
+            "he-IL" => "עברית",
+            "fa-IR" => "فارسی",
+            "hi-IN" => "हिन्दी",
+            "bn-BD" => "বাংলা",
+            "th-TH" => "ไทย",
+            "vi-VN" => "Tiếng Việt",
+            "id-ID" => "Bahasa Indonesia",
+            "ms-MY" => "Bahasa Melayu",
+            _ => null,
+        };
+        if (!name.IsNullOrEmpty()) return name;
+
+        if (!key.IsNullOrEmpty())
+        {
+            try
+            {
+                var native = new CultureInfo(key).NativeName;
+                if (!native.IsNullOrEmpty()) return native;
+            }
+            catch { }
+        }
+
+        var current = CultureInfo.CurrentUICulture.NativeName;
+        return current.IsNullOrEmpty() ? "English" : current;
+    }
 }

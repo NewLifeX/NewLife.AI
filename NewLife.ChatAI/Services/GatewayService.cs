@@ -135,8 +135,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="domainMode">是否领域模式。false=纯净转发，仅保留密钥业务角色；true=注入用户/项目信息（领域智能体）</param>
     /// <param name="includeProject">是否注入项目角色与约束</param>
     /// <param name="includeUser">是否注入用户基本信息与个性化设置</param>
+    /// <param name="environment">本轮环境信息（平台/时区/位置/语言）。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>上下文消息列表</returns>
-    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true, Boolean includeProject = true, Boolean includeUser = true)
+    public IList<AiChatMessage> BuildContextMessages(IChatRequest request, AppKey appKey, ModelConfig config, Boolean domainMode = true, Boolean includeProject = true, Boolean includeUser = true, ChatEnvironment? environment = null)
     {
         var messages = new List<AiChatMessage>();
 
@@ -163,10 +164,10 @@ public class GatewayService(UsageService usageService, ModelService modelService
         {
 #if STARCHAT
             var sysMsg = appKey.ProjectId > 0
-                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config, includeProject: includeProject, includeUser: includeUser)
-                : MessageFlow.BuildSystemMessageForGateway(appKey.UserId, 0, config, includeProject: includeProject, includeUser: includeUser);
+                ? MessageFlow.BuildSystemMessageForGateway(ResolveGatewayUserId(request), appKey.ProjectId, config, includeProject: includeProject, includeUser: includeUser, environment: environment)
+                : MessageFlow.BuildSystemMessageForGateway(appKey.UserId, 0, config, includeProject: includeProject, includeUser: includeUser, environment: environment);
 #else
-            var sysMsg = MessageFlow.BuildSystemMessage(appKey.UserId, config);
+            var sysMsg = MessageFlow.BuildSystemMessage(appKey.UserId, config, environment: environment);
 #endif
             if (sysMsg != null)
             {

@@ -11,7 +11,14 @@ public record UpdateConversationRequest(String? Title, Int32 ModelId, String? Ca
 
 /// <summary>编辑消息请求</summary>
 /// <remarks>AttachmentIds 为 null 表示保留原附件；空数组表示移除全部附件；非空数组为编辑后的附件编号列表</remarks>
-public record EditMessageRequest(String Content, IReadOnlyList<String>? AttachmentIds = null);
+public record EditMessageRequest(String Content, IReadOnlyList<String>? AttachmentIds = null)
+{
+    /// <summary>客户端时区。浏览器 IANA 时区（如 Asia/Shanghai），用于计算用户本地日期</summary>
+    public String? ClientTimeZone { get; init; }
+
+    /// <summary>客户端位置。用户显式提供的城市，优先于用户设置与 IP 解析</summary>
+    public String? ClientLocation { get; init; }
+}
 
 /// <summary>反馈请求</summary>
 public record FeedbackRequest(FeedbackType Type, String? Reason);
