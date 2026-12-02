@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Reflection;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Entity;
@@ -36,6 +37,67 @@ public class ToolSyncEngineTests
         Assert.Equal("查询天气,看天气", model.Triggers);
         Assert.True(model.IsSystem);
         Assert.True(model.Enable);
+    }
+
+    [Fact]
+    [DisplayName("ResolveDisplayName 描述首句超长时返回空")]
+    public void ResolveDisplayName_LongDescription_ReturnsEmpty()
+    {
+        var method = typeof(LongDescriptionToolService).GetMethod(nameof(LongDescriptionToolService.GetCenterTimeAchievementRate))!;
+        var description = method.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        var displayName = ToolRegistry.ResolveDisplayName(method, description, "get_center_time_achievement_rate");
+
+        Assert.Equal(String.Empty, displayName);
+    }
+
+    [Fact]
+    [DisplayName("ResolveDisplayName 描述首句可用时作为显示名")]
+    public void ResolveDisplayName_ShortDescription_UsesFirstSentence()
+    {
+        var method = typeof(ShortDescriptionToolService).GetMethod(nameof(ShortDescriptionToolService.ShortDescriptionTool))!;
+        var description = method.GetCustomAttribute<DescriptionAttribute>()!.Description;
+
+        var displayName = ToolRegistry.ResolveDisplayName(method, description, "short_description_tool");
+
+        Assert.Equal("查询天气概况", displayName);
+    }
+
+    [Fact]
+    [DisplayName("ResolveDisplayName 缺少描述时返回空")]
+    public void ResolveDisplayName_MissingDescription_ReturnsEmpty()
+    {
+        var method = typeof(ShortDescriptionToolService).GetMethod(nameof(ShortDescriptionToolService.ShortDescriptionTool))!;
+
+        var displayName = ToolRegistry.ResolveDisplayName(method, null, "short_description_tool");
+
+        Assert.Equal(String.Empty, displayName);
+    }
+
+    [Fact]
+    [DisplayName("ResolveDisplayName 超长 DisplayName 标注截断到字段上限")]
+    public void ResolveDisplayName_LongAttribute_TruncatesToMaxLength()
+    {
+        var method = typeof(LongNameToolService).GetMethod(nameof(LongNameToolService.LongNameTool))!;
+
+        var displayName = ToolRegistry.ResolveDisplayName(method, null, "long_name_tool");
+
+        Assert.Equal(ToolRegistry.MaxDisplayNameLength, displayName.Length);
+    }
+
+    [Fact]
+    [DisplayName("SyncNativeTools 描述首句超长时显示名留空")]
+    public void SyncNativeTools_LongDescription_SavesEmptyDisplayName()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools<LongDescriptionToolService>();
+
+        var saved = new List<SampleNativeTool>();
+        var count = registry.SyncNativeTools<SampleNativeTool>(_ => null, saved.Add);
+
+        Assert.Equal(1, count);
+        var record = Assert.Single(saved);
+        Assert.True(String.IsNullOrEmpty(record.DisplayName));
     }
 
     [Fact]
@@ -173,5 +235,26 @@ public class ToolSyncEngineTests
         [Description("用于验证未声明分类时的同步行为")]
         [ToolDescription("no_category_tool")]
         public String NoCategory() => "ok";
+    }
+
+    private class LongDescriptionToolService
+    {
+        [ToolDescription("get_center_time_achievement_rate")]
+        [Description("Get the percentage of scheduled center time that was actually achieved across all production lines during the current reporting period, including overtime and downtime adjustments")]
+        public String GetCenterTimeAchievementRate() => "ok";
+    }
+
+    private class LongNameToolService
+    {
+        [DisplayName("这是一个用于验证显示名称超长时会被自动截断的测试工具，名称故意写得非常长以确保明显超过五十个字符的长度限制")]
+        [ToolDescription("long_name_tool")]
+        public String LongNameTool() => "ok";
+    }
+
+    private class ShortDescriptionToolService
+    {
+        [ToolDescription("short_description_tool")]
+        [Description("查询天气概况。支持多城市")]
+        public String ShortDescriptionTool() => "ok";
     }
 }

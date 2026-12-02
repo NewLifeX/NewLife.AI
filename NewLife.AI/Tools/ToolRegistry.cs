@@ -23,6 +23,9 @@ namespace NewLife.AI.Tools;
 public class ToolRegistry : IToolProvider
 {
     #region 属性
+    /// <summary>显示名称最大长度。内置工具表的 DisplayName 字段限制为 50 字符，超长会导致保存校验失败</summary>
+    public const Int32 MaxDisplayNameLength = 50;
+
     /// <summary>已注册工具的 ChatTool 定义列表，可直接注入到 ChatCompletionRequest.Tools</summary>
     public IReadOnlyList<ChatTool> Tools => _tools.AsReadOnly();
 
@@ -207,26 +210,44 @@ public class ToolRegistry : IToolProvider
         return words.Length == 0 ? null : String.Join(",", words);
     }
 
-    /// <summary>解析显示名称。优先级：DisplayNameAttribute &gt; 描述首句（中文句号前）&gt; 工具名</summary>
+    /// <summary>解析显示名称。优先级：DisplayNameAttribute &gt; 描述首句（中文句号前）；描述缺失或首句超过 <see cref="MaxDisplayNameLength"/> 时返回空字符串</summary>
     /// <param name="method">工具方法</param>
     /// <param name="description">工具描述</param>
     /// <param name="toolName">工具名称</param>
-    /// <returns>显示名称</returns>
+    /// <returns>显示名称；无法提取合适名称时返回空字符串</returns>
     public static String ResolveDisplayName(MethodInfo method, String? description, String toolName)
     {
         if (method == null) throw new ArgumentNullException(nameof(method));
         if (String.IsNullOrEmpty(toolName)) throw new ArgumentNullException(nameof(toolName));
 
         var displayName = method.GetCustomAttribute<DisplayNameAttribute>()?.DisplayName;
-        if (!displayName.IsNullOrEmpty()) return displayName;
-        if (!String.IsNullOrEmpty(description))
+        if (!displayName.IsNullOrEmpty()) return TrimDisplayName(displayName!);
+
+        if (!description.IsNullOrWhiteSpace())
         {
-            var value = description!;
+            var value = description!.Trim();
             var idx = value.IndexOf('。');
-            if (idx > 0) return value[..idx];
+            if (idx > 0) value = value[..idx].Trim();
+
+            // 描述首句能完整放入字段才作为显示名，否则留空，避免截出半句话
+            return value.Length <= MaxDisplayNameLength ? value : String.Empty;
         }
 
-        return toolName;
+        return String.Empty;
+    }
+
+    /// <summary>截断显示名称，避免超出内置工具表字段长度限制</summary>
+    /// <param name="value">显示名称</param>
+    /// <returns>不超过最大长度的显示名称</returns>
+    private static String TrimDisplayName(String value)
+    {
+        if (value.Length <= MaxDisplayNameLength) return value;
+
+        var len = MaxDisplayNameLength;
+        // 不截断代理对，避免产生半个字符
+        if (Char.IsHighSurrogate(value[len - 1])) len--;
+
+        return value[..len];
     }
 
     /// <summary>同步内置工具元数据到业务表。扫描已注册工具类型并按规则写入实体表</summary>
