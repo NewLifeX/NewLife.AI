@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using NewLife.AI.Clients;
 using NewLife.AI.Filters;
 using NewLife.AI.Models;
+using NewLife.AI.Services;
+using NewLife.AI.Tools;
 using Xunit;
 
 namespace XUnitTest.Clients;
@@ -65,6 +67,22 @@ public class ChatClientPipelineTests
         Assert.Equal("ok", response.Text);
     }
 
+    [Fact]
+    [DisplayName("工具装配回调拿到实际 ToolChatClient 实例")]
+    public void Create_ConfiguresToolClientBeforeUsageByte()
+    {
+        ToolChatClient? seen = null;
+        var client = ChatClientPipeline.Create(new FakeChatClient(), new ChatClientPipelineOptions
+        {
+            ToolProviders = [new StubToolProvider()],
+            ToolSetting = new StubToolSetting(),
+            ConfigureToolClient = tcc => seen = tcc,
+        });
+
+        Assert.NotNull(seen);
+        Assert.Same(seen, client);
+    }
+
     #region 辅助
 
     private static ChatRequest CreateRequest() => new()
@@ -90,6 +108,20 @@ public class ChatClientPipelineTests
         }
 
         public void Dispose() { }
+    }
+
+    private sealed class StubToolProvider : IToolProvider
+    {
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null) => [];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+            => throw new KeyNotFoundException(toolName);
+    }
+
+    private sealed class StubToolSetting : IToolSetting
+    {
+        public Int32 ToolMaxIterations => 10;
+        public Int32 ToolResultMaxChars => 0;
     }
 
     private sealed class RecordingFilter(String name, IList<String> calls) : IChatFilter

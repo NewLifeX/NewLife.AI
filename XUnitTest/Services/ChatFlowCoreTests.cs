@@ -228,6 +228,20 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("核心_请求流程类型写入上下文")]
+    public async Task ChatAsync_Kind_WritesContext()
+    {
+        var handler = new CaptureKindHandler();
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+        var request = CreateRequest();
+        request.Kind = FlowKind.Regenerate;
+
+        await core.ChatAsync(request);
+
+        Assert.Equal(FlowKind.Regenerate, handler.Kind);
+    }
+
+    [Fact]
     [DisplayName("核心_请求技能编号写入上下文")]
     public async Task ChatAsync_SkillId_WritesContext()
     {
@@ -421,6 +435,23 @@ public class ChatFlowCoreTests
             context.FlowControl = ChatFlowControl.Cancel;
             context.CancelCode = "blocked";
             context.CancelMessage = "blocked by test";
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureKindHandler : IChatHandler
+    {
+        public FlowKind Kind { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            Kind = context.Kind;
             return Task.CompletedTask;
         }
 
