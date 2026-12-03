@@ -91,6 +91,15 @@ public class MessageFlowForGateway : MessageFlow
     public virtual async IAsyncEnumerable<ChatStreamEvent> StreamGatewayAsync(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
+
+        // 纯转发模式走不查库的薄通道；领域模式仍走旧完整链，保留持久化与能力开关
+        if (!_setting.EnableGatewayDomainMode)
+        {
+            await foreach (var ev in StreamAsync(CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false))
+                yield return ev;
+            yield break;
+        }
+
         await foreach (var ev in InvokeChainAsync(flow, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
