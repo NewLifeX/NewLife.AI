@@ -211,6 +211,18 @@ public class ChatHandlerChainTests
     }
 
     [Fact]
+    [DisplayName("BuildMandatory—只保留必选插件")]
+    public void BuildMandatory_KeepsOnlyMandatory()
+    {
+        var chain = ChatHandlerChain.BuildMandatory(
+            [new MandatoryHandler(), new TestHandler("optional", ChatHandlerCapabilities.Before)],
+            ChatFlowSource.Web);
+
+        Assert.Equal(1, chain.Count);
+        Assert.True(ChatHandlerChain.IsMandatory(chain.Handlers[0]));
+    }
+
+    [Fact]
     [DisplayName("Handlers—按注册顺序返回快照，不随后续新增变化")]
     public void Handlers_ReturnsSnapshotInRegistrationOrder()
     {
