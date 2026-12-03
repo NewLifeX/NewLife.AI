@@ -50,11 +50,20 @@ public class ChatFlowCore(
     /// <summary>日志</summary>
     public ILog Log { get; set; } = log ?? Logger.Null;
 
+    /// <summary>复用已有上下文。适配器已构建好历史与实体时使用，null 时从请求新建</summary>
+    public MessageFlowContext? Context { get; set; }
+
     /// <summary>追踪器</summary>
     public ITracer? Tracer { get; set; }
 
     /// <summary>工具客户端装配后的扩展回调。供适配器挂检查点、审批等钩子</summary>
     public Action<ToolChatClient, IChatContext>? ConfigureToolClient { get; set; }
+
+    /// <summary>核心阶段结束、message_done 之前的流后处理。用于知识引用、证据等事件</summary>
+    public Func<MessageFlowContext, CancellationToken, IAsyncEnumerable<ChatStreamEvent>>? AfterCoreStream { get; set; }
+
+    /// <summary>整条 Handler 链结束后的流后处理。用于引用校验等晚到事件</summary>
+    public Func<MessageFlowContext, CancellationToken, IAsyncEnumerable<ChatStreamEvent>>? AfterChainStream { get; set; }
 
     #endregion
 
@@ -68,7 +77,7 @@ public class ChatFlowCore(
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
 
-        var context = CreateContext(request);
+        var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Chat;
 
         try
@@ -112,7 +121,7 @@ public class ChatFlowCore(
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
 
-        var context = CreateContext(request);
+        var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Stream;
 
         var model = request.Model?.Code ?? "";
@@ -127,6 +136,13 @@ public class ChatFlowCore(
 
         if (!hasDone && !context.HasError && !cancellationToken.IsCancellationRequested)
             yield return ChatStreamEvent.MessageDone(context.Usage, finishReason: context.FinishReason);
+
+        // 引用校验等晚到事件在 message_done 之后下发
+        if (!context.HasError && AfterChainStream != null)
+        {
+            await foreach (var ev in AfterChainStream(context, cancellationToken).ConfigureAwait(false))
+                yield return ev;
+        }
     }
 
     #endregion
@@ -172,10 +188,26 @@ public class ChatFlowCore(
         FlushSystemSegments(context);
 
         // 3. 模型核心
+        var coreHookRun = false;
         if (!beforeFailed && context.FlowControl != ChatFlowControl.Cancel)
         {
             await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
+            {
+                // 知识引用等事件必须在 message_done 之前下发
+                if (ev.Type == "message_done" && !coreHookRun && !context.HasError && AfterCoreStream != null)
+                {
+                    coreHookRun = true;
+                    await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
+                        yield return post;
+                }
                 yield return ev;
+            }
+
+            if (!coreHookRun && !context.HasError && AfterCoreStream != null)
+            {
+                await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
+                    yield return post;
+            }
         }
         else if (!beforeFailed)
         {

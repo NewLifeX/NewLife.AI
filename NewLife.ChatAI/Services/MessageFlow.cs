@@ -94,6 +94,39 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="context">对话上下文</param>
     protected virtual void ConfigureToolClient(ToolChatClient client, IChatContext context) { }
 
+    /// <summary>执行流式核心。默认走旧 Handler 链，派生类可切换到薄通道</summary>
+    /// <param name="flow">对话上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件</returns>
+    protected virtual IAsyncEnumerable<ChatStreamEvent> ExecuteStreamAsync(MessageFlowContext flow, CancellationToken cancellationToken)
+        => InvokeChainAsync(flow, cancellationToken);
+
+    /// <summary>用薄通道执行流式核心，并复用适配器已构建的上下文</summary>
+    /// <param name="flow">对话上下文</param>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件</returns>
+    protected async IAsyncEnumerable<ChatStreamEvent> StreamWithContextAsync(MessageFlowContext flow, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (request.Model is not ModelConfig model)
+        {
+            yield return ChatStreamEvent.ErrorEvent("MODEL_INVALID", "模型配置无效");
+            yield break;
+        }
+
+        using var rawClient = CreateClient(model);
+        if (rawClient == null)
+        {
+            yield return ChatStreamEvent.ErrorEvent("MODEL_UNAVAILABLE", L.T("Model '{0}' is unavailable", model.Code));
+            yield break;
+        }
+
+        var core = CreateCore(rawClient, request);
+        core.Context = flow;
+        await foreach (var ev in core.StreamAsync(request, cancellationToken).ConfigureAwait(false))
+            yield return ev;
+    }
+
     /// <summary>把已准备好的上下文包装成薄通道请求</summary>
     /// <param name="flow">对话上下文</param>
     /// <param name="enableTools">是否启用工具循环</param>
@@ -433,7 +466,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // SSE 通过 Subscribe 回放 BackgroundTask.Events 中的事件
             backgroundService!.Register(
                 messageId,
-                InvokeChainAsync(flow, CancellationToken.None),
+                ExecuteStreamAsync(flow, CancellationToken.None),
                 task => OnBackgroundCompleteAsync(task, flow));
 
             var hasError = false;
@@ -472,7 +505,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // 使 handler:OnBefore/核心 LLM 链/ai:tool:loop 全部正确挂到其下
             if (ambientSpan != null) DefaultSpan.Current = ambientSpan;
 
-            await foreach (var ev in InvokeChainAsync(flow, cancellationToken).ConfigureAwait(false))
+            await foreach (var ev in ExecuteStreamAsync(flow, cancellationToken).ConfigureAwait(false))
             {
                 yield return ev;
             }
