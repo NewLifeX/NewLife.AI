@@ -92,16 +92,12 @@ public class MessageFlowForGateway : MessageFlow
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
 
-        // 纯转发模式走不查库的薄通道；领域模式仍走旧完整链，保留持久化与能力开关
-        if (!_setting.EnableGatewayDomainMode)
+        // 薄通道复用网关上下文；message_start 由网关协议层自行构建
+        await foreach (var ev in StreamWithContextAsync(flow, CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false))
         {
-            await foreach (var ev in StreamAsync(CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false))
-                yield return ev;
-            yield break;
-        }
-
-        await foreach (var ev in InvokeChainAsync(flow, cancellationToken).ConfigureAwait(false))
+            if (ev.Type == "message_start") continue;
             yield return ev;
+        }
     }
 
     /// <summary>网关非流式对话入口。调用 <see cref="InvokeNonStreamAsync"/> 直接获取 LLM 完整响应，无 SSE 流聚合开销</summary>
@@ -116,16 +112,8 @@ public class MessageFlowForGateway : MessageFlow
     public virtual async Task<ChatResponse> CompletionGatewayAsync(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request, CancellationToken cancellationToken)
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
-
-        // 纯转发模式走不查库的薄通道；领域模式仍走旧完整链，保留持久化与能力开关
-        if (!_setting.EnableGatewayDomainMode)
-        {
-            var thin = await ChatAsync(CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
-            return BuildGatewayResponse(thin, modelConfig);
-        }
-
-        await InvokeNonStreamAsync(flow, cancellationToken).ConfigureAwait(false);
-        return BuildGatewayResponse(flow, modelConfig);
+        var result = await ChatWithContextAsync(flow, CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+        return BuildGatewayResponse(result, modelConfig);
     }
 
     /// <summary>把网关已准备好的上下文包装成薄通道请求</summary>
@@ -168,13 +156,6 @@ public class MessageFlowForGateway : MessageFlow
     /// <returns>网关响应</returns>
     private static ChatResponse BuildGatewayResponse(ChatFlowResult result, ModelConfig modelConfig)
         => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ToolCalls, result.ServerToolCalls, result.WebCitations, modelConfig);
-
-    /// <summary>把旧上下文组装成网关响应</summary>
-    /// <param name="flow">网关上下文</param>
-    /// <param name="modelConfig">目标模型</param>
-    /// <returns>网关响应</returns>
-    private static ChatResponse BuildGatewayResponse(MessageFlowContext flow, ModelConfig modelConfig)
-        => BuildGatewayResponse(flow.ContentBuilder.ToString(), flow.ThinkingBuilder.ToString(), flow.Usage, flow.ToolCalls, flow["ServerToolCalls"] as String, flow["WebCitations"] as String, modelConfig);
 
     /// <summary>组装网关响应。工具回合透传 tool_calls，服务端工具与引用原样回传</summary>
     /// <param name="content">正文</param>
@@ -232,6 +213,17 @@ public class MessageFlowForGateway : MessageFlow
             EnableTools = false,
             EnableUsageByte = false,
         });
+    }
+
+    /// <summary>创建网关核心。网关的管道由 <see cref="BuildPipelineClient"/> 决定，派生类可按 AppKey 启用工具</summary>
+    /// <param name="rawClient">原始模型客户端</param>
+    /// <param name="request">对话流请求</param>
+    /// <returns>消息层核心</returns>
+    protected override ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
+    {
+        var core = base.CreateCore(rawClient, request);
+        core.PipelineFactory = BuildPipelineClient;
+        return core;
     }
 
     /// <summary>构建网关对话上下文</summary>

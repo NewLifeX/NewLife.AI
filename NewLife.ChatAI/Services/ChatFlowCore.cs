@@ -59,6 +59,9 @@ public class ChatFlowCore(
     /// <summary>工具客户端装配后的扩展回调。供适配器挂检查点、审批等钩子</summary>
     public Action<ToolChatClient, IChatContext>? ConfigureToolClient { get; set; }
 
+    /// <summary>客户端管道工厂。非空时完全替代默认过滤器/工具/字节统计装配</summary>
+    public Func<IChatClient, IChatContext, IChatClient>? PipelineFactory { get; set; }
+
     /// <summary>核心阶段结束、message_done 之前的流后处理。用于知识引用、证据等事件</summary>
     public Func<MessageFlowContext, CancellationToken, IAsyncEnumerable<ChatStreamEvent>>? AfterCoreStream { get; set; }
 
@@ -525,6 +528,8 @@ public class ChatFlowCore(
     /// <summary>按请求开关组装客户端管道。默认只加字节统计，保证零插件可运行。</summary>
     private IChatClient BuildPipeline(MessageFlowContext context, ChatFlowRequest request)
     {
+        if (PipelineFactory != null) return PipelineFactory(Client, context);
+
         var options = new ChatClientPipelineOptions
         {
             ToolProviders = ToolProviders,

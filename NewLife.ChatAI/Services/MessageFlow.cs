@@ -101,6 +101,25 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     protected virtual IAsyncEnumerable<ChatStreamEvent> ExecuteStreamAsync(MessageFlowContext flow, CancellationToken cancellationToken)
         => InvokeChainAsync(flow, cancellationToken);
 
+    /// <summary>用薄通道执行非流式核心，并复用适配器已构建的上下文</summary>
+    /// <param name="flow">对话上下文</param>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>对话结果</returns>
+    protected async Task<ChatFlowResult> ChatWithContextAsync(MessageFlowContext flow, ChatFlowRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Model is not ModelConfig model)
+            return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_INVALID", ErrorMessage = "模型配置无效" };
+
+        using var rawClient = CreateClient(model);
+        if (rawClient == null)
+            return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_UNAVAILABLE", ErrorMessage = L.T("Model '{0}' is unavailable", model.Code) };
+
+        var core = CreateCore(rawClient, request);
+        core.Context = flow;
+        return await core.ChatAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>用薄通道执行流式核心，并复用适配器已构建的上下文</summary>
     /// <param name="flow">对话上下文</param>
     /// <param name="request">对话流请求</param>
