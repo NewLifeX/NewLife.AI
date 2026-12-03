@@ -215,6 +215,19 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("核心_关闭字节统计后不写入字节字段")]
+    public async Task ChatAsync_DisableUsageByte_LeavesByteFieldsEmpty()
+    {
+        var request = CreateRequest();
+        request.EnableUsageByte = false;
+
+        var result = await new ChatFlowCore(new FakeChatClient()).ChatAsync(request);
+
+        Assert.Equal(0, result.Usage!.InputBytes);
+        Assert.Equal(0, result.Usage.OutputBytes);
+    }
+
+    [Fact]
     [DisplayName("核心_请求技能编号写入上下文")]
     public async Task ChatAsync_SkillId_WritesContext()
     {
