@@ -184,6 +184,26 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("核心_管道工厂优先于默认装配")]
+    public async Task ChatAsync_PipelineFactory_OverridesDefaultPipeline()
+    {
+        var called = false;
+        var core = new ChatFlowCore(new FakeChatClient())
+        {
+            PipelineFactory = (client, context) =>
+            {
+                called = true;
+                return client;
+            },
+        };
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.True(called);
+        Assert.Equal("你好", result.Content);
+    }
+
+    [Fact]
     [DisplayName("Stream 通道_流后处理钩子按核心后与链后顺序执行")]
     public async Task StreamAsync_HooksRunBeforeAndAfterDone()
     {
