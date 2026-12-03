@@ -40,6 +40,12 @@ public class ChatHandlerChain
     /// 洋葱链按此列表 <b>倒序</b> 包裹，第 0 个处于最外层</summary>
     public IReadOnlyList<IChatHandler> Interceptors => GetHandlers(ref _interceptors, ChatHandlerCapabilities.Interceptor, isBefore: false);
 
+    /// <summary>已注册的处理器快照，按注册顺序返回。用于把现有链原样传给新的消息层核心。</summary>
+    public IReadOnlyList<IChatHandler> Handlers
+    {
+        get { lock (_lock) return [.. _handlers]; }
+    }
+
     /// <summary>已注册的处理器总数</summary>
     public Int32 Count
     {
