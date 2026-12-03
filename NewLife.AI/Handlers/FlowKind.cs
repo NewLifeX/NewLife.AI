@@ -25,6 +25,9 @@ public enum FlowKind
     /// <summary>编辑用户消息后重新发送（流式）</summary>
     EditAndResendStream = 4,
 
+    /// <summary>非流式对话。消息层核心的 Chat 通道</summary>
+    Chat = 5,
+
     ///// <summary>恢复后台流式生成（断线重连）</summary>
-    //ResumeBackgroundStream = 5,
+    //ResumeBackgroundStream = 6,
 }

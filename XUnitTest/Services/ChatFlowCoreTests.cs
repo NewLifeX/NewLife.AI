@@ -1,0 +1,281 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
+using NewLife.AI.Clients;
+using NewLife.AI.Filters;
+using NewLife.AI.Handlers;
+using NewLife.ChatAI.Entity;
+using NewLife.AI.Models;
+using NewLife.ChatAI.Services;
+using Xunit;
+
+namespace XUnitTest.Services;
+
+/// <summary>对话流核心 <see cref="ChatFlowCore"/> 测试。验证 Chat / Stream 两条通道与零插件能力。</summary>
+[DisplayName("ChatFlowCore 两条通道与零插件测试")]
+public class ChatFlowCoreTests
+{
+    [Fact]
+    [DisplayName("Chat 通道_零插件_能完成一次对话")]
+    public async Task ChatAsync_NoPlugins_ReturnsContent()
+    {
+        var client = new FakeChatClient { Content = "你好" };
+        var core = new ChatFlowCore(client);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("你好", result.Content);
+        Assert.Equal(3, result.Usage?.TotalTokens);
+        Assert.Equal(1, client.ChatCalls);
+        Assert.Equal(1, client.LastRequest!.Messages.Count(m => m.Role == "user"));
+    }
+
+    [Fact]
+    [DisplayName("Stream 通道_零插件_依次产出开始_增量_完成")]
+    public async Task StreamAsync_NoPlugins_EmitsStartContentDone()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal("message_start", events.First().Type);
+        Assert.Equal("message_done", events.Last().Type);
+        Assert.Contains(events, e => e.Type == "content_delta");
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal(1, client.StreamCalls);
+    }
+
+    [Fact]
+    [DisplayName("Handler_取消后跳过模型调用")]
+    public async Task ChatAsync_CancelHandler_SkipsModel()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, new ChatHandlerChain([new CancelHandler()]));
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.True(result.HasError);
+        Assert.Equal("blocked", result.ErrorCode);
+        Assert.Equal(0, client.ChatCalls);
+    }
+
+    [Fact]
+    [DisplayName("Handler_通过上下文交换数据并注入 system 片段")]
+    public async Task Handlers_ExchangeDataThroughContext()
+    {
+        var client = new FakeChatClient();
+        var writer = new WriteContextHandler();
+        var reader = new ReadContextHandler();
+        var core = new ChatFlowCore(client, new ChatHandlerChain([writer, reader]));
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("ok", reader.Seen);
+        Assert.Contains(client.LastRequest!.Messages, m => m.Role == "system" && (m.Content as String)?.Contains("CTX") == true);
+    }
+
+    [Fact]
+    [DisplayName("Handler_可读取 MessageFlowContext 的历史消息")]
+    public async Task Handler_CanReadMessageFlowContextHistory()
+    {
+        var client = new FakeChatClient();
+        var handler = new HistoryAwareHandler();
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]));
+
+        var request = CreateRequest();
+        request.HistoryMessages.Add(new DbChatMessage { Role = "assistant", Content = "previous" });
+
+        await core.ChatAsync(request);
+
+        Assert.Equal(1, handler.HistoryCount);
+    }
+
+    [Fact]
+    [DisplayName("Filter_仅在请求显式启用时执行")]
+    public async Task Filters_OnlyRunWhenEnabled()
+    {
+        var client = new FakeChatClient();
+        var filter = new CountingFilter();
+        var core = new ChatFlowCore(client, filters: [filter]);
+
+        var disabled = CreateRequest();
+        disabled.EnableFilters = false;
+        await core.ChatAsync(disabled);
+        Assert.Equal(0, filter.Calls);
+
+        var enabled = CreateRequest();
+        enabled.EnableFilters = true;
+        await core.ChatAsync(enabled);
+        Assert.Equal(1, filter.Calls);
+    }
+
+    [Fact]
+    [DisplayName("Interceptor_命中缓存时短路模型调用")]
+    public async Task Interceptor_CanShortCircuit()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, new ChatHandlerChain([new CachedInterceptor()]));
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.Contains(events, e => e.Type == "content_delta" && e.Content == "cached");
+        Assert.Equal("message_done", events.Last().Type);
+    }
+
+    #region 辅助
+
+    private static ChatFlowRequest CreateRequest(String content = "hello") => new()
+    {
+        Model = new ModelConfig { Code = "test-model" },
+        Messages = [new AiChatMessage { Role = "user", Content = content }],
+        UserId = 1,
+        ConversationId = 1,
+    };
+
+    private sealed class FakeChatClient : IChatClient
+    {
+        public String Content { get; set; } = "你好";
+        public Int32 ChatCalls { get; private set; }
+        public Int32 StreamCalls { get; private set; }
+        public IChatRequest? LastRequest { get; private set; }
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            ChatCalls++;
+            LastRequest = request;
+
+            var response = new ChatResponse { Usage = new UsageDetails { InputTokens = 1, OutputTokens = 2, TotalTokens = 3 } };
+            response.Add(Content, finishReason: FinishReason.Stop);
+            return Task.FromResult<IChatResponse>(response);
+        }
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            StreamCalls++;
+            LastRequest = request;
+
+            var first = new ChatResponse();
+            first.AddDelta("你");
+            var second = new ChatResponse { Usage = new UsageDetails { TotalTokens = 3 } };
+            second.AddDelta("好", finishReason: FinishReason.Stop);
+
+            yield return first;
+            yield return second;
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class WriteContextHandler : IChatHandler
+    {
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            context["token"] = "ok";
+            context.SystemSegments.Add("CTX");
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class ReadContextHandler : IChatHandler
+    {
+        public String? Seen { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+        {
+            Seen = context["token"] as String;
+            return Task.CompletedTask;
+        }
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CancelHandler : IChatHandler
+    {
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            context.HasError = true;
+            context.FlowControl = ChatFlowControl.Cancel;
+            context.CancelCode = "blocked";
+            context.CancelMessage = "blocked by test";
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class HistoryAwareHandler : IChatHandler
+    {
+        public Int32 HistoryCount { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            if (context is MessageFlowContext flow) HistoryCount = flow.HistoryMessages.Count;
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CountingFilter : IChatFilter
+    {
+        public Int32 Calls { get; private set; }
+
+        public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return next(context, cancellationToken);
+        }
+
+        public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class CachedInterceptor : IChatHandler
+    {
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Interceptor;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            yield return ChatStreamEvent.ContentDelta("cached");
+            await Task.CompletedTask;
+        }
+    }
+
+    #endregion
+}
+
+

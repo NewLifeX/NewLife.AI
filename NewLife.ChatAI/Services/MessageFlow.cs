@@ -21,7 +21,8 @@ namespace NewLife.ChatAI.Services;
 
 /// <summary>消息生成流程基类。承载 <b>Validate → Prepare → Execute → Persist → PostProcess</b> 五段式模板方法，
 /// 对外暴露 4 大入口：<see cref="StreamMessageAsync"/> / <see cref="RegenerateMessageAsync"/> /
-/// <see cref="RegenerateStreamAsync"/> / <see cref="EditAndResendStreamAsync"/></summary>
+/// <see cref="RegenerateStreamAsync"/> / <see cref="EditAndResendStreamAsync"/>；
+/// 另提供 <see cref="ChatAsync"/> / <see cref="StreamAsync"/> 两条薄通道，只接收准备好的消息与模型配置，不查询数据库</summary>
 /// <remarks>
 /// <para>
 /// 所有关键步骤方法均为 <c>protected virtual</c>，派生类（ChatAI 社区版 / StarChat 商用版）可按需覆盖以注入差异化逻辑。
@@ -65,6 +66,73 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     #endregion
 
     #region 生成入口
+
+    /// <summary>非流式对话通道。只接收准备好的消息与模型配置，不查询数据库、不做协议转换。</summary>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>对话结果</returns>
+    public virtual async Task<ChatFlowResult> ChatAsync(ChatFlowRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+
+        if (request.Model is not ModelConfig model)
+            return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_INVALID", ErrorMessage = "模型配置无效" };
+
+        using var rawClient = modelService.CreateClient(model);
+        if (rawClient == null)
+            return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_UNAVAILABLE", ErrorMessage = L.T("Model '{0}' is unavailable", model.Code) };
+
+        var chain = new ChatHandlerChain(request.Handlers ?? []);
+        var core = new ChatFlowCore(
+            rawClient,
+            chain,
+            request.EnableFilters ? ChatFilters : [],
+            request.EnableTools ? ToolProviders : [],
+            setting as IToolSetting,
+            log)
+        {
+            Tracer = tracer,
+        };
+
+        return await core.ChatAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>流式对话通道。只接收准备好的消息与模型配置，不查询数据库、不做协议转换。</summary>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件序列</returns>
+    public virtual async IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+
+        if (request.Model is not ModelConfig model)
+        {
+            yield return ChatStreamEvent.ErrorEvent("MODEL_INVALID", "模型配置无效");
+            yield break;
+        }
+
+        using var rawClient = modelService.CreateClient(model);
+        if (rawClient == null)
+        {
+            yield return ChatStreamEvent.ErrorEvent("MODEL_UNAVAILABLE", L.T("Model '{0}' is unavailable", model.Code));
+            yield break;
+        }
+
+        var chain = new ChatHandlerChain(request.Handlers ?? []);
+        var core = new ChatFlowCore(
+            rawClient,
+            chain,
+            request.EnableFilters ? ChatFilters : [],
+            request.EnableTools ? ToolProviders : [],
+            setting as IToolSetting,
+            log)
+        {
+            Tracer = tracer,
+        };
+
+        await foreach (var ev in core.StreamAsync(request, cancellationToken).ConfigureAwait(false))
+            yield return ev;
+    }
 
     /// <summary>非流式重新生成 AI 回复。构建上下文后通过非流式 Handler 三段式调用链执行（OnBefore → InvokeLlmDirectAsync → OnAfter），
     /// 结果直接写入上下文收集器后由事后 Handler 持久化。拦截器洋葱（<see cref="ChatHandlerCapabilities.Interceptor"/>）仅适用于流式路径，此方法不经过拦截器洋葱</summary>

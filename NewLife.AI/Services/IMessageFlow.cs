@@ -4,9 +4,11 @@ using NewLife.AI.Models;
 namespace NewLife.AI.Services;
 
 /// <summary>消息生成流程契约。统一对外暴露 4 大入口（流式发送 / 重生成 / 流式重生成 / 编辑重发），
-/// 以及辅助操作（停止生成 / 自动生成标题）。派生项目实现具体的实体绑定与持久化</summary>
+/// 以及辅助操作（停止生成 / 自动生成标题）；另提供 <see cref="ChatAsync"/> / <see cref="StreamAsync"/>
+/// 两条薄通道，只接收准备好的消息与模型配置。派生项目实现具体的实体绑定与持久化</summary>
 /// <remarks>
 /// <para>四段式入口由 <see cref="FlowKind"/> 区分，所有方法默认绑定到当前用户上下文。</para>
+/// <para>薄通道不查询数据库、不做协议转换；入口适配器负责准备消息与落库。</para>
 /// <para>实现类应保证：</para>
 /// <list type="bullet">
 /// <item><description><b>流式方法</b>：以 <see cref="ChatStreamEvent"/> 序列形式回传，包含开始 / 增量 / 完成 / 错误事件</description></item>
@@ -16,6 +18,18 @@ namespace NewLife.AI.Services;
 /// </remarks>
 public interface IMessageFlow
 {
+    /// <summary>非流式对话通道。核心只接收准备好的消息与模型配置，不查询数据库、不做协议转换</summary>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>对话结果</returns>
+    Task<ChatFlowResult> ChatAsync(ChatFlowRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>流式对话通道。核心只接收准备好的消息与模型配置，不查询数据库、不做协议转换</summary>
+    /// <param name="request">对话流请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件序列</returns>
+    IAsyncEnumerable<ChatStreamEvent> StreamAsync(ChatFlowRequest request, CancellationToken cancellationToken = default);
+
     /// <summary>流式发送新消息。用户发起新轮对话的主入口</summary>
     /// <param name="conversationId">会话编号</param>
     /// <param name="request">消息请求</param>
