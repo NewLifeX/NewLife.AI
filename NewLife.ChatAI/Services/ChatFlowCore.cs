@@ -351,10 +351,13 @@ public class ChatFlowCore(
         if (pipeline is DelegatingChatClient delegating) delegating.LeaveOpen = true;
         using var _ = pipeline;
         var req = ChatRequest.Create(context.ContextMessages, context.Options, stream: true);
+        req["IChatContext"] = context;
 
         var thinkingStart = 0L;
         String? finishReason = null;
         var hasToolClient = false;
+        var rawToolCalls = new List<ToolCall>();
+        var emittedToolCallIds = new HashSet<String>(StringComparer.Ordinal);
 
         await foreach (var chunk in pipeline.GetStreamingResponseAsync(req, cancellationToken).ConfigureAwait(false))
         {
@@ -393,15 +396,11 @@ public class ChatFlowCore(
             if (!String.IsNullOrEmpty(delta.ReasoningContent))
             {
                 if (thinkingStart == 0) thinkingStart = Runtime.TickCount64;
-                context.ThinkingBuilder.Append(delta.ReasoningContent);
                 yield return ChatStreamEvent.ThinkingDelta(delta.ReasoningContent);
             }
 
             if (delta.Content is String text && !String.IsNullOrEmpty(text))
-            {
-                context.ContentBuilder.Append(text);
                 yield return ChatStreamEvent.ContentDelta(text);
-            }
 
             // 服务端联网工具：保存原始调用链供多轮签名回传，并推送引用角标数据
             if (delta.ServerToolCalls != null)
@@ -420,17 +419,26 @@ public class ChatFlowCore(
                 yield return ChatStreamEvent.WebCitationEvent(citationJson);
             }
 
-            // 无工具循环时，透传模型返回的工具调用增量
+            // 无工具循环时，累积并透传模型返回的工具调用增量
             if (!hasToolClient && delta.ToolCalls is { Count: > 0 } calls)
             {
                 foreach (var tc in calls)
                 {
+                    MergeToolCallDelta(rawToolCalls, tc);
+
                     var id = tc.Id;
                     var name = tc.Function?.Name;
-                    if (!id.IsNullOrEmpty() && !name.IsNullOrEmpty())
+                    if (!id.IsNullOrEmpty() && !name.IsNullOrEmpty() && emittedToolCallIds.Add(id))
                         yield return ChatStreamEvent.ToolCallStart(id, name, tc.Function?.Arguments);
                 }
             }
+        }
+
+        // 无工具循环时，把累积完成的工具调用一次性通知客户端
+        if (!hasToolClient && rawToolCalls.Count > 0)
+        {
+            foreach (var tc in rawToolCalls)
+                yield return ChatStreamEvent.ToolCallDone(tc.Id, tc.Function?.Arguments);
         }
 
         if (context.ThinkingBuilder.Length > 0 && thinkingStart > 0)
@@ -448,6 +456,7 @@ public class ChatFlowCore(
         if (pipeline is DelegatingChatClient delegating) delegating.LeaveOpen = true;
         using var _ = pipeline;
         var req = ChatRequest.Create(context.ContextMessages, context.Options, stream: false);
+        req["IChatContext"] = context;
         var response = ChatResponse.From(await pipeline.GetResponseAsync(req, cancellationToken).ConfigureAwait(false));
 
         var choice = response.Messages?.FirstOrDefault();
@@ -502,6 +511,42 @@ public class ChatFlowCore(
     #endregion
 
     #region 辅助
+
+    /// <summary>合并流式工具调用增量。相同编号的 name 取首次，arguments 按增量拼接。</summary>
+    /// <param name="collector">累积列表</param>
+    /// <param name="delta">增量工具调用</param>
+    private static void MergeToolCallDelta(List<ToolCall> collector, ToolCall delta)
+    {
+        if (delta == null) return;
+
+        var id = delta.Id;
+        var existing = id.IsNullOrEmpty() ? null : collector.FirstOrDefault(e => e.Id == id);
+        if (existing == null)
+        {
+            collector.Add(new ToolCall
+            {
+                Id = id,
+                Type = delta.Type,
+                Function = delta.Function == null ? null : new FunctionCall
+                {
+                    Name = delta.Function.Name,
+                    Arguments = delta.Function.Arguments,
+                },
+            });
+            return;
+        }
+
+        if (!String.IsNullOrEmpty(delta.Function?.Name))
+        {
+            existing.Function ??= new FunctionCall();
+            existing.Function.Name = delta.Function!.Name;
+        }
+        if (!String.IsNullOrEmpty(delta.Function?.Arguments))
+        {
+            existing.Function ??= new FunctionCall();
+            existing.Function.Arguments += delta.Function!.Arguments;
+        }
+    }
 
     /// <summary>从请求创建消息流上下文。只复制数据，不访问数据库。</summary>
     private static MessageFlowContext CreateContext(ChatFlowRequest request)
