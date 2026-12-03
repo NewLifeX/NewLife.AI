@@ -1,4 +1,4 @@
-<!-- generated from README.md by tools/sync-readme-package.ps1; do not edit -->
+<!-- generated from README.md by sync-readme-package.ps1; do not edit -->
 
 # NewLife.AI
 
@@ -18,7 +18,7 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-CN.md) | [繁體中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-TW.md) | [Español](https://github.com/NewLifeX/NewLife.AI/blob/master/README.es.md) | [Deutsch](https://github.com/NewLifeX/NewLife.AI/blob/master/README.de.md) | [日本語](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ja.md) | [Français](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fr.md) | [Português](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pt.md) | [Русский](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ru.md) | [한국어](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ko.md) | [العربية](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ar.md)
+🌐 [简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-CN.md) | [繁體中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-TW.md) | [Español](https://github.com/NewLifeX/NewLife.AI/blob/master/README.es.md) | [Deutsch](https://github.com/NewLifeX/NewLife.AI/blob/master/README.de.md) | [日本語](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ja.md) | [Français](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fr.md) | [Português](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pt.md) | [Русский](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ru.md) | [Italiano](https://github.com/NewLifeX/NewLife.AI/blob/master/README.it.md) | [Nederlands](https://github.com/NewLifeX/NewLife.AI/blob/master/README.nl.md) | [Polski](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pl.md) | [Türkçe](https://github.com/NewLifeX/NewLife.AI/blob/master/README.tr.md) | [Bahasa Indonesia](https://github.com/NewLifeX/NewLife.AI/blob/master/README.id.md) | [فارسی](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fa.md) | [한국어](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ko.md) | [Tiếng Việt](https://github.com/NewLifeX/NewLife.AI/blob/master/README.vi.md) | [العربية](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ar.md) | [ไทย](https://github.com/NewLifeX/NewLife.AI/blob/master/README.th.md) | [Bahasa Melayu](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ms.md)
 <!-- lang:end -->
 
 
