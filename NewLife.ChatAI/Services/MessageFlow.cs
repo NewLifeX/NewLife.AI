@@ -205,7 +205,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
             // Step3: 走不查库的薄通道；历史、落库、实体装配都由本适配器提前完成
             var result = await ChatAsync(CreateThinRequest(flow, setting.EnableFunctionCalling), cancellationToken).ConfigureAwait(false);
-            if (result.HasError)
+            // Handler 错误沿用旧路径：保留已生成内容；模型错误向上抛出，由外层统一转 null
+            if (result.HasError && result.ErrorCode != "HANDLER_ERROR")
             {
                 if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
                 throw new InvalidOperationException(result.ErrorMessage ?? "Regenerate failed");
