@@ -184,6 +184,37 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("Stream 通道_After处理器只看到一份累积内容")]
+    public async Task StreamAsync_AfterHandlerSeesContentOnce()
+    {
+        var handler = new CaptureContentHandler();
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+
+        await foreach (var _ in core.StreamAsync(CreateRequest())) { }
+
+        Assert.Equal("你好", handler.Content);
+    }
+
+    [Fact]
+    [DisplayName("Stream 通道_透传模式_合并工具调用增量并输出完成事件")]
+    public async Task StreamAsync_PassthroughToolDeltas_MergesAndEmitsDone()
+    {
+        var core = new ChatFlowCore(new ToolDeltaChatClient());
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        var start = Assert.Single(events.Where(e => e.Type == "tool_call_start"));
+        Assert.Equal("call_1", start.ToolCallId);
+        Assert.Equal("search", start.Name);
+
+        var done = Assert.Single(events.Where(e => e.Type == "tool_call_done"));
+        Assert.Equal("call_1", done.ToolCallId);
+        Assert.Equal("{\"q\":\"x\"}", done.Result);
+    }
+
+    [Fact]
     [DisplayName("核心_适配器未提供助手消息时_上下文保持为空")]
     public async Task ChatAsync_NoAssistantMessage_LeavesNull()
     {
@@ -277,6 +308,49 @@ public class ChatFlowCoreTests
         public void Dispose() { }
     }
 
+    private sealed class ToolDeltaChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var first = new ChatResponse();
+            var firstChoice = first.AddDelta(null);
+            firstChoice.Delta = new AiChatMessage
+            {
+                ToolCalls =
+                [
+                    new ToolCall
+                    {
+                        Id = "call_1",
+                        Function = new FunctionCall { Name = "search", Arguments = "{\"q\":" },
+                    },
+                ],
+            };
+            yield return first;
+
+            var second = new ChatResponse { Usage = new UsageDetails { TotalTokens = 1 } };
+            var secondChoice = second.AddDelta(null, finishReason: FinishReason.ToolCalls);
+            secondChoice.Delta = new AiChatMessage
+            {
+                ToolCalls =
+                [
+                    new ToolCall
+                    {
+                        Id = "call_1",
+                        Function = new FunctionCall { Arguments = "\"x\"}" },
+                    },
+                ],
+            };
+            yield return second;
+
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
     private sealed class WriteContextHandler : IChatHandler
     {
         public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
@@ -324,6 +398,23 @@ public class ChatFlowCoreTests
         }
 
         public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureContentHandler : IChatHandler
+    {
+        public String? Content { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+        {
+            Content = context.ContentBuilder.ToString();
+            return Task.CompletedTask;
+        }
 
         public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
     }

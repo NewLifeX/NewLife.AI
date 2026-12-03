@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Clients;
@@ -129,6 +130,24 @@ public class GatewayDomainModeTests
     }
 
     [Fact]
+    [DisplayName("网关流式纯转发—透传内容、工具调用、服务端工具与引用")]
+    public async Task StreamGatewayAsync_ThinMode_PropagatesEvents()
+    {
+        var flow = new StreamingFlow(new ChatSetting(), new StreamingRichChatClient());
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.StreamGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None))
+            events.Add(ev);
+
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Single(events.Where(e => e.Type == "tool_call_start"));
+        Assert.Single(events.Where(e => e.Type == "tool_call_done"));
+        Assert.Single(events.Where(e => e.Type == "server_tool_calls"));
+        Assert.Single(events.Where(e => e.Type == "web_citation"));
+        Assert.Equal("message_done", events.Last().Type);
+    }
+
+    [Fact]
     [DisplayName("网关非流式纯转发—透传工具调用、服务端工具与引用")]
     public async Task CompletionGatewayAsync_ThinMode_PropagatesToolCallsAndCitations()
     {
@@ -186,6 +205,42 @@ public class GatewayDomainModeTests
     private sealed class RichFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
     {
         protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
+
+    private sealed class StreamingFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
+    {
+        protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
+
+    private sealed class StreamingRichChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var first = new ChatResponse();
+            var firstChoice = first.AddDelta("你");
+            firstChoice.Delta!.ToolCalls =
+            [
+                new ToolCall
+                {
+                    Id = "call_1",
+                    Function = new FunctionCall { Name = "search", Arguments = "{}" },
+                },
+            ];
+            firstChoice.Delta.ServerToolCalls = new[] { new { type = "web_search", signature = "sig" } };
+            firstChoice.Delta.Annotations = [new { url = "https://example.com", title = "示例" }];
+            yield return first;
+
+            var second = new ChatResponse { Usage = new UsageDetails { TotalTokens = 2 } };
+            second.AddDelta("好", finishReason: FinishReason.Stop);
+            yield return second;
+
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class RichChatClient : IChatClient
