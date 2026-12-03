@@ -38,6 +38,9 @@ public class ChatFlowRequest
     /// <summary>思考模式</summary>
     public ThinkingMode ThinkingMode { get; set; }
 
+    /// <summary>流程类型。null 时 Chat 通道默认 Chat，Stream 通道默认 Stream</summary>
+    public FlowKind? Kind { get; set; }
+
     /// <summary>显式绑定的技能编号。0 表示不指定，由插件按会话/项目解析</summary>
     public Int32 SkillId { get; set; }
 

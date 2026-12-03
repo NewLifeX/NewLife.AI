@@ -30,6 +30,9 @@ public class ChatClientPipelineOptions
 
     /// <summary>是否在最内层装配字节统计。默认 true</summary>
     public Boolean EnableUsageByte { get; set; } = true;
+
+    /// <summary>工具客户端装配后的扩展回调。在字节统计包装前调用，可直接设置 ToolChatClient 的检查点/审批钩子</summary>
+    public Action<ToolChatClient>? ConfigureToolClient { get; set; }
 }
 
 /// <summary>客户端管道工厂。统一装配“过滤器 → 工具循环 → 字节统计”，保证所有调用方顺序一致。</summary>
@@ -58,7 +61,27 @@ public static class ChatClientPipeline
 
         var providers = options.ToolProviders;
         if (options.EnableTools && providers.Length > 0 && options.ToolSetting != null)
-            builder = builder.UseTools(options.ToolApprovalProvider, options.ToolSetting, options.SelectedTools, options.ToolResultStorage, providers);
+        {
+            if (options.ConfigureToolClient != null)
+            {
+                builder = builder.Use(inner =>
+                {
+                    var toolClient = new ToolChatClient(inner, providers)
+                    {
+                        ApprovalProvider = options.ToolApprovalProvider,
+                        ToolSetting = options.ToolSetting,
+                        SelectedTools = options.SelectedTools,
+                        ResultStorage = options.ToolResultStorage,
+                    };
+                    options.ConfigureToolClient(toolClient);
+                    return toolClient;
+                });
+            }
+            else
+            {
+                builder = builder.UseTools(options.ToolApprovalProvider, options.ToolSetting, options.SelectedTools, options.ToolResultStorage, providers);
+            }
+        }
 
         if (options.EnableUsageByte) builder = builder.Use(inner => new UsageByteChatClient(inner));
 

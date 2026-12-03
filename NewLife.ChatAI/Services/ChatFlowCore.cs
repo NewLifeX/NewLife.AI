@@ -53,6 +53,9 @@ public class ChatFlowCore(
     /// <summary>追踪器</summary>
     public ITracer? Tracer { get; set; }
 
+    /// <summary>工具客户端装配后的扩展回调。供适配器挂检查点、审批等钩子</summary>
+    public Action<ToolChatClient, IChatContext>? ConfigureToolClient { get; set; }
+
     #endregion
 
     #region 两条通道
@@ -66,7 +69,7 @@ public class ChatFlowCore(
         if (request == null) throw new ArgumentNullException(nameof(request));
 
         var context = CreateContext(request);
-        context.Kind = FlowKind.Chat;
+        context.Kind = request.Kind ?? FlowKind.Chat;
 
         try
         {
@@ -110,7 +113,7 @@ public class ChatFlowCore(
         if (request == null) throw new ArgumentNullException(nameof(request));
 
         var context = CreateContext(request);
-        context.Kind = FlowKind.Stream;
+        context.Kind = request.Kind ?? FlowKind.Stream;
 
         var model = request.Model?.Code ?? "";
         yield return ChatStreamEvent.MessageStart(request.AssistantMessageId, model, request.UserMessageId);
@@ -498,6 +501,8 @@ public class ChatFlowCore(
             EnableTools = request.EnableTools,
             EnableUsageByte = request.EnableUsageByte,
         };
+        if (ConfigureToolClient != null)
+            options.ConfigureToolClient = tcc => ConfigureToolClient(tcc, context);
 
         if (request.EnableFilters)
         {

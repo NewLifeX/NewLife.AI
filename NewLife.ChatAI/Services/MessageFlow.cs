@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using NewLife.AI.Clients;
 using NewLife.AI.Filters;
+using NewLife.AI.Interfaces;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Handlers;
 using NewLife.Collections;
@@ -85,7 +86,46 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         log)
     {
         Tracer = tracer,
+        ConfigureToolClient = ConfigureToolClient,
     };
+
+    /// <summary>工具客户端装配后的扩展点。派生类可挂检查点、审批等钩子</summary>
+    /// <param name="client">工具客户端</param>
+    /// <param name="context">对话上下文</param>
+    protected virtual void ConfigureToolClient(ToolChatClient client, IChatContext context) { }
+
+    /// <summary>把已准备好的上下文包装成薄通道请求</summary>
+    /// <param name="flow">对话上下文</param>
+    /// <param name="enableTools">是否启用工具循环</param>
+    /// <returns>对话流请求</returns>
+    protected virtual ChatFlowRequest CreateThinRequest(MessageFlowContext flow, Boolean enableTools)
+    {
+        var request = new ChatFlowRequest
+        {
+            Kind = flow.Kind,
+            Source = flow.Source,
+            UserId = flow.UserId,
+            ConversationId = flow.Conversation?.Id ?? 0,
+            Model = flow.ModelConfig,
+            Messages = flow.ContextMessages,
+            Options = flow.Options,
+            ThinkingMode = flow.ThinkingMode,
+            SkillId = flow.SkillId,
+            Environment = flow.Environment,
+            Conversation = flow.Conversation,
+            UserMessage = flow.UserMessage,
+            AssistantMessage = flow.AssistantMessage,
+            HistoryMessages = flow.HistoryMessages.Cast<IChatMessage>().ToList(),
+            Handlers = [.. ResolveChain(flow).Handlers],
+            EnableFilters = true,
+            EnableTools = enableTools,
+        };
+
+        foreach (var kv in flow.Items)
+            request.Items[kv.Key] = kv.Value;
+
+        return request;
+    }
 
     /// <summary>非流式对话通道。只接收准备好的消息与模型配置，不查询数据库、不做协议转换。</summary>
     /// <param name="request">对话流请求</param>
@@ -163,8 +203,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // Step2: 构建对话上下文
             await BuildContextForRegenerateAsync(flow, cancellationToken).ConfigureAwait(false);
 
-            // Step3: 通过非流式 Handler 三段式调用链执行（持久化由事后 Handler 完成）
-            await InvokeNonStreamAsync(flow, cancellationToken).ConfigureAwait(false);
+            // Step3: 走不查库的薄通道；历史、落库、实体装配都由本适配器提前完成
+            var result = await ChatAsync(CreateThinRequest(flow, setting.EnableFunctionCalling), cancellationToken).ConfigureAwait(false);
+            if (result.HasError)
+            {
+                if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+                throw new InvalidOperationException(result.ErrorMessage ?? "Regenerate failed");
+            }
 
             //flow.AssistantMessage.ElapsedMs = flow.Usage?.ElapsedMs ?? 0;
 
@@ -1962,6 +2007,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             ToolApprovalProvider = ToolApprovalProvider,
             ToolResultStorage = ToolResultStorage,
             EnableTools = useTools,
+            ConfigureToolClient = tcc => ConfigureToolClient(tcc, context),
         };
         foreach (var filter in ChatFilters)
             options.Filters.Add(filter);
