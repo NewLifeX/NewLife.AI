@@ -195,4 +195,19 @@ public class ChatHandlerChainTests
         chain.Add(new TestHandler("b", ChatHandlerCapabilities.Before));
         Assert.Equal(2, chain.Count);
     }
+
+    [Fact]
+    [DisplayName("Handlers—按注册顺序返回快照，不随后续新增变化")]
+    public void Handlers_ReturnsSnapshotInRegistrationOrder()
+    {
+        var chain = new ChatHandlerChain();
+        chain.Add(new TestHandler("a", ChatHandlerCapabilities.Before));
+        chain.Add(new TestHandler("b", ChatHandlerCapabilities.After));
+
+        var snapshot = chain.Handlers;
+        chain.Add(new TestHandler("c", ChatHandlerCapabilities.Before));
+
+        Assert.Equal(new[] { "a", "b" }, snapshot.Select(h => ((TestHandler)h).Name));
+        Assert.Equal(3, chain.Handlers.Count);
+    }
 }
