@@ -215,6 +215,20 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("核心_请求技能编号写入上下文")]
+    public async Task ChatAsync_SkillId_WritesContext()
+    {
+        var handler = new CaptureSkillHandler();
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+        var request = CreateRequest();
+        request.SkillId = 42;
+
+        await core.ChatAsync(request);
+
+        Assert.Equal(42, handler.SkillId);
+    }
+
+    [Fact]
     [DisplayName("核心_适配器未提供助手消息时_上下文保持为空")]
     public async Task ChatAsync_NoAssistantMessage_LeavesNull()
     {
@@ -394,6 +408,23 @@ public class ChatFlowCoreTests
             context.FlowControl = ChatFlowControl.Cancel;
             context.CancelCode = "blocked";
             context.CancelMessage = "blocked by test";
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureSkillHandler : IChatHandler
+    {
+        public Int32 SkillId { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            SkillId = context.SkillId;
             return Task.CompletedTask;
         }
 
