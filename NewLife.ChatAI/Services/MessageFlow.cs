@@ -58,7 +58,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     {
         var handlers = services?.GetServices<IChatHandler>() ?? [];
         if (setting is ChatSetting chatSetting && !chatSetting.EnableOptionalPlugins)
-            return ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.All);
+            return ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.Web);
 
         return services?.GetService<ChatHandlerChain>() ?? new ChatHandlerChain(handlers);
     }

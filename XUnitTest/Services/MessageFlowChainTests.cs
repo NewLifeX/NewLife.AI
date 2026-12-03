@@ -35,6 +35,19 @@ public class MessageFlowChainTests
     }
 
     [Fact]
+    [DisplayName("关闭可选插件—保留 Web 范围的必选插件")]
+    public void InitialChain_OptionalDisabled_KeepsWebScopedMandatory()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IChatHandler, ScopedMandatoryHandler>();
+        using var provider = services.BuildServiceProvider();
+
+        var flow = new TestFlow(provider, new ChatSetting { EnableOptionalPlugins = false });
+
+        Assert.Single(flow.Handlers);
+    }
+
+    [Fact]
     [DisplayName("开启可选插件—沿用 DI 注册的完整链")]
     public void InitialChain_OptionalEnabled_UsesRegisteredChain()
     {
@@ -112,4 +125,12 @@ public class MessageFlowChainTests
 
     [ChatPlugin(false, Group = "Test")]
     private sealed class OptionalTestHandler : ChatHandlerBase { }
+
+    [ChatPlugin(true, Group = "Test")]
+    private sealed class ScopedMandatoryHandler : ChatHandlerBase, IChatHandlerScope
+    {
+        public ChatFlowSource SupportedSources => ChatFlowSource.Web;
+
+        public ChatHandlerTier Tier => ChatHandlerTier.Core;
+    }
 }

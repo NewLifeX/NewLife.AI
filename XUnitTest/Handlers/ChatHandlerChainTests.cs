@@ -52,7 +52,7 @@ public class ChatHandlerChainTests
     }
 
     // 实现范围声明的处理器（BuildFor 过滤用）
-    private class ScopedHandler : TestHandler, IChatHandlerScope
+    private sealed class ScopedHandler : TestHandler, IChatHandlerScope
     {
         public ScopedHandler(String name, ChatFlowSource sources, ChatHandlerTier tier, ChatHandlerCapabilities caps = ChatHandlerCapabilities.Before)
             : base(name, caps)
@@ -65,10 +65,6 @@ public class ChatHandlerChainTests
 
         public ChatHandlerTier Tier { get; }
     }
-
-    [ChatPlugin(true, Group = "Test")]
-    private sealed class MandatoryScopedHandler(String name, ChatFlowSource sources, ChatHandlerTier tier)
-        : ScopedHandler(name, sources, tier) { }
 
     [Fact]
     [DisplayName("BeforeHandlers—标注排序值的排前面，未标注按注册序")]
@@ -238,17 +234,6 @@ public class ChatHandlerChainTests
 
         Assert.Equal(1, chain.Count);
         Assert.True(ChatHandlerChain.IsMandatory(chain.Handlers[0]));
-    }
-
-    [Fact]
-    [DisplayName("BuildMandatory—All 来源不过滤带范围声明的必选插件")]
-    public void BuildMandatory_AllSource_KeepsScopedHandler()
-    {
-        var chain = ChatHandlerChain.BuildMandatory(
-            [new MandatoryScopedHandler("web", ChatFlowSource.Web, ChatHandlerTier.Core)],
-            ChatFlowSource.All);
-
-        Assert.Equal(1, chain.Count);
     }
 
     [Fact]

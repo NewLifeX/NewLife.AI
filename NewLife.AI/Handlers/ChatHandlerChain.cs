@@ -232,7 +232,7 @@ public class ChatHandlerChain
 
     /// <summary>根据来源与链模式从全量 Handler 集合中构建适合当前渠道的处理器链</summary>
     /// <param name="handlers">DI 解析的全量 <see cref="IChatHandler"/> 集合</param>
-    /// <param name="source">当前消息流来源（Web / Gateway / Channel）；<see cref="ChatFlowSource.All"/> 表示不按来源过滤</param>
+    /// <param name="source">当前消息流来源（Web / Gateway / Channel）</param>
     /// <param name="fullChain">true = 完整链（保留所有 <see cref="ChatHandlerTier.Full"/> Handler）；
     /// false = 精简链（仅保留 <see cref="ChatHandlerTier.Core"/> Handler）</param>
     /// <param name="includeOptional">是否包含可选插件。false 时只保留 <see cref="ChatPluginAttribute.Mandatory"/> 标记的处理器</param>
@@ -257,8 +257,8 @@ public class ChatHandlerChain
                 return fullChain;
             }
 
-            // 来源不匹配：直接剔除。All 表示不按来源过滤
-            if (source != ChatFlowSource.All && !scope.SupportedSources.HasFlag(source)) return false;
+            // 来源不匹配：直接剔除
+            if (!scope.SupportedSources.HasFlag(source)) return false;
 
             // Core 级别：无论完整/精简链均保留
             if (scope.Tier == ChatHandlerTier.Core) return true;
