@@ -72,6 +72,21 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>客户端实例；不可用时返回 null</returns>
     protected virtual IChatClient? CreateClient(ModelConfig model) => modelService.CreateClient(model);
 
+    /// <summary>创建消息层核心。派生类可覆盖以替换处理器、过滤器或工具装配。</summary>
+    /// <param name="rawClient">原始模型客户端</param>
+    /// <param name="request">对话流请求</param>
+    /// <returns>消息层核心</returns>
+    protected virtual ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request) => new(
+        rawClient,
+        new ChatHandlerChain(request.Handlers ?? []),
+        request.EnableFilters ? ChatFilters : [],
+        request.EnableTools ? ToolProviders : [],
+        setting as IToolSetting,
+        log)
+    {
+        Tracer = tracer,
+    };
+
     /// <summary>非流式对话通道。只接收准备好的消息与模型配置，不查询数据库、不做协议转换。</summary>
     /// <param name="request">对话流请求</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -87,17 +102,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (rawClient == null)
             return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_UNAVAILABLE", ErrorMessage = L.T("Model '{0}' is unavailable", model.Code) };
 
-        var chain = new ChatHandlerChain(request.Handlers ?? []);
-        var core = new ChatFlowCore(
-            rawClient,
-            chain,
-            request.EnableFilters ? ChatFilters : [],
-            request.EnableTools ? ToolProviders : [],
-            setting as IToolSetting,
-            log)
-        {
-            Tracer = tracer,
-        };
+        var core = CreateCore(rawClient, request);
 
         return await core.ChatAsync(request, cancellationToken).ConfigureAwait(false);
     }
@@ -123,17 +128,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield break;
         }
 
-        var chain = new ChatHandlerChain(request.Handlers ?? []);
-        var core = new ChatFlowCore(
-            rawClient,
-            chain,
-            request.EnableFilters ? ChatFilters : [],
-            request.EnableTools ? ToolProviders : [],
-            setting as IToolSetting,
-            log)
-        {
-            Tracer = tracer,
-        };
+        var core = CreateCore(rawClient, request);
 
         await foreach (var ev in core.StreamAsync(request, cancellationToken).ConfigureAwait(false))
             yield return ev;
