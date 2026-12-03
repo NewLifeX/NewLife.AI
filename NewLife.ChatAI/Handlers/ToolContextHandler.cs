@@ -30,8 +30,15 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="toolRegistry">工具注册表；用于把历史记录中的旧工具名别名解析为新工具名</param>
 /// <param name="intentRouter">意图路由服务；不为 null 且开关开启时，在剩余仓位内使用 AI 直选工具</param>
 [ChatHandlerOrder(Before = 100)]
-public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null, IIntentRouter? intentRouter = null) : ChatHandlerBase
+public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null, IIntentRouter? intentRouter = null) : ChatHandlerBase, IChatHandlerScope
 {
+    /// <inheritdoc/>
+    /// <remarks>网关透传模式下工具由客户端管理，不进入服务端工具选择</remarks>
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;
+
+    /// <inheritdoc/>
+    public ChatHandlerTier Tier => ChatHandlerTier.Full;
+
     /// <inheritdoc/>
     public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
 

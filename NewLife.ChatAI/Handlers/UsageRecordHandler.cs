@@ -6,8 +6,8 @@
 public class UsageRecordHandler(UsageService? usageService) : ChatHandlerBase, IChatHandlerScope
 {
     /// <inheritdoc/>
-    /// <remarks>用量记录适用于所有渠道</remarks>
-    public ChatFlowSource SupportedSources => ChatFlowSource.All;
+    /// <remarks>网关用量由网关出口适配器记录，此处只覆盖 Web 与渠道</remarks>
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;
 
     /// <inheritdoc/>
     /// <remarks>用量属于核心运营能力，精简链模式下仍需执行</remarks>
@@ -25,8 +25,8 @@ public class UsageRecordHandler(UsageService? usageService) : ChatHandlerBase, I
         if (usageService == null) return Task.CompletedTask;
         //if (context is not MessageFlowContext flow) return Task.CompletedTask;
 
-        // 网关来源的用量由网关出口适配器（GatewayService2.RecordUsage，Source=Gateway）统一落库并扣减配额；
-        // 网关流无持久化消息实体（messageId=0，无幂等保护），此处再以 Source=Chat 记录会造成 UsageRecord 双写
+        // 网关来源的用量由网关出口适配器（GatewayController / GatewayService.RecordUsage）统一落库并扣减配额，
+        // 避免直接调用本处理器时以 Source=Chat 造成 UsageRecord 双写
         if (context.Source == ChatFlowSource.Gateway) return Task.CompletedTask;
 
         // 主流程用量（Source=Chat）。渠道来源暂由本 Handler 记录（渠道适配器侧暂无独立用量记录点）
