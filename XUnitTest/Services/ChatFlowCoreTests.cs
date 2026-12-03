@@ -184,6 +184,27 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("Stream 通道_流后处理钩子按核心后与链后顺序执行")]
+    public async Task StreamAsync_HooksRunBeforeAndAfterDone()
+    {
+        var core = new ChatFlowCore(new FakeChatClient())
+        {
+            AfterCoreStream = (_, _) => CoreHookEvents("core-hook"),
+            AfterChainStream = (_, _) => CoreHookEvents("chain-hook"),
+        };
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        var coreHook = events.FindIndex(e => e.Content == "core-hook");
+        var done = events.FindIndex(e => e.Type == "message_done");
+        var chainHook = events.FindIndex(e => e.Content == "chain-hook");
+        Assert.True(coreHook >= 0 && coreHook < done);
+        Assert.True(chainHook > done);
+    }
+
+    [Fact]
     [DisplayName("Stream 通道_After处理器只看到一份累积内容")]
     public async Task StreamAsync_AfterHandlerSeesContentOnce()
     {
@@ -288,6 +309,12 @@ public class ChatFlowCoreTests
     }
 
     #region 辅助
+
+    private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
+    {
+        yield return ChatStreamEvent.ContentDelta(content);
+        await Task.CompletedTask;
+    }
 
     private static ChatFlowRequest CreateRequest(String content = "hello") => new()
     {
