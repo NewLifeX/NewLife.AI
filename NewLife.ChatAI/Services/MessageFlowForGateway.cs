@@ -78,7 +78,7 @@ public class MessageFlowForGateway : MessageFlow
     protected override IList<DbChatMessage> LoadHistoryMessages(Int64 conversationId, Int32 maxRounds) => [];
 
     /// <summary>网关流式对话入口。绕过数据库操作，直接使用调用方已构建好的 <paramref name="messages"/> 发起 LLM 调用。
-    /// 经过 <see cref="ChatHandlerChain"/> 三段式链路（OnBefore → <see cref="MessageFlow.CoreStreamAsync"/> → OnAfter），
+    /// 经过 <see cref="ChatHandlerChain"/> 三段式链路（OnBefore → 模型 → OnAfter），
     /// 以及 <see cref="MessageFlow.ChatFilters"/> 过滤器链。
     /// </summary>
     /// <param name="messages">完整上下文消息列表（含系统提示词）</param>
@@ -100,7 +100,7 @@ public class MessageFlowForGateway : MessageFlow
         }
     }
 
-    /// <summary>网关非流式对话入口。调用 <see cref="InvokeNonStreamAsync"/> 直接获取 LLM 完整响应，无 SSE 流聚合开销</summary>
+    /// <summary>网关非流式对话入口。走薄通道直接获取 LLM 完整响应，无 SSE 流聚合开销</summary>
     /// <remarks>OnBefore/OnAfter Handler 链完整执行；Interceptor（洋葱）Handler 不参与非流式路径</remarks>
     /// <param name="messages">完整上下文消息列表（含系统提示词）</param>
     /// <param name="modelConfig">目标模型配置</param>
