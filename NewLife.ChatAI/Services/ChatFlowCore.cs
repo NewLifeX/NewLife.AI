@@ -93,6 +93,8 @@ public class ChatFlowCore(
             Usage = context.Usage,
             FinishReason = context.FinishReason,
             ToolCalls = context.ToolCalls,
+            ServerToolCalls = context["ServerToolCalls"] as String,
+            WebCitations = context["WebCitations"] as String,
             HasError = context.HasError,
             ErrorCode = context.CancelCode,
             ErrorMessage = context.CancelMessage,

@@ -19,6 +19,12 @@ public class ChatFlowResult
     /// <summary>工具调用记录</summary>
     public IList<ToolCallDto> ToolCalls { get; set; } = [];
 
+    /// <summary>服务端工具调用原始 JSON。供网关等适配器原样透传</summary>
+    public String? ServerToolCalls { get; set; }
+
+    /// <summary>网页引用原始 JSON。供网关等适配器原样透传</summary>
+    public String? WebCitations { get; set; }
+
     /// <summary>是否出现错误</summary>
     public Boolean HasError { get; set; }
 
