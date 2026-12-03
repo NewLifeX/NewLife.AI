@@ -52,6 +52,13 @@ public class ChatHandlerChain
     public static Boolean IsMandatory(IChatHandler handler)
         => handler != null && handler.GetType().GetCustomAttribute<ChatPluginAttribute>()?.Mandatory == true;
 
+    /// <summary>只构建必选插件链。用于“关闭所有可选插件”的入口或降级模式。</summary>
+    /// <param name="handlers">全量处理器</param>
+    /// <param name="source">入口来源</param>
+    /// <returns>仅含必选处理器的链</returns>
+    public static ChatHandlerChain BuildMandatory(IEnumerable<IChatHandler> handlers, ChatFlowSource source)
+        => BuildFor(handlers.Where(IsMandatory), source, fullChain: true);
+
     /// <summary>已注册的处理器总数</summary>
     public Int32 Count
     {
