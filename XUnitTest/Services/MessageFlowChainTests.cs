@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
+using NewLife.AI.Models;
 using NewLife.ChatAI;
+using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Services;
 using Xunit;
 
@@ -44,9 +49,62 @@ public class MessageFlowChainTests
         Assert.Equal(2, flow.Handlers.Count);
     }
 
+    [Fact]
+    [DisplayName("关闭可选插件—核心对话不依赖可选处理器")]
+    public async Task ChatAsync_OptionalDisabled_CompletesWithoutOptionalHandler()
+    {
+        var optional = new CountingOptionalHandler();
+        var services = new ServiceCollection();
+        services.AddSingleton<IChatHandler>(optional);
+        using var provider = services.BuildServiceProvider();
+        var flow = new ChatFlowForTest(provider, new ChatSetting { EnableOptionalPlugins = false }, new FakeChatClient("ok"));
+
+        var result = await flow.ChatAsync(new ChatFlowRequest
+        {
+            Model = new ModelConfig { Id = 1, Code = "test-model" },
+            Messages = [new NewLife.AI.Models.ChatMessage { Role = "user", Content = "你好" }],
+        });
+
+        Assert.False(result.HasError);
+        Assert.Equal("ok", result.Content);
+        Assert.Equal(0, optional.Calls);
+    }
+
     private sealed class TestFlow(IServiceProvider services, ChatSetting setting) : MessageFlow(null!, null, setting, null, null, services)
     {
         public IReadOnlyList<IChatHandler> Handlers => Chain.Handlers;
+    }
+
+    private sealed class ChatFlowForTest(IServiceProvider services, ChatSetting setting, IChatClient client) : MessageFlow(null!, null, setting, null, null, services)
+    {
+        protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
+
+    private sealed class FakeChatClient(String content) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            var response = new ChatResponse();
+            response.Add(content, finishReason: FinishReason.Stop);
+            return Task.FromResult<IChatResponse>(response);
+        }
+
+        public IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public void Dispose() { }
+    }
+
+    [ChatPlugin(false, Group = "Test")]
+    private sealed class CountingOptionalHandler : ChatHandlerBase
+    {
+        public Int32 Calls { get; private set; }
+
+        public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.CompletedTask;
+        }
     }
 
     [ChatPlugin(true, Group = "Test")]
