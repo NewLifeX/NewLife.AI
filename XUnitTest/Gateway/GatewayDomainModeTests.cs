@@ -129,6 +129,37 @@ public class GatewayDomainModeTests
     }
 
     [Fact]
+    [DisplayName("网关非流式纯转发—透传工具调用、服务端工具与引用")]
+    public async Task CompletionGatewayAsync_ThinMode_PropagatesToolCallsAndCitations()
+    {
+        var client = new RichChatClient
+        {
+            ToolCalls =
+            [
+                new ToolCall
+                {
+                    Id = "call_1",
+                    Type = "function",
+                    Function = new FunctionCall { Name = "search", Arguments = "{}" },
+                },
+            ],
+            ServerToolCalls = new[] { new { type = "web_search", signature = "sig" } },
+            Annotations = [new { url = "https://example.com", title = "示例" }],
+        };
+        var flow = new RichFlow(new ChatSetting(), client);
+
+        var result = await flow.CompletionGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None);
+
+        var choice = result.Messages![0];
+        var message = choice.Message!;
+        Assert.Equal(FinishReason.ToolCalls, choice.FinishReason);
+        Assert.Single(message.ToolCalls!);
+        Assert.Equal("search", message.ToolCalls![0].Function!.Name);
+        Assert.NotNull(message.ServerToolCalls);
+        Assert.NotNull(message.Annotations);
+    }
+
+    [Fact]
     [DisplayName("网关非流式响应—思考内容写入 reasoning_content 而非 role")]
     public async Task CompletionGatewayAsync_WritesThinkingToReasoningContent()
     {
@@ -149,12 +180,58 @@ public class GatewayDomainModeTests
     /// <summary>用固定正文与思考内容替代真实 LLM 调用，验证网关非流式响应组装</summary>
     private sealed class ThinkingFlow(ChatSetting setting) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
     {
-        protected override Task InvokeNonStreamAsync(IChatContext context, CancellationToken cancellationToken)
+        protected override IChatClient? CreateClient(ModelConfig model) => new ThinkingChatClient();
+    }
+
+    private sealed class RichFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
+    {
+        protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
+
+    private sealed class RichChatClient : IChatClient
+    {
+        public IList<ToolCall>? ToolCalls { get; set; }
+        public Object? ServerToolCalls { get; set; }
+        public IList<Object>? Annotations { get; set; }
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
         {
-            context.ContentBuilder.Append("正文");
-            context.ThinkingBuilder.Append("思考内容");
-            return Task.CompletedTask;
+            var response = new ChatResponse { Usage = new UsageDetails { TotalTokens = 1 } };
+            var choice = response.Add("正文", "思考内容", ToolCalls is { Count: > 0 } ? FinishReason.ToolCalls : FinishReason.Stop);
+            if (choice?.Message != null)
+            {
+                choice.Message.ToolCalls = ToolCalls;
+                choice.Message.ServerToolCalls = ServerToolCalls;
+                choice.Message.Annotations = Annotations;
+            }
+            return Task.FromResult<IChatResponse>(response);
         }
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThinkingChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            var response = new ChatResponse { Usage = new UsageDetails { TotalTokens = 1 } };
+            response.Add("正文", "思考内容", FinishReason.Stop);
+            return Task.FromResult<IChatResponse>(response);
+        }
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class CoreHandler : ChatHandlerBase, IChatHandlerScope
