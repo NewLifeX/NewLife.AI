@@ -6,6 +6,7 @@ using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.Log;
+using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Services;
 
@@ -400,6 +401,23 @@ public class ChatFlowCore(
                 yield return ChatStreamEvent.ContentDelta(text);
             }
 
+            // 服务端联网工具：保存原始调用链供多轮签名回传，并推送引用角标数据
+            if (delta.ServerToolCalls != null)
+            {
+                var stcJson = delta.ServerToolCalls.ToJson();
+                if (!stcJson.IsNullOrEmpty() && stcJson != "[]")
+                {
+                    context["ServerToolCalls"] = stcJson;
+                    yield return ChatStreamEvent.ServerToolCallsEvent(stcJson);
+                }
+            }
+            if (delta.Annotations is { Count: > 0 })
+            {
+                var citationJson = delta.Annotations.ToJson();
+                context["WebCitations"] = citationJson;
+                yield return ChatStreamEvent.WebCitationEvent(citationJson);
+            }
+
             // 无工具循环时，透传模型返回的工具调用增量
             if (!hasToolClient && delta.ToolCalls is { Count: > 0 } calls)
             {
@@ -436,6 +454,14 @@ public class ChatFlowCore(
         {
             if (!String.IsNullOrEmpty(message.ReasoningContent)) context.ThinkingBuilder.Append(message.ReasoningContent);
             if (message.Content is String text && !String.IsNullOrEmpty(text)) context.ContentBuilder.Append(text);
+
+            if (message.ServerToolCalls != null)
+            {
+                var stcJson = message.ServerToolCalls.ToJson();
+                if (!stcJson.IsNullOrEmpty() && stcJson != "[]") context["ServerToolCalls"] = stcJson;
+            }
+            if (message.Annotations is { Count: > 0 })
+                context["WebCitations"] = message.Annotations.ToJson();
 
             if (message.ToolCalls is { Count: > 0 } calls)
             {
