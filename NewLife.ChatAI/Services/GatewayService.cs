@@ -207,65 +207,6 @@ public class GatewayService(UsageService usageService, ModelService modelService
     #endregion
 
     #region 请求转发
-    /// <summary>非流式对话转发。支持上游 429 限流重试</summary>
-    /// <param name="request">对话请求</param>
-    /// <param name="model">模型配置</param>
-    /// <param name="appKey">应用密钥（可选）</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    /// <returns></returns>
-    public async Task<ChatResponse> ChatAsync(IChatRequest request, ModelConfig model, AppKey? appKey, CancellationToken cancellationToken = default)
-    {
-        using var rawClient = modelService.CreateClient(model);
-        if (rawClient == null)
-            throw new InvalidOperationException(L.T("Provider not found: provider type '{1}' associated with model '{0}' is not registered", model.Code, model.ProviderInfo?.Provider));
-
-        // 应用 IChatFilter 链（通用横切：日志、监控等；网关场景 ConversationId=0，filter 实现需自行处理）
-        using var client = ChatClientPipeline.Create(rawClient, new ChatClientPipelineOptions
-        {
-            Filters = [.. _chatFilters],
-            EnableTools = false,
-            EnableUsageByte = false,
-        });
-
-        ChatResponse? response = null;
-        const Int32 maxRetry = 5;
-        Exception? lastError = null;
-        for (var i = 0; i <= maxRetry; i++)
-        {
-            try
-            {
-                response = ChatResponse.From(await client.GetResponseAsync(request, cancellationToken).ConfigureAwait(false));
-                break;
-            }
-            catch (HttpRequestException ex) when (Is429(ex) && i < maxRetry)
-            {
-                lastError = ex;
-                var delay = GetRetryDelay(i);
-                log?.Info("Upstream rate limited (429), retry {0}, waiting {1}ms", i + 1, delay);
-                await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (i < maxRetry)
-            {
-                // 非 429 错误（如 5xx、连接超时）：记录失败并继续重试
-                lastError = ex;
-                _providerStatus?.RecordFailure(model.ProviderId);
-                log?.Error("Upstream error {0}, retry {1}", ex.GetType().Name, i + 1);
-            }
-        }
-
-        if (response == null)
-        {
-            // 重试耗尽，记录最后一次失败
-            if (lastError != null)
-                _providerStatus?.RecordFailure(model.ProviderId);
-            throw new InvalidOperationException(L.T("Upstream service rate limited, retry attempts exhausted"));
-        }
-
-        // 写入用量记录（内部完成费用计算 + 配额累加）
-        RecordUsage(appKey, model, request.ConversationId.ToLong(), response.Usage);
-
-        return response;
-    }
 
     /// <summary>流式对话转发。支持上游 429 限流重试</summary>
     /// <param name="request">对话请求</param>
