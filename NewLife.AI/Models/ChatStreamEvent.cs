@@ -67,6 +67,9 @@ public class ChatStreamEvent
 
     /// <summary>网页引用列表。web_citation 事件专用，JSON 数组 [{"url":"...","title":"...","start_index":0,"end_index":10}]</summary>
     public String? WebCitations { get; set; }
+
+    /// <summary>服务端工具调用链。server_tool_calls 事件专用，服务商返回的原始 JSON 数组（含 signature）</summary>
+    public String? ServerToolCalls { get; set; }
     #endregion
 
     #region 工厂方法
@@ -143,6 +146,11 @@ public class ChatStreamEvent
     /// <param name="webCitations">JSON 数组 [{"url":"...","title":"...","start_index":0,"end_index":10}]</param>
     /// <returns></returns>
     public static ChatStreamEvent WebCitationEvent(String webCitations) => new() { Type = "web_citation", WebCitations = webCitations };
+
+    /// <summary>服务端工具调用链事件。携带服务商返回的 server_tool_calls 原始 JSON，供网关流式透传</summary>
+    /// <param name="serverToolCalls">JSON 数组字符串</param>
+    /// <returns></returns>
+    public static ChatStreamEvent ServerToolCallsEvent(String serverToolCalls) => new() { Type = "server_tool_calls", ServerToolCalls = serverToolCalls };
 
     /// <summary>知识证据事件。携带本轮证据集编号与逐条引用元数据，供前端展示与审计。</summary>
     /// <param name="knowledgeEvidence">JSON 对象 {"evidenceSetId":"...","citations":[{"label":"S1","articleId":1,"title":"...","chunkIndex":0}]}</param>

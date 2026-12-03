@@ -630,6 +630,31 @@ public class GatewayTests
         Assert.NotNull(choice!.Delta?.ToolCalls);
         Assert.Equal("get_weather", choice.Delta.ToolCalls[0].Function?.Name);
     }
+
+    [Fact]
+    [DisplayName("ConvertEventToChunk server_tool_calls 透传到 delta")]
+    public void ConvertEventToChunk_ServerToolCalls_OutputsDelta()
+    {
+        var evt = ChatStreamEvent.ServerToolCallsEvent("""[{"index":0,"calls":[{"id":"srvtoolu_1","type":"deepseek_web_search","signature":"sig-1"}]}]""");
+        var chunk = GatewayService.ConvertEventToChunk(evt, "deepseek-flash");
+
+        Assert.NotNull(chunk);
+        var choice = Assert.Single(chunk!.Messages!);
+        Assert.NotNull(choice.Delta?.ServerToolCalls);
+    }
+
+    [Fact]
+    [DisplayName("ConvertEventToChunk web_citation 透传到 delta.annotations")]
+    public void ConvertEventToChunk_WebCitation_OutputsAnnotations()
+    {
+        var evt = ChatStreamEvent.WebCitationEvent("""[{"type":"url_citation","url_citation":{"url":"https://example.com","title":"t","start_index":0,"end_index":6}}]""");
+        var chunk = GatewayService.ConvertEventToChunk(evt, "deepseek-flash");
+
+        Assert.NotNull(chunk);
+        var choice = Assert.Single(chunk!.Messages!);
+        Assert.NotNull(choice.Delta?.Annotations);
+        Assert.Single(choice.Delta!.Annotations!);
+    }
     #endregion
 
     #region 嵌入请求兼容

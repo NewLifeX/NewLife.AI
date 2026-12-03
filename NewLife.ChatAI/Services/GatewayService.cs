@@ -366,6 +366,23 @@ public class GatewayService(UsageService usageService, ModelService modelService
             case "tool_call_error":
                 chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls, toolIndex);
                 return chunk;
+            case "server_tool_calls":
+                {
+                    // DeepSeek 服务端工具最终调用链（含 signature），原样放进 delta.server_tool_calls
+                    var choice = chunk.AddDelta(null);
+                    try { choice.Delta = new NewLife.AI.Models.ChatMessage { ServerToolCalls = new JsonParser(evt.ServerToolCalls!).Decode() }; }
+                    catch { return null; }
+                    return chunk;
+                }
+            case "web_citation":
+                {
+                    // 联网搜索引用，原样放进 delta.annotations
+                    var choice = chunk.AddDelta(null);
+                    try { choice.Delta = new NewLife.AI.Models.ChatMessage { Annotations = evt.WebCitations!.ToJsonEntity<IList<Object>>() }; }
+                    catch { return null; }
+                    if (choice.Delta.Annotations == null) return null;
+                    return chunk;
+                }
             case "message_done":
                 // 优先使用 MessageFlow 携带的真实 finish_reason（LLM 最终轮返回值），
                 // 彻底解决两类问题：①工具回合被后续 stop 覆盖（工具永不执行）；②服务端工具多轮循环后 finish_reason 缺失

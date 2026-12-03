@@ -1322,7 +1322,12 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             if (delta.ServerToolCalls != null)
             {
                 var stcJson = delta.ServerToolCalls.ToJson();
-                if (!stcJson.IsNullOrEmpty() && stcJson != "[]") context["ServerToolCalls"] = stcJson;
+                if (!stcJson.IsNullOrEmpty() && stcJson != "[]")
+                {
+                    context["ServerToolCalls"] = stcJson;
+                    // 网关流式透传：把最终调用链（含 signature）原样交给客户端
+                    yield return ChatStreamEvent.ServerToolCallsEvent(stcJson);
+                }
             }
             if (delta.Annotations is { Count: > 0 })
             {
