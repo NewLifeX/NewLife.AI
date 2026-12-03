@@ -1,6 +1,8 @@
 using NewLife.AI.Embedding;
+using NewLife.AI.Interfaces;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Tools;
+using NewLife.Collections;
 
 namespace NewLife.ChatAI.Handlers;
 
@@ -9,13 +11,14 @@ namespace NewLife.ChatAI.Handlers;
 /// <remarks>
 /// <para>仓位填充优先级（高 → 低）：</para>
 /// <list type="number">
-/// <item>SkillActivationHandler 已填入的技能引用工具（本处理器执行前已就绪）</item>
 /// <item>用户消息中的 @工具名 显式引用</item>
+/// <item>SkillActivationHandler 已填入的技能引用工具（本处理器执行前已就绪）</item>
 /// <item>用户消息触发词命中（NativeTool + MCP）</item>
 /// <item>AI 上一轮回复触发词命中</item>
 /// <item>历史 tool_call 补全（防路由缺失）</item>
 /// <item>系统工具（IsSystem=true）补满剩余仓位</item>
-/// <item>向量语义排名：对剩余未选工具按用户消息余弦相似度排序，取 Top-N 填满剩余仓位</item>
+/// <item>AI 意图路由直选：只补剩余仓位，工具名必须来自当前可见工具表</item>
+/// <item>意图摘要/能力词 + 向量语义排名：对剩余未选工具排序，取 Top-N 填满剩余仓位</item>
 /// </list>
 /// <para>工具总数 ≤ <see cref="ChatSetting.ToolSlotLimit"/> 时全量加载，不注入目录。
 /// 超出时将剩余工具以纯名称+描述格式注入尾部动态段（不含参数签名，防止 LLM 直接 tool_call）。</para>
@@ -25,22 +28,23 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="chatSetting">对话配置（读取 <see cref="ChatSetting.ToolSlotLimit"/>）</param>
 /// <param name="localEmbedder">本地文本向量化器；不为 null 时启用向量语义排名补位</param>
 /// <param name="toolRegistry">工具注册表；用于把历史记录中的旧工具名别名解析为新工具名</param>
+/// <param name="intentRouter">意图路由服务；不为 null 且开关开启时，在剩余仓位内使用 AI 直选工具</param>
 [ChatHandlerOrder(Before = 100)]
-public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null) : ChatHandlerBase
+public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null, IIntentRouter? intentRouter = null) : ChatHandlerBase
 {
     /// <inheritdoc/>
     public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
 
     /// <inheritdoc/>
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public override async Task OnBefore(IChatContext context, CancellationToken cancellationToken)
     {
         // 网关透传模式：工具调用由客户端自行管理，服务端不进行工具选择与激活
         if (context.Source == ChatFlowSource.Gateway)
-            return Task.CompletedTask;
+            return;
 
         // 关闭函数调用时，不激活任何工具（@引用/触发词/历史补全/全量填充/目录注入全部跳过）
         if (!chatSetting.EnableFunctionCalling)
-            return Task.CompletedTask;
+            return;
 
         var providers = toolProviders.ToArray();
         var messages = context.ContextMessages;
@@ -169,7 +173,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                     context.SelectedTools.Add(n);
             }
 
-            return Task.CompletedTask;
+            return;
         }
 
         // 渐进式仓位填充：高优先级工具已占位，用系统工具补满剩余仓位
@@ -178,7 +182,9 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         var systemToolNames = providers
             .SelectMany(p => p.GetTools(emptySet) ?? [])
             .Select(t => t.Function?.Name)
-            .OfType<String>();
+            .OfType<String>()
+            .ToList();
+        var systemNames = systemToolNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var remaining = threshold - context.SelectedTools.Count;
         foreach (var sysName in systemToolNames)
         {
@@ -187,19 +193,58 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                 remaining--;
         }
 
-        // 向量语义排名补位：用本地向量化器对未选工具按与用户消息的余弦相似度降序排列，取 Top-remaining
-        // 无 embedder 或用户消息为空时跳过，仓位留空（降级为纯文本目录曝光）
-        if (remaining > 0 && localEmbedder != null && !lastUserContent.IsNullOrWhiteSpace())
+        var intent = context[IntentRoutingResult.ContextKey] as IntentRoutingResult;
+        var routedSkill = intent?.Skill ?? (context.SkillId > 0 ? Skill.FindById(context.SkillId) : null);
+
+        // AI 直选：优先使用 IntentRoutingHandler 在同一次模型调用中返回的工具名；
+        // 若没有结果（技能已由规则绑定、路由在 Before=19 跳过），且当前消息没有显式 @工具，再补一次工具直选。
+        if (remaining > 0 && currentAtReferenced.Count == 0 && (intent?.Tools.Count > 0 || intentRouter is { IsEnabled: true }))
         {
-            var queryVec = localEmbedder.Embed(lastUserContent!);
+            IList<String> aiTools = intent?.Tools ?? [];
+            if (aiTools.Count == 0 && intentRouter is { IsEnabled: true } && (intent == null || !intent.ToolsEvaluated))
+            {
+                var candidates = allTools
+                    .Where(t => t.Function?.Name is { } name
+                        && !context.SelectedTools.Contains(name, StringComparer.OrdinalIgnoreCase)
+                        && !systemNames.Contains(name))
+                    .ToList();
+                candidates = RankToolCandidates(candidates, lastUserContent, routedSkill, intent);
+
+                aiTools = await intentRouter.SelectToolsAsync(context, candidates, context.SelectedTools, Math.Min(remaining, 8), cancellationToken).ConfigureAwait(false);
+            }
+
+            foreach (var name in aiTools.Take(8))
+            {
+                if (remaining <= 0) break;
+                var resolved = toolRegistry?.ResolveName(name) ?? name;
+                if (allToolNames.Contains(resolved, StringComparer.OrdinalIgnoreCase) && context.SelectedTools.Add(resolved))
+                    remaining--;
+            }
+        }
+
+        // 向量/能力词语义补位：查询词加入技能描述与路由意图摘要，能力词命中额外加权。
+        // 无 embedder、无意图信号或用户消息为空时跳过，仓位留空（降级为纯文本目录曝光）。
+        if (remaining > 0 && (localEmbedder != null || intent != null || context.SkillId > 0) && !lastUserContent.IsNullOrWhiteSpace())
+        {
+            var skill = routedSkill;
+            var queryText = BuildToolQuery(lastUserContent!, skill, intent);
+            var queryVec = localEmbedder?.Embed(queryText);
+            var terms = ResolveCapabilityTerms(intent, skill);
+
             var ranked = allTools
                 .Where(t => t.Function?.Name is { } n && !context.SelectedTools.Contains(n, StringComparer.OrdinalIgnoreCase))
                 .Select(t =>
                 {
                     var toolText = $"{t.Function!.Name}：{t.Function.Description ?? ""}".Trim();
-                    var score = CosineSimilarity(queryVec, localEmbedder.Embed(toolText));
+                    var score = queryVec != null ? CosineSimilarity(queryVec, localEmbedder!.Embed(toolText)) : 0;
+                    if (terms.Count > 0)
+                    {
+                        var hits = terms.Count(term => toolText.Contains(term, StringComparison.OrdinalIgnoreCase));
+                        if (hits > 0) score += 0.2 + Math.Min(hits, 3) * 0.05;
+                    }
                     return (Name: t.Function!.Name!, Score: score);
                 })
+                .Where(e => e.Score > 0.05)
                 .OrderByDescending(x => x.Score);
 
             foreach (var item in ranked)
@@ -207,7 +252,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                 if (remaining <= 0) break;
                 if (context.SelectedTools.Add(item.Name))
                     remaining--;
-        }
+            }
         }
 
         // 超出仓位的工具以纯文本目录注入尾部动态段（不含参数签名，防止 LLM 在无完整 schema 时直接 tool_call）
@@ -218,11 +263,75 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             context.TailSegments.Add(catalog);
             context["ToolCatalogChars"] = catalog.Length;
         }
-
-        return Task.CompletedTask;
     }
 
     #region 辅助
+    /// <summary>工具直选候选预排。候选超过 60 个时按用户消息/技能描述/意图摘要的向量相似度取前 60</summary>
+    /// <param name="candidates">未选工具候选</param>
+    /// <param name="userContent">用户消息</param>
+    /// <param name="skill">当前技能，可为 null</param>
+    /// <param name="intent">意图路由结果，可为 null</param>
+    /// <returns>预排后的候选，最多 60 个</returns>
+    private List<ChatTool> RankToolCandidates(List<ChatTool> candidates, String? userContent, ISkill? skill, IntentRoutingResult? intent)
+    {
+        if (candidates.Count <= 60) return candidates;
+        if (localEmbedder == null || userContent.IsNullOrWhiteSpace()) return candidates.Take(60).ToList();
+
+        var queryVec = localEmbedder.Embed(BuildToolQuery(userContent!, skill, intent));
+        return candidates
+            .Select(t => (Tool: t, Score: CosineSimilarity(queryVec, localEmbedder.Embed($"{t.Function!.Name}：{t.Function.Description}"))))
+            .OrderByDescending(e => e.Score)
+            .Take(60)
+            .Select(e => e.Tool)
+            .ToList();
+    }
+
+    /// <summary>构建工具语义排名查询词。用户原话 + 意图摘要 + 技能描述，提升同义改写的召回</summary>
+    /// <param name="userContent">用户消息</param>
+    /// <param name="skill">当前技能，可为 null</param>
+    /// <param name="intent">意图路由结果，可为 null</param>
+    /// <returns>查询文本</returns>
+    private static String BuildToolQuery(String userContent, ISkill? skill, IntentRoutingResult? intent)
+    {
+        var sb = Pool.StringBuilder.Get();
+        sb.Append(userContent);
+        if (intent?.Summary is { Length: > 0 } summary) sb.Append('\n').Append(summary);
+        if (intent?.Capabilities is { Count: > 0 } capabilities) sb.Append('\n').Append(String.Join(" ", capabilities));
+        if (skill?.Description is { Length: > 0 } description) sb.Append('\n').Append(description);
+        return sb.Return(true);
+    }
+
+    /// <summary>解析能力词。优先使用 AI 路由输出，缺失时回退技能触发词</summary>
+    /// <param name="intent">意图路由结果，可为 null</param>
+    /// <param name="skill">当前技能，可为 null</param>
+    /// <returns>去重后的能力词，最多 8 个</returns>
+    private static IList<String> ResolveCapabilityTerms(IntentRoutingResult? intent, ISkill? skill)
+    {
+        var result = new List<String>();
+        if (intent?.Capabilities is { Count: > 0 } capabilities)
+        {
+            foreach (var cap in capabilities)
+            {
+                var term = cap?.Trim();
+                if (term.IsNullOrEmpty() || term.Length < 2 || result.Contains(term, StringComparer.OrdinalIgnoreCase)) continue;
+                result.Add(term);
+                if (result.Count >= 8) return result;
+            }
+        }
+
+        if (result.Count == 0 && skill?.Triggers is { Length: > 0 } triggers)
+        {
+            foreach (var item in triggers.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (item.Length < 2 || result.Contains(item, StringComparer.OrdinalIgnoreCase)) continue;
+                result.Add(item);
+                if (result.Count >= 8) break;
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>按角色拼接历史消息文本，用于触发词粘滞匹配。范围与窗口一致：
     /// 不做条数截断，否则匹配边界会随每轮消息增删滑动，工具集随之变化又破坏前缀缓存</summary>
     /// <param name="messages">上下文消息</param>
