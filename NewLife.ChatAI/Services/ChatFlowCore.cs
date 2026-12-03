@@ -173,6 +173,7 @@ public class ChatFlowCore(
         }
         else if (!beforeFailed)
         {
+            context.HasError = true;
             yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "CANCELED", context.CancelMessage ?? "请求已取消");
         }
 
@@ -225,6 +226,8 @@ public class ChatFlowCore(
 
         if (context.FlowControl != ChatFlowControl.Cancel)
             await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
+        else
+            context.HasError = true;
 
         foreach (var handler in chain.AfterHandlers)
         {
