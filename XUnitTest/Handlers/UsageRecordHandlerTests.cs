@@ -64,19 +64,18 @@ public class UsageRecordHandlerTests
 
     #endregion
 
-    #region OnAfter — 来源守卫
+    #region OnAfter — 来源范围
 
     [Fact]
-    [DisplayName("OnAfter—网关来源不写用量，由网关出口统一记录")]
-    public async Task OnAfter_GatewaySource_SkipsRecord()
+    [DisplayName("网关来源—用量处理器不进入链，由网关出口统一记录")]
+    public void GatewaySource_NotIncludedInChain()
     {
         var service = new CountingUsageService();
         var handler = new UsageRecordHandler(service);
-        var flow = BuildFlow();
-        flow.Source = ChatFlowSource.Gateway;
 
-        await handler.OnAfter(flow, CancellationToken.None);
+        var chain = ChatHandlerChain.BuildFor([handler], ChatFlowSource.Gateway, fullChain: true);
 
+        Assert.DoesNotContain(handler, chain.Handlers);
         Assert.Equal(0, service.Count);
     }
 

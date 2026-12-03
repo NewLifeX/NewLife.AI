@@ -45,10 +45,6 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
     /// <inheritdoc/>
     public override async Task OnBefore(IChatContext context, CancellationToken cancellationToken)
     {
-        // 网关透传模式：工具调用由客户端自行管理，服务端不进行工具选择与激活
-        if (context.Source == ChatFlowSource.Gateway)
-            return;
-
         // 关闭函数调用时，不激活任何工具（@引用/触发词/历史补全/全量填充/目录注入全部跳过）
         if (!chatSetting.EnableFunctionCalling)
             return;

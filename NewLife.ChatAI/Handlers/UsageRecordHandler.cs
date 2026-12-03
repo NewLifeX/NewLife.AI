@@ -25,10 +25,6 @@ public class UsageRecordHandler(UsageService? usageService) : ChatHandlerBase, I
         if (usageService == null) return Task.CompletedTask;
         //if (context is not MessageFlowContext flow) return Task.CompletedTask;
 
-        // 网关来源的用量由网关出口适配器（GatewayController / GatewayService.RecordUsage）统一落库并扣减配额，
-        // 避免直接调用本处理器时以 Source=Chat 造成 UsageRecord 双写
-        if (context.Source == ChatFlowSource.Gateway) return Task.CompletedTask;
-
         // 主流程用量（Source=Chat）。渠道来源暂由本 Handler 记录（渠道适配器侧暂无独立用量记录点）
         if (context.Usage != null)
         {
