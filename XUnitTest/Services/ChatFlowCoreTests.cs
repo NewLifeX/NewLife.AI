@@ -164,6 +164,43 @@ public class ChatFlowCoreTests
         Assert.Equal("message_done", events.Last().Type);
     }
 
+    [Fact]
+    [DisplayName("Stream 通道_透传服务端工具调用与引用事件")]
+    public async Task StreamAsync_ServerToolsAndCitations_EmitEvents()
+    {
+        var client = new FakeChatClient
+        {
+            Annotations = [new { url = "https://example.com", title = "示例" }],
+            ServerToolCalls = new { type = "web_search", signature = "sig" },
+        };
+        var core = new ChatFlowCore(client);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Contains(events, e => e.Type == "server_tool_calls" && !String.IsNullOrEmpty(e.ServerToolCalls));
+        Assert.Contains(events, e => e.Type == "web_citation" && !String.IsNullOrEmpty(e.WebCitations));
+    }
+
+    [Fact]
+    [DisplayName("Chat 通道_服务端工具调用与引用写入上下文")]
+    public async Task ChatAsync_ServerToolsAndCitations_WriteContext()
+    {
+        var client = new FakeChatClient
+        {
+            Annotations = [new { url = "https://example.com", title = "示例" }],
+            ServerToolCalls = new { type = "web_search", signature = "sig" },
+        };
+        var handler = new CaptureContextHandler();
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]));
+
+        await core.ChatAsync(CreateRequest());
+
+        Assert.False(String.IsNullOrEmpty(handler.ServerToolCalls));
+        Assert.False(String.IsNullOrEmpty(handler.WebCitations));
+    }
+
     #region 辅助
 
     private static ChatFlowRequest CreateRequest(String content = "hello") => new()
@@ -182,6 +219,8 @@ public class ChatFlowCoreTests
     private sealed class FakeChatClient : IChatClient
     {
         public String Content { get; set; } = "你好";
+        public IList<Object>? Annotations { get; set; }
+        public Object? ServerToolCalls { get; set; }
         public Int32 ChatCalls { get; private set; }
         public Int32 StreamCalls { get; private set; }
         public IChatRequest? LastRequest { get; private set; }
@@ -192,7 +231,12 @@ public class ChatFlowCoreTests
             LastRequest = request;
 
             var response = new ChatResponse { Usage = new UsageDetails { InputTokens = 1, OutputTokens = 2, TotalTokens = 3 } };
-            response.Add(Content, finishReason: FinishReason.Stop);
+            var choice = response.Add(Content, finishReason: FinishReason.Stop);
+            if (choice?.Message != null)
+            {
+                choice.Message.Annotations = Annotations;
+                choice.Message.ServerToolCalls = ServerToolCalls;
+            }
             return Task.FromResult<IChatResponse>(response);
         }
 
@@ -205,6 +249,11 @@ public class ChatFlowCoreTests
             first.AddDelta("你");
             var second = new ChatResponse { Usage = new UsageDetails { TotalTokens = 3 } };
             second.AddDelta("好", finishReason: FinishReason.Stop);
+            if (second.Messages?.FirstOrDefault()?.Delta is { } delta)
+            {
+                delta.Annotations = Annotations;
+                delta.ServerToolCalls = ServerToolCalls;
+            }
 
             yield return first;
             yield return second;
@@ -261,6 +310,25 @@ public class ChatFlowCoreTests
         }
 
         public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureContextHandler : IChatHandler
+    {
+        public String? ServerToolCalls { get; private set; }
+        public String? WebCitations { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+        {
+            ServerToolCalls = context["ServerToolCalls"] as String;
+            WebCitations = context["WebCitations"] as String;
+            return Task.CompletedTask;
+        }
 
         public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
     }
