@@ -510,13 +510,8 @@ public class ChatFlowCore(
 
         var conversation = request.Conversation as Conversation
             ?? new Conversation { Id = request.ConversationId, Enable = true };
-        var assistant = request.AssistantMessage as DbChatMessage
-            ?? new DbChatMessage
-            {
-                ConversationId = request.ConversationId,
-                Role = "assistant",
-                ModelName = model.Code,
-            };
+        // 助手消息由适配器决定是否预创建；核心不凭空造实体，避免纯转发场景被持久化处理器误写
+        var assistant = request.AssistantMessage as DbChatMessage;
 
         var context = new MessageFlowContext
         {
@@ -524,7 +519,7 @@ public class ChatFlowCore(
             Conversation = conversation,
             ModelConfig = model,
             UserMessage = request.UserMessage as DbChatMessage,
-            AssistantMessage = assistant,
+            AssistantMessage = assistant!,
             HistoryMessages = request.HistoryMessages.OfType<DbChatMessage>().ToList(),
             ContextMessages = request.Messages,
             Options = request.Options,
