@@ -409,7 +409,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         if (rawClient == null) return null;
 
         // 子流程同样统计字节与估算值，保证 Title/Compact/Memory 等调用也能参与用量校准
-        using var client = new UsageByteChatClient(rawClient);
+        using var client = ChatClientPipeline.Create(rawClient, new ChatClientPipelineOptions { EnableTools = false });
 
         IList<AiChatMessage> messages = systemMessage.IsNullOrEmpty()
             ? [new AiChatMessage { Role = "user", Content = userMessage }]

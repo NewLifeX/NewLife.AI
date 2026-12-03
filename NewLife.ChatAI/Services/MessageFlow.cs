@@ -1956,25 +1956,32 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>管道客户端（调用方负责 Dispose）</returns>
     protected virtual IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
     {
-        var clientBuilder = rawClient.AsBuilder();
-        foreach (var filter in ChatFilters)
-            clientBuilder = clientBuilder.UseFilters(filter);
-
         var providers = ToolProviders;
-        if (providers.Length > 0 && setting.EnableFunctionCalling)
-        {
-            clientBuilder = clientBuilder.UseTools(ToolApprovalProvider, (IToolSetting)setting, context.SelectedTools, ToolResultStorage, providers);
+        var useTools = providers.Length > 0 && setting.EnableFunctionCalling;
 
+        var options = new ChatClientPipelineOptions
+        {
+            ToolProviders = providers,
+            ToolSetting = useTools ? setting as IToolSetting : null,
+            SelectedTools = context.SelectedTools,
+            ToolApprovalProvider = ToolApprovalProvider,
+            ToolResultStorage = ToolResultStorage,
+            EnableTools = useTools,
+        };
+        foreach (var filter in ChatFilters)
+            options.Filters.Add(filter);
+
+        var client = ChatClientPipeline.Create(rawClient, options);
+
+        if (useTools)
+        {
             // 记录本轮实际注入的工具（与 AI 收到的工具集一致）
             foreach (var p in providers)
                 foreach (var t in p.GetTools(context.SelectedTools))
                     if (t.Function?.Name != null) context.AvailableToolNames.Add(t.Function.Name);
         }
 
-        // 字节统计放在最内层：工具循环每一轮的真实请求（含合并后的工具 schema）都会经过这里
-        clientBuilder = clientBuilder.Use(inner => new UsageByteChatClient(inner));
-
-        return clientBuilder.Build();
+        return client;
     }
 
     /// <summary>解析本次请求的输入预算与输出上限</summary>

@@ -453,20 +453,21 @@ public class ChatFlowCore(
     /// <summary>按请求开关组装客户端管道。默认只加字节统计，保证零插件可运行。</summary>
     private IChatClient BuildPipeline(MessageFlowContext context, ChatFlowRequest request)
     {
-        var builder = Client.AsBuilder();
+        var options = new ChatClientPipelineOptions
+        {
+            ToolProviders = ToolProviders,
+            ToolSetting = ToolSetting,
+            SelectedTools = context.SelectedTools,
+            EnableTools = request.EnableTools,
+        };
 
-        if (request.EnableFilters && Filters.Count > 0)
+        if (request.EnableFilters)
         {
             foreach (var filter in Filters)
-                builder = builder.UseFilters(filter);
+                options.Filters.Add(filter);
         }
 
-        if (request.EnableTools && ToolProviders.Length > 0 && ToolSetting != null)
-            builder = builder.UseTools(ToolSetting, context.SelectedTools, ToolProviders);
-
-        builder = builder.Use(inner => new UsageByteChatClient(inner));
-
-        return builder.Build();
+        return ChatClientPipeline.Create(Client, options);
     }
 
     #endregion

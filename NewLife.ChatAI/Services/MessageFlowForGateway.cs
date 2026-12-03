@@ -148,12 +148,13 @@ public class MessageFlowForGateway : MessageFlow
     /// <returns>管道客户端</returns>
     protected override IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
     {
-        var clientBuilder = rawClient.AsBuilder();
-        foreach (var filter in ChatFilters)
-            clientBuilder = clientBuilder.UseFilters(filter);
-
         // ChatAI 社区版：网关始终透传，不装配 ToolChatClient
-        return clientBuilder.Build();
+        return ChatClientPipeline.Create(rawClient, new ChatClientPipelineOptions
+        {
+            Filters = [.. ChatFilters],
+            EnableTools = false,
+            EnableUsageByte = false,
+        });
     }
 
     /// <summary>构建网关对话上下文</summary>

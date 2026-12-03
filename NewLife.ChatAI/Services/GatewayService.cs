@@ -220,10 +220,12 @@ public class GatewayService(UsageService usageService, ModelService modelService
             throw new InvalidOperationException(L.T("Provider not found: provider type '{1}' associated with model '{0}' is not registered", model.Code, model.ProviderInfo?.Provider));
 
         // 应用 IChatFilter 链（通用横切：日志、监控等；网关场景 ConversationId=0，filter 实现需自行处理）
-        var clientBuilder = rawClient.AsBuilder();
-        foreach (var f in _chatFilters)
-            clientBuilder = clientBuilder.UseFilters(f);
-        using var client = clientBuilder.Build();
+        using var client = ChatClientPipeline.Create(rawClient, new ChatClientPipelineOptions
+        {
+            Filters = [.. _chatFilters],
+            EnableTools = false,
+            EnableUsageByte = false,
+        });
 
         ChatResponse? response = null;
         const Int32 maxRetry = 5;
@@ -278,10 +280,12 @@ public class GatewayService(UsageService usageService, ModelService modelService
             throw new InvalidOperationException(L.T("Provider not found: provider type '{1}' associated with model '{0}' is not registered", config.Code, config.ProviderInfo?.Provider));
 
         // 应用 IChatFilter 链
-        var streamBuilder = rawStreamClient.AsBuilder();
-        foreach (var f in _chatFilters)
-            streamBuilder = streamBuilder.UseFilters(f);
-        using var streamClient = streamBuilder.Build();
+        using var streamClient = ChatClientPipeline.Create(rawStreamClient, new ChatClientPipelineOptions
+        {
+            Filters = [.. _chatFilters],
+            EnableTools = false,
+            EnableUsageByte = false,
+        });
 
         IAsyncEnumerable<IChatResponse>? stream = null;
         const Int32 maxRetry = 5;
