@@ -184,6 +184,18 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("核心_适配器未提供助手消息时_上下文保持为空")]
+    public async Task ChatAsync_NoAssistantMessage_LeavesNull()
+    {
+        var handler = new CaptureAssistantHandler();
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+
+        await core.ChatAsync(CreateRequest());
+
+        Assert.Null(handler.AssistantMessage);
+    }
+
+    [Fact]
     [DisplayName("Chat 通道_服务端工具调用与引用写入上下文")]
     public async Task ChatAsync_ServerToolsAndCitations_WriteContext()
     {
@@ -308,6 +320,23 @@ public class ChatFlowCoreTests
             context.FlowControl = ChatFlowControl.Cancel;
             context.CancelCode = "blocked";
             context.CancelMessage = "blocked by test";
+            return Task.CompletedTask;
+        }
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureAssistantHandler : IChatHandler
+    {
+        public IChatMessage? AssistantMessage { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+        {
+            AssistantMessage = context.AssistantMessage;
             return Task.CompletedTask;
         }
 
