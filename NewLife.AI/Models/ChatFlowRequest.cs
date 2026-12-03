@@ -38,6 +38,9 @@ public class ChatFlowRequest
     /// <summary>思考模式</summary>
     public ThinkingMode ThinkingMode { get; set; }
 
+    /// <summary>显式绑定的技能编号。0 表示不指定，由插件按会话/项目解析</summary>
+    public Int32 SkillId { get; set; }
+
     /// <summary>本轮环境信息。日期/时区/位置/平台/语言</summary>
     public ChatEnvironment Environment { get; set; } = new();
 

@@ -570,6 +570,7 @@ public class ChatFlowCore(
             ContextMessages = request.Messages,
             Options = request.Options,
             ThinkingMode = request.ThinkingMode,
+            SkillId = request.SkillId,
             Source = request.Source,
             Environment = request.Environment,
         };
