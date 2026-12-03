@@ -195,10 +195,12 @@ public class ChatFlowCoreTests
         var handler = new CaptureContextHandler();
         var core = new ChatFlowCore(client, new ChatHandlerChain([handler]));
 
-        await core.ChatAsync(CreateRequest());
+        var result = await core.ChatAsync(CreateRequest());
 
         Assert.False(String.IsNullOrEmpty(handler.ServerToolCalls));
         Assert.False(String.IsNullOrEmpty(handler.WebCitations));
+        Assert.Equal(handler.ServerToolCalls, result.ServerToolCalls);
+        Assert.Equal(handler.WebCitations, result.WebCitations);
     }
 
     #region 辅助
