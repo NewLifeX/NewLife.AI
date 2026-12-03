@@ -36,6 +36,36 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("IMessageFlow_ChatAsync_走薄通道")]
+    public async Task MessageFlow_ChatAsync_UsesThinChannel()
+    {
+        var client = new FakeChatClient { Content = "薄通道" };
+        var flow = new TestMessageFlow(client);
+
+        var result = await flow.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("薄通道", result.Content);
+        Assert.Equal(1, client.ChatCalls);
+    }
+
+    [Fact]
+    [DisplayName("IMessageFlow_StreamAsync_走薄通道")]
+    public async Task MessageFlow_StreamAsync_UsesThinChannel()
+    {
+        var client = new FakeChatClient();
+        var flow = new TestMessageFlow(client);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal("message_start", events.First().Type);
+        Assert.Equal("message_done", events.Last().Type);
+        Assert.Equal(1, client.StreamCalls);
+    }
+
+    [Fact]
     [DisplayName("Stream 通道_零插件_依次产出开始_增量_完成")]
     public async Task StreamAsync_NoPlugins_EmitsStartContentDone()
     {
@@ -143,6 +173,11 @@ public class ChatFlowCoreTests
         UserId = 1,
         ConversationId = 1,
     };
+
+    private sealed class TestMessageFlow(IChatClient client) : MessageFlow(null!, null, new ChatSetting(), null, Logger.Null, null)
+    {
+        protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
 
     private sealed class FakeChatClient : IChatClient
     {

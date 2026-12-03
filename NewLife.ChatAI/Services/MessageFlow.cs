@@ -67,6 +67,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     #region 生成入口
 
+    /// <summary>创建模型客户端。派生类可覆盖，用于测试或替换客户端实现。</summary>
+    /// <param name="model">模型配置</param>
+    /// <returns>客户端实例；不可用时返回 null</returns>
+    protected virtual IChatClient? CreateClient(ModelConfig model) => modelService.CreateClient(model);
+
     /// <summary>非流式对话通道。只接收准备好的消息与模型配置，不查询数据库、不做协议转换。</summary>
     /// <param name="request">对话流请求</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -78,7 +83,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (request.Model is not ModelConfig model)
             return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_INVALID", ErrorMessage = "模型配置无效" };
 
-        using var rawClient = modelService.CreateClient(model);
+        using var rawClient = CreateClient(model);
         if (rawClient == null)
             return new ChatFlowResult { HasError = true, ErrorCode = "MODEL_UNAVAILABLE", ErrorMessage = L.T("Model '{0}' is unavailable", model.Code) };
 
@@ -111,7 +116,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield break;
         }
 
-        using var rawClient = modelService.CreateClient(model);
+        using var rawClient = CreateClient(model);
         if (rawClient == null)
         {
             yield return ChatStreamEvent.ErrorEvent("MODEL_UNAVAILABLE", L.T("Model '{0}' is unavailable", model.Code));
