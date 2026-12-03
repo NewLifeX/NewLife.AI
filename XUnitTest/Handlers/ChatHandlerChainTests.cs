@@ -45,6 +45,12 @@ public class ChatHandlerChainTests
         public EarlyHandler() : base("early", ChatHandlerCapabilities.Before) { }
     }
 
+    [ChatPlugin(true, Group = "Test")]
+    private sealed class MandatoryHandler : TestHandler
+    {
+        public MandatoryHandler() : base("mandatory", ChatHandlerCapabilities.Before) { }
+    }
+
     // 实现范围声明的处理器（BuildFor 过滤用）
     private sealed class ScopedHandler : TestHandler, IChatHandlerScope
     {
@@ -194,6 +200,14 @@ public class ChatHandlerChainTests
         chain.Add(new TestHandler("a", ChatHandlerCapabilities.Before));
         chain.Add(new TestHandler("b", ChatHandlerCapabilities.Before));
         Assert.Equal(2, chain.Count);
+    }
+
+    [Fact]
+    [DisplayName("IsMandatory—读取 ChatPlugin 元数据")]
+    public void IsMandatory_ReadsAttribute()
+    {
+        Assert.True(ChatHandlerChain.IsMandatory(new MandatoryHandler()));
+        Assert.False(ChatHandlerChain.IsMandatory(new TestHandler("optional", ChatHandlerCapabilities.Before)));
     }
 
     [Fact]
