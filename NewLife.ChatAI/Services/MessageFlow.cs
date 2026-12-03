@@ -165,7 +165,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var core = CreateCore(rawClient, request);
         core.Context = flow;
         await foreach (var ev in core.StreamAsync(request, cancellationToken).ConfigureAwait(false))
-            yield return ev;
+        {
+            // 核心只产出原始错误事件；由适配器统一翻译成渠道可读文案，并写入 DeferredError 供持久化
+            if (ev.Type == "error")
+                yield return await BuildErrorEventAsync(flow, ev.Code ?? "STREAM_ERROR", ev.Error ?? ev.Message, null, cancellationToken).ConfigureAwait(false);
+            else
+                yield return ev;
+        }
     }
 
     /// <summary>把已准备好的上下文包装成薄通道请求</summary>

@@ -49,8 +49,29 @@ public class MessageFlowForWebTests
             => ExecuteStreamAsync(context, cancellationToken);
     }
 
+    [Fact]
+    [DisplayName("Web 流式适配器把核心原始错误翻译成友好错误事件")]
+    public async Task ExecuteStreamAsync_TranslatesCoreError()
+    {
+        var flow = new TestWebFlow(new FakeChatClient { Error = "insufficient balance" });
+        var context = new MessageFlowContext
+        {
+            ModelConfig = new ModelConfig { Id = 1, Code = "test-model" },
+            ContextMessages = [new AiChatMessage { Role = "user", Content = "你好" }],
+        };
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.Execute(context, CancellationToken.None))
+            events.Add(ev);
+
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("PROVIDER_QUOTA_EXCEEDED", error.Code);
+        Assert.Same(error, context.DeferredError);
+    }
+
     private sealed class FakeChatClient : IChatClient
     {
+        public String? Error { get; set; }
         public Int32 StreamCalls { get; private set; }
 
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
@@ -59,6 +80,8 @@ public class MessageFlowForWebTests
         public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             StreamCalls++;
+
+            if (Error != null) throw new InvalidOperationException(Error);
 
             var first = new ChatResponse();
             first.AddDelta("你");
