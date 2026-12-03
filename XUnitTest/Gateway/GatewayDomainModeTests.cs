@@ -148,6 +148,18 @@ public class GatewayDomainModeTests
     }
 
     [Fact]
+    [DisplayName("网关薄通道—复用 BuildPipelineClient 的管道装配")]
+    public async Task CompletionGatewayAsync_UsesBuildPipelineClient()
+    {
+        var flow = new PipelineObservingFlow(new ChatSetting(), new ThinkingChatClient());
+
+        var result = await flow.CompletionGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None);
+
+        Assert.True(flow.PipelineCalled);
+        Assert.Equal("正文", result.Messages![0].Message!.Content);
+    }
+
+    [Fact]
     [DisplayName("网关非流式纯转发—透传工具调用、服务端工具与引用")]
     public async Task CompletionGatewayAsync_ThinMode_PropagatesToolCallsAndCitations()
     {
@@ -200,6 +212,19 @@ public class GatewayDomainModeTests
     private sealed class ThinkingFlow(ChatSetting setting) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
     {
         protected override IChatClient? CreateClient(ModelConfig model) => new ThinkingChatClient();
+    }
+
+    private sealed class PipelineObservingFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
+    {
+        public Boolean PipelineCalled { get; private set; }
+
+        protected override IChatClient? CreateClient(ModelConfig model) => client;
+
+        protected override IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
+        {
+            PipelineCalled = true;
+            return base.BuildPipelineClient(rawClient, context);
+        }
     }
 
     private sealed class RichFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
