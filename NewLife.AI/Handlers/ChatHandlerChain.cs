@@ -46,6 +46,12 @@ public class ChatHandlerChain
         get { lock (_lock) return [.. _handlers]; }
     }
 
+    /// <summary>判断处理器是否属于必选插件集。标记 <see cref="ChatPluginAttribute.Mandatory"/> 的处理器不能被可选开关关闭。</summary>
+    /// <param name="handler">处理器实例</param>
+    /// <returns>true=必选；false=可选</returns>
+    public static Boolean IsMandatory(IChatHandler handler)
+        => handler != null && handler.GetType().GetCustomAttribute<ChatPluginAttribute>()?.Mandatory == true;
+
     /// <summary>已注册的处理器总数</summary>
     public Int32 Count
     {
