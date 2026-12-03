@@ -48,7 +48,20 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// 对外暴露 <see cref="ChatHandlerChain.BeforeHandlers"/> / <see cref="ChatHandlerChain.AfterHandlers"/> / <see cref="ChatHandlerChain.Interceptors"/> 三个有序视图。
     /// 为空链时核心仍会执行（仅 LLM 调用，无任何事前/事后扩展）。
     /// 派生类可在构造函数体内覆盖，以注入专属 Handler 子集（如 GatewayMessageFlow）</summary>
-    protected ChatHandlerChain Chain = services?.GetService<ChatHandlerChain>() ?? new ChatHandlerChain(services?.GetServices<IChatHandler>() ?? []);
+    protected ChatHandlerChain Chain = CreateInitialChain(services, setting);
+
+    /// <summary>创建默认处理器链。关闭可选插件时只保留必选插件</summary>
+    /// <param name="services">服务提供者</param>
+    /// <param name="setting">对话配置</param>
+    /// <returns>处理器链</returns>
+    private static ChatHandlerChain CreateInitialChain(IServiceProvider? services, IChatSetting setting)
+    {
+        var handlers = services?.GetServices<IChatHandler>() ?? [];
+        if (setting is ChatSetting chatSetting && !chatSetting.EnableOptionalPlugins)
+            return ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.All);
+
+        return services?.GetService<ChatHandlerChain>() ?? new ChatHandlerChain(handlers);
+    }
 
     /// <summary>工具提供者集合（DbToolProvider / McpClientService 等），由 DI 解析。供 <see cref="InvokeLlmAsync"/> 使用</summary>
     protected IToolProvider[] ToolProviders = services?.GetServices<IToolProvider>().ToArray() ?? [];

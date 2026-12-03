@@ -64,7 +64,7 @@ public class MessageFlowForGateway : MessageFlow
         //   领域模式关闭 → 精简链（Core 级处理器：配额、用量等，纯净转发）
         //   领域模式开启 → 完整链（含知识进化、用户记忆等高级能力）
         var allHandlers = services?.GetServices<IChatHandler>() ?? [];
-        Chain = ChatHandlerChain.BuildFor(allHandlers, ChatFlowSource.Gateway, setting.EnableGatewayDomainMode);
+        Chain = ChatHandlerChain.BuildFor(allHandlers, ChatFlowSource.Gateway, setting.EnableGatewayDomainMode, setting.EnableOptionalPlugins);
     }
 
     #endregion

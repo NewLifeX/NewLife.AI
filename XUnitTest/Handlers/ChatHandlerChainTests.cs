@@ -211,6 +211,20 @@ public class ChatHandlerChainTests
     }
 
     [Fact]
+    [DisplayName("BuildFor—关闭可选插件时只保留必选插件")]
+    public void BuildFor_WithoutOptional_KeepsMandatoryOnly()
+    {
+        var chain = ChatHandlerChain.BuildFor(
+            [new MandatoryHandler(), new TestHandler("optional", ChatHandlerCapabilities.Before)],
+            ChatFlowSource.Web,
+            fullChain: true,
+            includeOptional: false);
+
+        Assert.Equal(1, chain.Count);
+        Assert.True(ChatHandlerChain.IsMandatory(chain.Handlers[0]));
+    }
+
+    [Fact]
     [DisplayName("BuildMandatory—只保留必选插件")]
     public void BuildMandatory_KeepsOnlyMandatory()
     {

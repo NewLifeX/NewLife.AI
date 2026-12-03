@@ -274,6 +274,11 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("启用用量统计")]
     public Boolean EnableUsageStats { get; set; } = true;
 
+    /// <summary>启用可选插件。关闭后只保留 ChatPluginAttribute 标记的必选插件，核心对话仍可完成</summary>
+    [Category("功能开关")]
+    [Description("启用可选插件。关闭后只保留必选插件（配额、内容安全等）")]
+    public Boolean EnableOptionalPlugins { get; set; } = true;
+
     #endregion
 
     #region 知识进化

@@ -235,6 +235,7 @@ public class ChatHandlerChain
     /// <param name="source">当前消息流来源（Web / Gateway / Channel）</param>
     /// <param name="fullChain">true = 完整链（保留所有 <see cref="ChatHandlerTier.Full"/> Handler）；
     /// false = 精简链（仅保留 <see cref="ChatHandlerTier.Core"/> Handler）</param>
+    /// <param name="includeOptional">是否包含可选插件。false 时只保留 <see cref="ChatPluginAttribute.Mandatory"/> 标记的处理器</param>
     /// <returns>已按来源和层级过滤的新 <see cref="ChatHandlerChain"/> 实例</returns>
     /// <remarks>
     /// <para><b>过滤规则：</b></para>
@@ -245,9 +246,10 @@ public class ChatHandlerChain
     ///   <item>来源匹配且 Tier == Full 且 <paramref name="fullChain"/> == false → 剔除</item>
     /// </list>
     /// </remarks>
-    public static ChatHandlerChain BuildFor(IEnumerable<IChatHandler> handlers, ChatFlowSource source, Boolean fullChain)
+    public static ChatHandlerChain BuildFor(IEnumerable<IChatHandler> handlers, ChatFlowSource source, Boolean fullChain, Boolean includeOptional = true)
     {
-        var filtered = handlers.Where(h =>
+        var sourceHandlers = includeOptional ? handlers : handlers.Where(IsMandatory);
+        var filtered = sourceHandlers.Where(h =>
         {
             if (h is not IChatHandlerScope scope)
             {
