@@ -20,11 +20,13 @@ public class LiteLLMClientTests
     private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         public List<String> Requests { get; } = [];
+        public List<String> Bodies { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request.RequestUri!.ToString());
-            return Task.FromResult(handler(request));
+            Bodies.Add(request.Content == null ? "" : await request.Content.ReadAsStringAsync().ConfigureAwait(false));
+            return handler(request);
         }
     }
 
@@ -144,5 +146,64 @@ public class LiteLLMClientTests
         Assert.Equal(2, handler.Requests.Count);
         Assert.EndsWith("/v1/rerank", handler.Requests[1]);
         Assert.Single(response.Results);
+    }
+
+    [Fact]
+    [DisplayName("LiteLLM_腾讯云拒绝thinking参数_非流式剔除后重试成功")]
+    public async Task Chat_RejectedThinking_RetriesWithoutParam()
+    {
+        const String errBody = """{"error":{"message":"litellm.InternalServerError: InternalServerError: TencentException - AsyncCompletions.create() got an unexpected keyword argument 'thinking'","type":null,"param":null,"code":"500"}}""";
+        const String okBody = """{"id":"c1","object":"chat.completion","created":1735689600,"model":"tx-deepseek-flash","choices":[{"index":0,"message":{"role":"assistant","content":"好"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""";
+        var count = 0;
+        var handler = new FakeHandler(_ => Interlocked.Increment(ref count) == 1
+            ? Json(errBody, HttpStatusCode.InternalServerError)
+            : Json(okBody));
+        using var client = NewClient(handler);
+
+        var response = await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "tx-deepseek-flash",
+            Messages = [new ChatMessage { Role = "user", Content = "hi" }],
+            EnableThinking = true,
+        });
+
+        Assert.Equal("好", response.Text);
+        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Contains("\"thinking\"", handler.Bodies[0]);
+        Assert.DoesNotContain("\"thinking\"", handler.Bodies[1]);
+    }
+
+    [Fact]
+    [DisplayName("LiteLLM_腾讯云拒绝thinking参数_流式剔除后重试成功")]
+    public async Task ChatStream_RejectedThinking_RetriesWithoutParam()
+    {
+        const String errBody = """{"error":{"message":"litellm.InternalServerError: InternalServerError: TencentException - AsyncCompletions.create() got an unexpected keyword argument 'thinking'","type":null,"param":null,"code":"500"}}""";
+        const String sse = """
+            data: {"id":"c1","object":"chat.completion.chunk","created":1735689600,"model":"tx-deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":"好"},"finish_reason":null}]}
+
+            data: [DONE]
+
+            """;
+        var count = 0;
+        var handler = new FakeHandler(_ => Interlocked.Increment(ref count) == 1
+            ? Json(errBody, HttpStatusCode.InternalServerError)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sse, Encoding.UTF8, "text/event-stream") });
+        using var client = NewClient(handler);
+
+        var text = new StringBuilder();
+        await foreach (var chunk in client.GetStreamingResponseAsync(new ChatRequest
+        {
+            Model = "tx-deepseek-flash",
+            Messages = [new ChatMessage { Role = "user", Content = "hi" }],
+            EnableThinking = true,
+        }))
+        {
+            if (chunk.Text != null) text.Append(chunk.Text);
+        }
+
+        Assert.Equal("好", text.ToString());
+        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Contains("\"thinking\"", handler.Bodies[0]);
+        Assert.DoesNotContain("\"thinking\"", handler.Bodies[1]);
     }
 }

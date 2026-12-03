@@ -28,6 +28,36 @@ public class LiteLLMChatClient(AiClientOptions options) : OpenAIChatClient(optio
         : this(new AiClientOptions { ApiKey = apiKey, Model = model, Endpoint = endpoint }) { }
     #endregion
 
+    #region 兼容处理
+    /// <summary>服务商拒绝 thinking 参数时的兼容补救</summary>
+    /// <remarks>
+    /// LiteLLM v1.100.0 之前，腾讯云（tencent/TokenHub）适配器把 thinking 作为顶层关键字参数传给 OpenAI SDK，
+    /// 直接抛 TypeError 并由网关转成 500；火山云等适配器不受影响。剔除 thinking 后重试一次；
+    /// 升级网关后该错误不再出现，此兜底自动失效。
+    /// </remarks>
+    /// <param name="body">已构建的请求体</param>
+    /// <param name="ex">服务商返回的异常</param>
+    /// <returns>已剔除 thinking 且可以安全重试时返回 true</returns>
+    protected override Boolean TryRecoverRequest(Object body, ApiException ex)
+    {
+        var message = ex.Message;
+        if (message.IndexOf("unexpected keyword argument", StringComparison.OrdinalIgnoreCase) < 0) return false;
+        if (message.IndexOf("'thinking'", StringComparison.OrdinalIgnoreCase) < 0 &&
+            message.IndexOf("\"thinking\"", StringComparison.OrdinalIgnoreCase) < 0) return false;
+
+        switch (body)
+        {
+            case IDictionary<String, Object> dic:
+                return dic.Remove("thinking");
+            case ChatCompletionRequest cr when cr.Thinking != null:
+                cr.Thinking = null;
+                return true;
+        }
+
+        return false;
+    }
+    #endregion
+
     #region 模型明细（/model/info）
     /// <summary>获取 LiteLLM 模型明细。优先 /model/info，失败回退 /v1/model/info</summary>
     /// <param name="cancellationToken">取消令牌</param>

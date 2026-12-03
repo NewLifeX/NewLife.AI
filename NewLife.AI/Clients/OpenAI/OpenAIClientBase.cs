@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using NewLife.AI.Models;
+using NewLife.Remoting;
 using NewLife.Serialization;
 
 namespace NewLife.AI.Clients.OpenAI;
@@ -39,7 +40,30 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
     #endregion
 
     #region IChatClient
-    /// <summary>流式对话（OpenAI SSE 格式）</summary>
+    /// <summary>非流式对话（OpenAI Chat Completions）。子类完成请求补救时重试一次</summary>
+    /// <param name="request">对话请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>完整的对话响应</returns>
+    protected override async Task<IChatResponse> ChatAsync(IChatRequest request, CancellationToken cancellationToken = default)
+    {
+        var url = BuildUrl(request);
+        var body = BuildRequest(request);
+
+        String json;
+        try
+        {
+            json = await PostAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (TryRecoverRequest(body, ex))
+        {
+            Log.Warn("[{0}] Request recovered by removing unsupported parameter; retry once: {1}", Name, ex.Message);
+            json = await PostAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ParseResponse(json, request);
+    }
+
+    /// <summary>流式对话（OpenAI SSE 格式）。子类完成请求补救时重试一次</summary>
     /// <param name="request">对话请求</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>流式响应块序列</returns>
@@ -48,8 +72,19 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
         var url = BuildUrl(request);
         var body = BuildRequest(request);
 
-        using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
-        using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        HttpResponseMessage httpResponse;
+        try
+        {
+            httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ApiException ex) when (TryRecoverRequest(body, ex))
+        {
+            Log.Warn("[{0}] Request recovered by removing unsupported parameter; retry once: {1}", Name, ex.Message);
+            httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
+        }
+
+        using var resp = httpResponse;
+        using var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
 
         await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
         {
@@ -140,6 +175,13 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
     /// <param name="request">请求对象</param>
     /// <returns>ChatCompletionRequest 实例</returns>
     protected override Object BuildRequest(IChatRequest request) => request is ChatCompletionRequest cr ? cr : ChatCompletionRequest.FromChatRequest(request);
+
+    /// <summary>判断是否为服务商拒绝请求参数的错误，命中时从请求体剔除该参数以便重试</summary>
+    /// <remarks>默认不处理。子类可针对服务商/网关的特殊行为重写，返回 true 后调用方会重试一次</remarks>
+    /// <param name="body">已构建的请求体</param>
+    /// <param name="ex">服务商返回的异常</param>
+    /// <returns>已调整请求体且可以安全重试时返回 true</returns>
+    protected virtual Boolean TryRecoverRequest(Object body, ApiException ex) => false;
 
     /// <summary>解析响应 JSON</summary>
     /// <param name="json">JSON 字符串</param>
