@@ -487,6 +487,7 @@ public class ChatFlowCore(
             ToolSetting = ToolSetting,
             SelectedTools = context.SelectedTools,
             EnableTools = request.EnableTools,
+            EnableUsageByte = request.EnableUsageByte,
         };
 
         if (request.EnableFilters)

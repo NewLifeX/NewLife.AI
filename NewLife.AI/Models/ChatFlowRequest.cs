@@ -64,4 +64,7 @@ public class ChatFlowRequest
 
     /// <summary>是否启用客户端层工具。默认 false，保证零插件核心可运行</summary>
     public Boolean EnableTools { get; set; }
+
+    /// <summary>是否在客户端管道最内层装配字节统计。默认 true；网关纯透传可关闭以保持旧行为</summary>
+    public Boolean EnableUsageByte { get; set; } = true;
 }

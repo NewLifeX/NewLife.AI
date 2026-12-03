@@ -1,6 +1,7 @@
 ﻿using System.Runtime.CompilerServices;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
+using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
 using NewLife.Log;
 using NewLife.Serialization;
@@ -106,20 +107,87 @@ public class MessageFlowForGateway : MessageFlow
     public virtual async Task<ChatResponse> CompletionGatewayAsync(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request, CancellationToken cancellationToken)
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
-        await InvokeNonStreamAsync(flow, cancellationToken).ConfigureAwait(false);
 
-        var content = flow.ContentBuilder.ToString();
-        var thinking = flow.ThinkingBuilder.ToString();
-        var result = new ChatResponse { Model = modelConfig.Code, Created = DateTimeOffset.UtcNow, Usage = flow.Usage };
+        // 纯转发模式走不查库的薄通道；领域模式仍走旧完整链，保留持久化与能力开关
+        if (!_setting.EnableGatewayDomainMode)
+        {
+            var thin = await ChatAsync(CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+            return BuildGatewayResponse(thin, modelConfig);
+        }
+
+        await InvokeNonStreamAsync(flow, cancellationToken).ConfigureAwait(false);
+        return BuildGatewayResponse(flow, modelConfig);
+    }
+
+    /// <summary>把网关已准备好的上下文包装成薄通道请求</summary>
+    /// <param name="flow">网关上下文</param>
+    /// <param name="modelConfig">目标模型</param>
+    /// <param name="userId">用户编号</param>
+    /// <param name="conversationId">会话编号</param>
+    /// <returns>对话流请求</returns>
+    private ChatFlowRequest CreateThinRequest(MessageFlowContext flow, ModelConfig modelConfig, Int32 userId, Int64 conversationId)
+    {
+        var request = new ChatFlowRequest
+        {
+            Source = ChatFlowSource.Gateway,
+            UserId = userId,
+            ConversationId = conversationId,
+            Model = modelConfig,
+            Messages = flow.ContextMessages,
+            Options = flow.Options,
+            ThinkingMode = flow.ThinkingMode,
+            Environment = flow.Environment,
+            Conversation = flow.Conversation,
+            UserMessage = flow.UserMessage,
+            AssistantMessage = flow.AssistantMessage,
+            HistoryMessages = flow.HistoryMessages.Cast<IChatMessage>().ToList(),
+            Handlers = [.. ResolveChain(flow).Handlers],
+            EnableFilters = true,
+            EnableTools = false,
+            EnableUsageByte = false,
+        };
+
+        foreach (var kv in flow.Items)
+            request.Items[kv.Key] = kv.Value;
+
+        return request;
+    }
+
+    /// <summary>把薄通道结果组装成网关响应</summary>
+    /// <param name="result">对话结果</param>
+    /// <param name="modelConfig">目标模型</param>
+    /// <returns>网关响应</returns>
+    private static ChatResponse BuildGatewayResponse(ChatFlowResult result, ModelConfig modelConfig)
+        => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ToolCalls, result.ServerToolCalls, result.WebCitations, modelConfig);
+
+    /// <summary>把旧上下文组装成网关响应</summary>
+    /// <param name="flow">网关上下文</param>
+    /// <param name="modelConfig">目标模型</param>
+    /// <returns>网关响应</returns>
+    private static ChatResponse BuildGatewayResponse(MessageFlowContext flow, ModelConfig modelConfig)
+        => BuildGatewayResponse(flow.ContentBuilder.ToString(), flow.ThinkingBuilder.ToString(), flow.Usage, flow.ToolCalls, flow["ServerToolCalls"] as String, flow["WebCitations"] as String, modelConfig);
+
+    /// <summary>组装网关响应。工具回合透传 tool_calls，服务端工具与引用原样回传</summary>
+    /// <param name="content">正文</param>
+    /// <param name="thinking">思考内容</param>
+    /// <param name="usage">用量</param>
+    /// <param name="toolCalls">工具调用</param>
+    /// <param name="serverToolCalls">服务端工具调用 JSON</param>
+    /// <param name="webCitations">网页引用 JSON</param>
+    /// <param name="modelConfig">目标模型</param>
+    /// <returns>网关响应</returns>
+    private static ChatResponse BuildGatewayResponse(String content, String thinking, UsageDetails? usage, IList<ToolCallDto> toolCalls, String? serverToolCalls, String? webCitations, ModelConfig modelConfig)
+    {
+        var result = new ChatResponse { Model = modelConfig.Code, Created = DateTimeOffset.UtcNow, Usage = usage };
 
         // 工具回合：透传 LLM 返回的 tool_calls，finish_reason 用 tool_calls（不再硬编码 Stop 丢弃工具调用）
-        var isToolRound = flow.ToolCalls.Count > 0;
+        var isToolRound = toolCalls.Count > 0;
         var choice = result.Add(content, thinking.IsNullOrEmpty() ? null : thinking, isToolRound ? FinishReason.ToolCalls : FinishReason.Stop);
         if (choice?.Message != null)
         {
             if (isToolRound)
             {
-                choice.Message.ToolCalls = flow.ToolCalls.Select(tc => new ToolCall
+                choice.Message.ToolCalls = toolCalls.Select(tc => new ToolCall
                 {
                     Id = tc.Id,
                     Type = "function",
@@ -127,13 +195,13 @@ public class MessageFlowForGateway : MessageFlow
                 }).ToList();
             }
             // 服务端联网工具：非流式网关原样透传 server_tool_calls 与引用
-            if (flow["ServerToolCalls"] is String stcJson && !stcJson.IsNullOrEmpty())
+            if (!serverToolCalls.IsNullOrEmpty())
             {
-                try { choice.Message.ServerToolCalls = new JsonParser(stcJson).Decode(); } catch { }
+                try { choice.Message.ServerToolCalls = new JsonParser(serverToolCalls).Decode(); } catch { }
             }
-            if (flow["WebCitations"] is String citationsJson && !citationsJson.IsNullOrEmpty())
+            if (!webCitations.IsNullOrEmpty())
             {
-                try { choice.Message.Annotations = citationsJson.ToJsonEntity<IList<Object>>(); } catch { }
+                try { choice.Message.Annotations = webCitations.ToJsonEntity<IList<Object>>(); } catch { }
             }
         }
         return result;
