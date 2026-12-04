@@ -90,41 +90,70 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         // 2. 表权限校验
         var tableNames = SqlGuard.ExtractTableNames(sql);
         var roleIds = GetRoleIds(context);
+
+        // 连接本身也必须启用且角色匹配；否则 SELECT 1 之类的无表语句可以绕过连接级限制
+        var cfg = DbAccessConfig.FindEnabledByConnName(connName);
+        if (cfg == null)
+        {
+            var available = GetAvailableConnNames(null, roleIds);
+            var hint = Localization.Translate(", available connections: {0}", available.Count > 0 ? String.Join(", ", available) : "无");
+            throw new InvalidOperationException(Localization.Translate("Cannot open database connection [{0}]; check the connection settings{1}", connName, hint));
+        }
+        if (cfg.OpenMode == DbOpenModes.Closed)
+            throw new InvalidOperationException(Localization.Translate("Database connection [{0}] is closed", connName));
+        if (!DbAccessConfig.HasRole(cfg.RoleIds, roleIds))
+            throw new InvalidOperationException(Localization.Translate("Access to database connection [{0}] is denied", connName));
+
         foreach (var tableName in tableNames)
         {
             if (!DbAccessConfig.IsTableAllowed(connName, tableName, roleIds))
                 throw new InvalidOperationException(Localization.Translate("Access to table [{0}] is denied for connection {1}", tableName, connName));
         }
 
-        // 3. 获取 DAL
+        // 3. 字段边界与行数/超时
+        var columnAccess = schemaService.GetTableColumnAccess(connName, tableNames);
+        ValidateColumnAccess(sql, columnAccess);
+        var limits = schemaService.GetTableLimits(connName, tableNames);
+        var descriptions = schemaService.GetColumnDescriptions(connName, tableNames);
+
+        // 4. 获取 DAL
         var dal = GetDal(connName);
         if (dal == null)
         {
             var available = GetAvailableConnNames(null, roleIds);
-            var hint = available.Count > 0 ? Localization.Translate(", available connections: {0}", String.Join(", ", available)) : "";
+            var hint = Localization.Translate(", available connections: {0}", available.Count > 0 ? String.Join(", ", available) : "无");
             throw new InvalidOperationException(Localization.Translate("Cannot open database connection [{0}]; check the connection settings{1}", connName, hint));
         }
 
-        // 4. 执行SQL — 查询类走 Query，其他走 Execute
+        // 5. 执行SQL — 查询类走 Query，其他走 Execute
         try
         {
-            if (SqlGuard.IsQuery(sql))
+            if (SqlGuard.IsReadOnlyQuery(sql))
             {
-                var table = dal.Query(sql);
+                var table = QueryWithTimeout(dal, sql, limits.Timeout);
 
-                if (table == null || table.Rows == null || table.Rows.Count == 0)
+                if (table == null)
                     return new { rows = Array.Empty<Object>(), columns = Array.Empty<Object>(), total = 0 }.ToJson();
 
-                const Int32 maxRows = 1000;
-                var rowCount = table.Rows.Count;
+                const Int32 defaultMaxRows = 1000;
+                var maxRows = limits.MaxRows > 0 ? limits.MaxRows : defaultMaxRows;
+                var rowCount = table.Rows?.Count ?? 0;
                 var displayRows = Math.Min(rowCount, maxRows);
+                var blocked = BuildBlockedColumns(columnAccess);
 
-                // 构建列信息
+                // 构建列信息，剔除字段白/黑名单禁止的列
                 var columns = new List<Object>();
+                var indexes = new List<Int32>();
                 for (var i = 0; i < table.Columns.Length; i++)
                 {
+                    var name = table.Columns[i];
+                    if (blocked.Contains(name)) continue;
+
+                    indexes.Add(i);
                     var dataType = table.Types?[i].Name ?? "String";
-                    columns.Add(new { name = table.Columns[i], dataType });
+                    var item = new Dictionary<String, Object> { ["name"] = name, ["dataType"] = dataType };
+                    if (descriptions.TryGetValue(name, out var desc) && !desc.IsNullOrEmpty()) item["description"] = desc;
+                    columns.Add(item);
                 }
 
                 // 构建行数据
@@ -133,10 +162,10 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
                 {
                     var row = new Dictionary<String, Object?>();
                     var values = table.Rows[i];
-                    for (var j = 0; j < table.Columns.Length; j++)
+                    foreach (var index in indexes)
                     {
-                        var val = values[j];
-                        row[table.Columns[j]] = val == DBNull.Value ? null : val;
+                        var val = values[index];
+                        row[table.Columns[index]] = val == DBNull.Value ? null : val;
                     }
                     rows.Add(row);
                 }
@@ -144,13 +173,13 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
                 if (rowCount > maxRows)
                     log.Warn("[QuerySql] Result has {0} rows, truncated to {1}", rowCount, maxRows);
 
-                log.Info("[QuerySql] Returned {0} rows, {1} columns", displayRows, table.Columns.Length);
+                log.Info("[QuerySql] Returned {0} rows, {1} columns", displayRows, columns.Count);
 
                 return new { rows = rows.ToArray(), columns = columns.ToArray(), total = rowCount, type = "query" }.ToJson();
             }
             else
             {
-                var affected = dal.Execute(sql);
+                var affected = limits.Timeout > 0 ? dal.Execute(sql, limits.Timeout) : dal.Execute(sql);
 
                 log.Info("[QuerySql] Executed, {0} rows affected", affected);
 
@@ -171,9 +200,14 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
     /// <summary>验证SQL安全性。SELECT/WITH 始终允许；其他操作须在 IChatSetting.QuerySqlAllowedOperations 白名单中</summary>
     private void ValidateSql(String sql)
     {
-        if (SqlGuard.IsQuery(sql)) return;
+        // 只读查询直接放行；WITH 开头但夹带 DELETE/UPDATE/INTO 的语句不能当成查询
+        if (SqlGuard.IsReadOnlyQuery(sql)) return;
 
-        var operation = SqlGuard.GetOperation(sql);
+        if (sql.Contains("/*!") || sql.Contains("/*+"))
+            throw new InvalidOperationException(Localization.Translate("SQL comments with execution semantics are not allowed"));
+
+        var operation = SqlGuard.GetWriteOperation(sql);
+        if (operation.IsNullOrEmpty()) operation = SqlGuard.GetOperation(sql);
         var allowed = chatSetting.QuerySqlAllowedOperations;
         if (allowed.IsNullOrEmpty())
             throw new InvalidOperationException(Localization.Translate("Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed", operation));
@@ -194,6 +228,63 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
     #endregion
 
     #region 辅助
+
+    /// <summary>带超时执行查询</summary>
+    private static DbTable QueryWithTimeout(DAL dal, String sql, Int32 timeout)
+    {
+        if (timeout <= 0) return dal.Query(sql);
+
+        using var cmd = dal.Session.CreateCommand(sql, CommandType.Text);
+        cmd.CommandTimeout = timeout;
+
+        var ds = dal.Session.Query(cmd);
+        var table = new DbTable();
+        if (ds != null && ds.Tables.Count > 0) table.Read(ds.Tables[0]);
+
+        return table;
+    }
+
+    /// <summary>校验SQL是否显式引用了字段白/黑名单禁止的字段</summary>
+    private static void ValidateColumnAccess(String sql, IList<TableColumnAccess> access)
+    {
+        if (access.Count == 0) return;
+
+        var text = sql;
+        try
+        {
+            var builder = new SelectBuilder();
+            if (builder.Parse(sql))
+            {
+                text = String.Join(" ", new[] { builder.Column, builder.Table, builder.Where, builder.GroupBy, builder.Having, builder.OrderBy, builder.Join }
+                    .Where(e => !e.IsNullOrEmpty()));
+            }
+        }
+        catch
+        {
+            // 解析器不支持该语法时回退到整条 SQL 扫描，最终仍由结果列裁剪兜底
+        }
+
+        foreach (var item in access)
+        {
+            foreach (var column in item.DisallowedColumns)
+            {
+                if (SqlGuard.ContainsIdentifier(text, column))
+                    throw new InvalidOperationException(Localization.Translate("Column [{0}] is not allowed for table [{1}]", column, item.TableName));
+            }
+        }
+    }
+
+    /// <summary>汇总所有被禁止的字段名，用于裁剪结果列</summary>
+    private static HashSet<String> BuildBlockedColumns(IList<TableColumnAccess> access)
+    {
+        var set = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in access)
+        {
+            foreach (var column in item.DisallowedColumns) set.Add(column);
+        }
+
+        return set;
+    }
 
     /// <summary>获取用户角色ID列表</summary>
     private static Int32[] GetRoleIds(ToolCallContext? context)
@@ -236,22 +327,13 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
             return [.. names.OrderBy(n => n)];
         }
 
-        // 从 DbAccessConfig 获取（按角色过滤）
+        // 从 DbAccessConfig 获取（按角色过滤，关闭的连接不提示）
         var configs = DbAccessConfig.FindAllByRole(roleIds);
         foreach (var cfg in configs)
         {
+            if (cfg.OpenMode == DbOpenModes.Closed) continue;
             if (!cfg.ConnName.IsNullOrEmpty())
                 names.Add(cfg.ConnName);
-        }
-
-        // 补充 DAL.ConnStrs 中未在配置中出现的连接
-        if (DAL.ConnStrs != null)
-        {
-            foreach (var kv in DAL.ConnStrs)
-            {
-                if (!kv.Key.IsNullOrEmpty())
-                    names.Add(kv.Key);
-            }
         }
 
         return [.. names.OrderBy(n => n)];
@@ -267,7 +349,14 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
             var dal = DAL.Create(connName);
             var dbType = dal.DbType + "";
             var version = dal.Db?.ServerVersion ?? "-";
-            return $"## 连接: {connName} ({dbType}, {version})";
+            var mode = DbAccessConfig.FindEnabledByConnName(connName)?.OpenMode switch
+            {
+                DbOpenModes.MetadataOnly => ", 仅整理元数据",
+                DbOpenModes.OpenAll => ", 全部表",
+                DbOpenModes.Closed => ", 已关闭",
+                _ => "",
+            };
+            return $"## 连接: {connName} ({dbType}, {version}{mode})";
         }
         catch
         {
@@ -280,7 +369,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
     /// <param name="connName">限定连接名</param>
     /// <param name="roleIds">角色ID列表</param>
     /// <returns>分组后的搜索结果文本</returns>
-    private static String BuildGroupedResult(IDictionary<String, IList<IDataTable>> groupedTables, String? connName, Int32[] roleIds, IList<String>? failures = null, Boolean matchedButBlocked = false)
+    private static String BuildGroupedResult(IDictionary<String, IList<TableSchemaInfo>> groupedTables, String? connName, Int32[] roleIds, IList<String>? failures = null, Boolean matchedButBlocked = false)
     {
         if (groupedTables.Count == 0)
         {
@@ -320,17 +409,18 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         // 1. 表→连接映射摘要（AI 后续调用 run_sql 时据此选择正确连接）
         // 表顺序与 SearchTables 返回一致：精确匹配优先，同级按相关度降序
         sb.AppendLine("## 表→连接映射");
-        sb.AppendLine("| 表名 | 所属连接 | 数据库类型 | 说明 |");
-        sb.AppendLine("|------|---------|-----------|------|");
+        sb.AppendLine("| 表名 | 所属连接 | 数据库类型 | 元数据 | 说明 |");
+        sb.AppendLine("|------|---------|-----------|--------|------|");
         foreach (var kv in groups)
         {
             var cn = kv.Key;
             var dbType = GetConnectionDbType(cn);
-            foreach (var table in kv.Value)
+            foreach (var info in kv.Value)
             {
-                var tableName = table.TableName ?? "";
-                var desc = table.Description ?? "";
-                sb.AppendLine($"| {tableName} | {cn} | {dbType} | {desc} |");
+                var table = info.Table;
+                var tableName = (table.TableName ?? "").Replace("|", "\\|");
+                var desc = (table.Description ?? "").Replace("|", "\\|");
+                sb.AppendLine($"| {tableName} | {cn} | {dbType} | {info.SourceName} | {desc} |");
             }
         }
         sb.AppendLine();
@@ -344,7 +434,7 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
             var header = BuildConnectionHeader(kv.Key);
             sb.AppendLine(header);
 
-            var xml = DAL.Export(kv.Value);
+            var xml = DAL.Export(kv.Value.Select(e => e.Table));
             if (!xml.IsNullOrEmpty())
                 sb.AppendLine(xml);
         }

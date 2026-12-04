@@ -47,17 +47,68 @@ public static class SqlGuard
         var tables = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         if (sql.IsNullOrWhiteSpace()) return tables;
 
-        var matches = Regex.Matches(sql, @"\b(?:FROM|JOIN|INTO|UPDATE)\s+[\[`""]?(\w+)",
+        // 先剥离字符串与注释，避免 "from Users" 之类的文本被误判为表名
+        var cleaned = StripLiteralsAndComments(sql);
+
+        // 支持 schema.table、[schema].[table]、"schema"."table" 三种写法，只取表名部分。
+        // WITH 的 CTE 别名会被当作表名参与权限校验，宁可保守拒绝，也不放过未授权物理表。
+        var matches = Regex.Matches(cleaned, @"\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:(?:[\[`""]?(\w+)[\]`""]?)\s*\.\s*)?[\[`""]?(\w+)[\]`""]?",
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
 
         foreach (Match m in matches)
         {
-            var name = m.Groups[1].Value;
+            var name = m.Groups[2].Value;
             if (!name.IsNullOrEmpty() && !IsSqlKeyword(name))
                 tables.Add(name);
         }
 
         return tables;
+    }
+
+    /// <summary>判断SQL是否为只读查询。WITH 开头的语句会继续检查是否夹带写操作</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <returns>只读查询返回true</returns>
+    public static Boolean IsReadOnlyQuery(String? sql)
+    {
+        try
+        {
+            EnsureReadOnly(sql);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>提取SQL中出现的写操作关键字。忽略字符串字面量与注释</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <returns>首个写操作关键字，未发现时返回空字符串</returns>
+    /// <remarks>用于识别 <c>WITH ... DELETE</c>、<c>SELECT ... INTO</c> 等以查询关键字开头的写操作。</remarks>
+    public static String GetWriteOperation(String? sql)
+    {
+        if (sql.IsNullOrWhiteSpace()) return String.Empty;
+
+        var cleaned = StripLiteralsAndComments(sql);
+        foreach (var keyword in ForbiddenKeywords)
+        {
+            if (Regex.IsMatch(cleaned, $@"\b{keyword}\b", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)))
+                return keyword;
+        }
+
+        return String.Empty;
+    }
+
+    /// <summary>判断SQL中是否引用了指定标识符。忽略字符串字面量与注释</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <param name="identifier">标识符，如字段名</param>
+    /// <returns>引用返回true</returns>
+    public static Boolean ContainsIdentifier(String? sql, String identifier)
+    {
+        if (sql.IsNullOrWhiteSpace() || identifier.IsNullOrEmpty()) return false;
+
+        var cleaned = StripLiteralsAndComments(sql);
+        return Regex.IsMatch(cleaned, $@"(?<![A-Za-z0-9_]){Regex.Escape(identifier)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
     }
 
     /// <summary>确保SQL是单条只读查询。不满足时抛出异常</summary>

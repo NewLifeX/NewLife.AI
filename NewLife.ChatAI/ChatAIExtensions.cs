@@ -69,6 +69,7 @@ public static class ChatAIExtensions
 
         // 数据库查询工具
         services.AddSingleton<DbSchemaService>();
+        services.AddSingleton<TableMetadataOrganizeService>();
         services.AddSingleton<DbQueryToolService>();
 
         // IChatHandler 三段式调用链（OnBefore 正序、核心 LLM 在 MessageFlow.InvokeLlmAsync、OnAfter 正序）
