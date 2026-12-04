@@ -145,17 +145,18 @@ public static class SqlGuard
         return names;
     }
 
-    /// <summary>解析可选条件块，块内参数无值时整块删除</summary>
+    /// <summary>解析可选条件块，块内参数或变量无值时整块删除</summary>
     /// <param name="sql">SQL模板</param>
-    /// <param name="args">参数值</param>
+    /// <param name="args">模型传入的工具参数，@name 引用</param>
+    /// <param name="variables">服务端变量，{{name}} 引用</param>
     /// <returns>处理后的SQL</returns>
     /// <remarks>
-    /// 与 Metabase 一致：可选块用双中括号，块内任一参数缺失或为空就整块删除，支持嵌套（由内向外）。
-    /// 推荐 where 1=1 [[and a=@a]] [[and b=@b]]，连接词写在块内，删块不会留下残渣。
+    /// 与 Metabase 一致：可选块用双中括号，块内任一参数或变量缺失或为空就整块删除，支持嵌套（由内向外）。
+    /// 推荐 where 1=1 [[and a=@a]] [[and dept_id in ({{deptIds}})]]，连接词写在块内，删块不会留下残渣。
     /// </remarks>
     /// <exception cref="InvalidOperationException">可选块缺少配对的 ]]</exception>
-    public static String ResolveOptionalBlocks(String? sql, IDictionary<String, Object?>? args)
-        => ProcessOptionalBlocks(sql, inner => FindAllParameters(inner).All(e => HasValue(args, e)));
+    public static String ResolveOptionalBlocks(String? sql, IDictionary<String, Object?>? args, IDictionary<String, Object?>? variables = null)
+        => ProcessOptionalBlocks(sql, inner => HasAllValues(inner, args, variables));
 
     /// <summary>删除全部可选条件块，用于生成参数Schema</summary>
     /// <param name="sql">SQL模板</param>
@@ -195,7 +196,57 @@ public static class SqlGuard
         });
     }
 
-    /// <summary>判断参数是否有值。缺失、null 与空串都算没有值</summary>
+    /// <summary>提取SQL中引用的服务端变量名，{{name}} 形式</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <returns>去重后的变量名集合</returns>
+    public static HashSet<String> GetVariableNames(String? sql)
+    {
+        var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        if (sql.IsNullOrWhiteSpace()) return names;
+
+        foreach (Match m in _variableRegex.Matches(sql))
+        {
+            names.Add(m.Groups[1].Value);
+        }
+
+        return names;
+    }
+
+    /// <summary>把 {{name}} 服务端变量按值做文本替换</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <param name="variables">变量值</param>
+    /// <returns>替换后的SQL</returns>
+    /// <remarks>变量值来自服务端，模型不可见；值同样按文本插入、单引号翻倍，集合按逗号展开。</remarks>
+    public static String ApplyVariables(String? sql, IDictionary<String, Object?>? variables)
+    {
+        if (sql.IsNullOrWhiteSpace() || variables == null || variables.Count == 0) return sql ?? String.Empty;
+        if (sql.IndexOf("{{", StringComparison.Ordinal) < 0) return sql;
+
+        return _variableRegex.Replace(sql, m =>
+        {
+            if (!variables.TryGetValue(m.Groups[1].Value, out var value) || value == null) return m.Value;
+
+            return FormatParameterValue(value);
+        });
+    }
+
+    /// <summary>判断可选块内的参数与变量是否都有值</summary>
+    private static Boolean HasAllValues(String inner, IDictionary<String, Object?>? args, IDictionary<String, Object?>? variables)
+    {
+        foreach (var name in FindAllParameters(inner))
+        {
+            if (!HasValue(args, name)) return false;
+        }
+
+        foreach (Match m in _variableRegex.Matches(inner))
+        {
+            if (!HasValue(variables, m.Groups[1].Value)) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>判断参数是否有值。缺失、null、空串与空集合都算没有值</summary>
     /// <param name="args">参数值</param>
     /// <param name="name">参数名</param>
     /// <returns>有值返回true</returns>
@@ -203,7 +254,12 @@ public static class SqlGuard
     {
         if (args == null || !args.TryGetValue(name, out var value) || value == null) return false;
 
-        return value is not String str || str.Length > 0;
+        return value switch
+        {
+            String str => str.Length > 0,
+            System.Collections.ICollection collection => collection.Count > 0,
+            _ => true,
+        };
     }
 
     #endregion
@@ -217,6 +273,9 @@ public static class SqlGuard
 
     /// <summary>参数占位符，排除 @@ 系统变量与标识符内部的 @</summary>
     private static readonly Regex _paramRegex = new(@"(?<![A-Za-z0-9_@])@([A-Za-z_]\w*)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>服务端变量占位符，{{name}} 形式</summary>
+    private static readonly Regex _variableRegex = new(@"\{\{\s*([A-Za-z_]\w*)\s*\}\}", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     /// <summary>处理可选条件块，keep 返回false时删除整块；由内向外，天然支持嵌套</summary>
     private static String ProcessOptionalBlocks(String? sql, Func<String, Boolean> keep)
@@ -237,14 +296,28 @@ public static class SqlGuard
         }
     }
 
-    /// <summary>把参数值格式化为SQL文本</summary>
+    /// <summary>把参数值格式化为SQL文本。集合按逗号展开，字符串项自动加引号</summary>
     private static String FormatParameterValue(Object? value) => value switch
     {
         null or DBNull => "",
         Boolean b => b ? "true" : "false",
         DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+        Byte[] bytes => "0x" + BitConverter.ToString(bytes).Replace("-", null),
+        String s => s.Replace("'", "''"),
+        System.Collections.IEnumerable list => String.Join(",", list.Cast<Object?>().Select(FormatListItem)),
         _ => (Convert.ToString(value, CultureInfo.InvariantCulture) ?? "").Replace("'", "''"),
+    };
+
+    /// <summary>把集合项格式化为SQL文本。字符串与日期加引号，数字裸写</summary>
+    private static String FormatListItem(Object? item) => item switch
+    {
+        null or DBNull => "NULL",
+        Boolean b => b ? "true" : "false",
+        DateTime dt => "'" + dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "'",
+        DateTimeOffset dto => "'" + dto.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "'",
+        String s => "'" + s.Replace("'", "''") + "'",
+        _ => Convert.ToString(item, CultureInfo.InvariantCulture) ?? "",
     };
     #endregion
 
