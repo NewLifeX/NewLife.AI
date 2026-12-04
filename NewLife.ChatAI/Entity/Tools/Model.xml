@@ -104,10 +104,11 @@
         <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
         <Column Name="ConnName" DataType="String" Master="True" Description="连接名。对应appsettings.json中ConnectionStrings的Key" />
         <Column Name="DbType" DataType="String" Description="数据库类型。SQLite/MySql/SqlServer/PostgreSQL/Oracle等" />
-        <Column Name="ConnString" DataType="String" Length="500" Description="连接字符串。DAL已注册的连接可为空；未注册的连接在此填写完整连接串" />
+        <Column Name="ConnString" DataType="String" ItemType="password" Length="500" Description="连接字符串。DAL已注册的连接可为空；未注册的连接在此填写完整连接串" />
         <Column Name="WhiteTables" DataType="String" Length="2000" Description="白名单。逗号分隔的表名列表，配置后仅允许访问这些表；为空则不限制" />
         <Column Name="BlackTables" DataType="String" Length="2000" Description="黑名单。逗号分隔的表名列表，禁止访问这些表；白名单为空时生效" />
         <Column Name="RoleIds" DataType="String" Length="500" Description="角色组。逗号分隔角色ID列表，命中即放行；为空时不限制" Category="安全" />
+        <Column Name="OpenMode" DataType="Int32" DefaultValue="2" Description="开放级别。0=关闭/1=仅整理元数据/2=全部表" Type="DbOpenModes" />
         <Column Name="Enable" DataType="Boolean" DefaultValue="true" Description="启用" />
         <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
         <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
@@ -120,6 +121,35 @@
       </Columns>
       <Indexes>
         <Index Columns="ConnName" Unique="True" />
+        <Index Columns="Enable" />
+      </Indexes>
+    </Table>
+    <Table Name="DbTableSchema" Description="数据库表元数据。按连接维护每张表的整理后结构，优先于代码实体与数据库反向工程">
+      <Columns>
+        <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
+        <Column Name="ConfigId" DataType="Int32" Map="DbAccessConfig@Id@$@ConnectorName" Description="连接器。所属数据库连接" />
+        <Column Name="TableName" DataType="String" Master="True" Length="200" Description="表名。数据库物理表名" />
+        <Column Name="Description" DataType="String" Length="1000" Description="表说明。从XML自动同步，供搜索与列表展示" />
+        <Column Name="Xml" DataType="String" ItemType="xml" ShowIn="Auto,-List,-Search" Length="-1" Description="表结构XML。单张表的XCode结构，支持字段注释/索引/类型" />
+        <Column Name="RoleIds" DataType="String" Length="500" Description="角色组。逗号分隔角色ID，命中才可使用该表；为空不限制" Category="安全" />
+        <Column Name="WhiteColumns" DataType="String" Length="2000" Description="字段白名单。设置后只返回这些字段，支持*和?通配" Category="安全" />
+        <Column Name="BlackColumns" DataType="String" Length="2000" Description="字段黑名单。设置后不返回这些字段，支持*和?通配" Category="安全" />
+        <Column Name="MaxRows" DataType="Int32" DefaultValue="0" Description="行数上限。0=使用run_sql默认；多表取最小值" />
+        <Column Name="Timeout" DataType="Int32" DefaultValue="0" Description="超时秒数。0=使用数据库默认；多表取最小值" />
+        <Column Name="SyncTime" DataType="DateTime" Description="同步时间。最近一次从数据库导入结构的时间" />
+        <Column Name="Enable" DataType="Boolean" DefaultValue="true" Description="启用" />
+        <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
+        <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
+        <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />
+        <Column Name="CreateTime" DataType="DateTime" Description="创建时间" Category="扩展" Model="False" />
+        <Column Name="UpdateUserID" DataType="Int32" Description="更新用户" Category="扩展" Model="False" />
+        <Column Name="UpdateIP" DataType="String" Description="更新地址" Category="扩展" Model="False" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" Model="False" />
+        <Column Name="Remark" DataType="String" Length="500" Description="备注" Category="扩展" />
+      </Columns>
+      <Indexes>
+        <Index Columns="ConfigId,TableName" Unique="True" />
+        <Index Columns="TableName" />
         <Index Columns="Enable" />
       </Indexes>
     </Table>

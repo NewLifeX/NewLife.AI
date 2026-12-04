@@ -58,6 +58,10 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
     /// <param name="method">添删改方法</param>
     public override Boolean Valid(DataMethod method)
     {
+        // 新增时未显式指定开放级别，默认全部表；非法值回退为全部表
+        if (method == DataMethod.Insert && !Dirtys[nameof(OpenMode)]) OpenMode = DbOpenModes.OpenAll;
+        if (OpenMode is not (DbOpenModes.Closed or DbOpenModes.MetadataOnly or DbOpenModes.OpenAll)) OpenMode = DbOpenModes.OpenAll;
+
         //if (method == DataMethod.Delete) return true;
         // 如果没有脏数据，则不需要进行任何处理
         if (!HasDirty) return true;
@@ -83,6 +87,16 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
         // CheckExist(method == DataMethod.Insert, nameof(ConnName));
 
         return true;
+    }
+
+    /// <summary>删除前检查下级表元数据，避免留下孤儿数据</summary>
+    /// <returns></returns>
+    protected override Int32 OnDelete()
+    {
+        if (DbTableSchema.CountByConfigId(Id) > 0)
+            throw new InvalidOperationException(Localization.Translate("Connector is used by table metadata; remove them first"));
+
+        return base.OnDelete();
     }
 
     ///// <summary>首次连接数据库时初始化数据，仅用于实体类重载，用户不应该调用该方法</summary>
@@ -159,19 +173,25 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
     public static IList<DbAccessConfig> FindAllByRole(Int32[] roleIds)
     {
         var all = FindAllEnabled();
-        if (roleIds == null || roleIds.Length == 0) return all.Where(e => e.RoleIds.IsNullOrEmpty()).ToList();
+        return all.Where(e => HasRole(e.RoleIds, roleIds)).ToList();
+    }
 
-        var roleSet = new HashSet<Int32>(roleIds);
-        return all.Where(e =>
+    /// <summary>判断角色是否满足要求。RoleIds为空表示不限制；用户角色为空时不满足非空要求</summary>
+    /// <param name="roleIds">要求的角色ID列表，逗号分隔</param>
+    /// <param name="userRoles">用户角色ID集合</param>
+    /// <returns>满足返回true</returns>
+    public static Boolean HasRole(String? roleIds, Int32[]? userRoles)
+    {
+        if (roleIds.IsNullOrEmpty()) return true;
+        if (userRoles == null || userRoles.Length == 0) return false;
+
+        var roleSet = new HashSet<Int32>(userRoles);
+        foreach (var id in roleIds.Split(','))
         {
-            if (e.RoleIds.IsNullOrEmpty()) return true;
+            if (id.ToInt() is var rid && rid > 0 && roleSet.Contains(rid)) return true;
+        }
 
-            foreach (var id in e.RoleIds.Split(','))
-            {
-                if (id.ToInt() is var rid && rid > 0 && roleSet.Contains(rid)) return true;
-            }
-            return false;
-        }).ToList();
+        return false;
     }
 
     /// <summary>获取指定连接名下允许访问的表名集合。白名单优先，无白名单时黑名单排除</summary>
@@ -182,22 +202,7 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
     {
         var cfg = FindEnabledByConnName(connName);
         if (cfg == null) return [];
-
-        // 角色检查
-        if (!cfg.RoleIds.IsNullOrEmpty() && roleIds != null && roleIds.Length > 0)
-        {
-            var roleSet = new HashSet<Int32>(roleIds);
-            var hasRole = false;
-            foreach (var id in cfg.RoleIds.Split(','))
-            {
-                if (id.ToInt() is var rid && rid > 0 && roleSet.Contains(rid))
-                {
-                    hasRole = true;
-                    break;
-                }
-            }
-            if (!hasRole) return [];
-        }
+        if (!HasRole(cfg.RoleIds, roleIds)) return [];
 
         // 白名单优先。可能包含通配符模式（如 "User*"），调用方需使用 IsMatch 匹配
         if (!cfg.WhiteTables.IsNullOrEmpty())
@@ -225,21 +230,22 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
     {
         var cfg = FindEnabledByConnName(connName);
         if (cfg == null) return false;
+        if (cfg.OpenMode == DbOpenModes.Closed) return false;
+        if (!HasRole(cfg.RoleIds, roleIds)) return false;
 
-        // 角色检查
-        if (!cfg.RoleIds.IsNullOrEmpty() && roleIds != null && roleIds.Length > 0)
+        // 表级整理元数据存在时，其角色限制优先于连接级规则；元数据表不可用时按无元数据处理
+        DbTableSchema? schema = null;
+        try { schema = DbTableSchema.FindByConfigIdAndTableName(cfg.Id, tableName); }
+        catch { }
+
+        if (schema is { Enable: true })
         {
-            var roleSet = new HashSet<Int32>(roleIds);
-            var hasRole = false;
-            foreach (var id in cfg.RoleIds.Split(','))
-            {
-                if (id.ToInt() is var rid && rid > 0 && roleSet.Contains(rid))
-                {
-                    hasRole = true;
-                    break;
-                }
-            }
-            if (!hasRole) return false;
+            if (!schema.IsRoleAllowed(roleIds)) return false;
+        }
+        else if (cfg.OpenMode == DbOpenModes.MetadataOnly)
+        {
+            // 仅整理元数据模式下，没有启用的整理行就不开放
+            return false;
         }
 
         // ── 黑名单优先 ──
@@ -283,9 +289,29 @@ public partial class DbAccessConfig : Entity<DbAccessConfig>
         // DAL中有该连接但没有配置记录时，尝试从DAL获取基础信息
         var dal = DAL.Create(connName);
         if (dal != null && dal.DbType != DatabaseType.None)
-            return new DbAccessConfig { ConnName = connName, DbType = dal.DbType + "", Enable = true };
+            return new DbAccessConfig { ConnName = connName, DbType = dal.DbType + "", OpenMode = DbOpenModes.OpenAll, Enable = true };
 
         return null;
+    }
+
+    /// <summary>高级查询。openMode 为空表示不按开放级别过滤</summary>
+    /// <param name="enable">启用</param>
+    /// <param name="openMode">开放级别，可为空</param>
+    /// <param name="start">更新时间开始</param>
+    /// <param name="end">更新时间结束</param>
+    /// <param name="key">关键字</param>
+    /// <param name="page">分页参数信息</param>
+    /// <returns>实体列表</returns>
+    public static IList<DbAccessConfig> Search(Boolean? enable, DbOpenModes? openMode, DateTime start, DateTime end, String key, PageParameter page)
+    {
+        var exp = new WhereExpression();
+
+        if (enable != null) exp &= _.Enable == enable;
+        if (openMode != null) exp &= _.OpenMode == openMode.Value;
+        exp &= _.UpdateTime.Between(start, end);
+        if (!key.IsNullOrEmpty()) exp &= SearchWhereByKeys(key);
+
+        return FindAll(exp, page);
     }
     #endregion
 }

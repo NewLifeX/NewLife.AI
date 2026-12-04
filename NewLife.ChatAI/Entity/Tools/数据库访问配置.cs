@@ -52,7 +52,7 @@ public partial class DbAccessConfig
     [DisplayName("连接字符串")]
     [Description("连接字符串。DAL已注册的连接可为空；未注册的连接在此填写完整连接串")]
     [DataObjectField(false, false, true, 500)]
-    [BindColumn("ConnString", "连接字符串。DAL已注册的连接可为空；未注册的连接在此填写完整连接串", "")]
+    [BindColumn("ConnString", "连接字符串。DAL已注册的连接可为空；未注册的连接在此填写完整连接串", "", ItemType = "password")]
     public String? ConnString { get => _ConnString; set { if (OnPropertyChanging("ConnString", value)) { _ConnString = value; OnPropertyChanged("ConnString"); } } }
 
     private String? _WhiteTables;
@@ -79,6 +79,14 @@ public partial class DbAccessConfig
     [DataObjectField(false, false, true, 500)]
     [BindColumn("RoleIds", "角色组。逗号分隔角色ID列表，命中即放行；为空时不限制", "")]
     public String? RoleIds { get => _RoleIds; set { if (OnPropertyChanging("RoleIds", value)) { _RoleIds = value; OnPropertyChanged("RoleIds"); } } }
+
+    private DbOpenModes _OpenMode;
+    /// <summary>开放级别。0=关闭/1=仅整理元数据/2=全部表</summary>
+    [DisplayName("开放级别")]
+    [Description("开放级别。0=关闭/1=仅整理元数据/2=全部表")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("OpenMode", "开放级别。0=关闭/1=仅整理元数据/2=全部表", "", DefaultValue = "2")]
+    public DbOpenModes OpenMode { get => _OpenMode; set { if (OnPropertyChanging("OpenMode", value)) { _OpenMode = value; OnPropertyChanged("OpenMode"); } } }
 
     private Boolean _Enable;
     /// <summary>启用</summary>
@@ -175,6 +183,7 @@ public partial class DbAccessConfig
             "WhiteTables" => _WhiteTables,
             "BlackTables" => _BlackTables,
             "RoleIds" => _RoleIds,
+            "OpenMode" => _OpenMode,
             "Enable" => _Enable,
             "Sort" => _Sort,
             "CreateUserID" => _CreateUserID,
@@ -197,6 +206,7 @@ public partial class DbAccessConfig
                 case "WhiteTables": _WhiteTables = value?.ToString(); break;
                 case "BlackTables": _BlackTables = value?.ToString(); break;
                 case "RoleIds": _RoleIds = value?.ToString(); break;
+                case "OpenMode": _OpenMode = (DbOpenModes)value.ToInt(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
@@ -249,26 +259,6 @@ public partial class DbAccessConfig
     }
     #endregion
 
-    #region 高级查询
-    /// <summary>高级查询</summary>
-    /// <param name="enable">启用</param>
-    /// <param name="start">更新时间开始</param>
-    /// <param name="end">更新时间结束</param>
-    /// <param name="key">关键字</param>
-    /// <param name="page">分页参数信息。可携带统计和数据权限扩展查询等信息</param>
-    /// <returns>实体列表</returns>
-    public static IList<DbAccessConfig> Search(Boolean? enable, DateTime start, DateTime end, String key, PageParameter page)
-    {
-        var exp = new WhereExpression();
-
-        if (enable != null) exp &= _.Enable == enable;
-        exp &= _.UpdateTime.Between(start, end);
-        if (!key.IsNullOrEmpty()) exp &= SearchWhereByKeys(key);
-
-        return FindAll(exp, page);
-    }
-    #endregion
-
     #region 字段名
     /// <summary>取得数据库访问配置字段信息的快捷方式</summary>
     public partial class _
@@ -293,6 +283,9 @@ public partial class DbAccessConfig
 
         /// <summary>角色组。逗号分隔角色ID列表，命中即放行；为空时不限制</summary>
         public static readonly Field RoleIds = FindByName("RoleIds");
+
+        /// <summary>开放级别。0=关闭/1=仅整理元数据/2=全部表</summary>
+        public static readonly Field OpenMode = FindByName("OpenMode");
 
         /// <summary>启用</summary>
         public static readonly Field Enable = FindByName("Enable");
@@ -347,6 +340,9 @@ public partial class DbAccessConfig
 
         /// <summary>角色组。逗号分隔角色ID列表，命中即放行；为空时不限制</summary>
         public const String RoleIds = "RoleIds";
+
+        /// <summary>开放级别。0=关闭/1=仅整理元数据/2=全部表</summary>
+        public const String OpenMode = "OpenMode";
 
         /// <summary>启用</summary>
         public const String Enable = "Enable";
