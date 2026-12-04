@@ -30,6 +30,12 @@ public class NativeToolController(ToolRegistry registry) : EntityController<Nati
             if (df != null) df.GetValue = e => Localization.Translate((e as NativeTool)?.Description);
         }
 
+        {
+            var df = ListFields.AddListField("Audit", null, "Enable");
+            df.DisplayName = "审计日志";
+            df.Url = "/Admin/Log?category=" + Uri.EscapeDataString(Localization.Translate(NativeTool.Meta.Table.DataTable.DisplayName)) + "&linkid={Id}";
+        }
+
         //{
         //    var df = ListFields.GetField("Code") as ListField;
         //    df.Url = "?code={Code}";

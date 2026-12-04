@@ -18,10 +18,33 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
 {
     static DbAccessConfigController()
     {
-        //LogOnChange = true;
+        LogOnChange = true;
 
         //ListFields.RemoveField("Id", "Creator");
         ListFields.RemoveCreateField().RemoveRemarkField();
+        ListFields.RemoveField("ConnString");
+        SearchFields.RemoveField("ConnString");
+
+        SearchFields.AddField("OpenMode");
+
+        {
+            var df = ListFields.AddListField("TableSchemas", null, "Enable");
+            df.DisplayName = "表元数据";
+            df.Url = "/Tools/DbTableSchema?configId={Id}";
+            df.GetValue = e => Localization.Translate("Manage");
+        }
+        {
+            var df = ListFields.AddListField("SyncSchemas", null, "Enable");
+            df.DisplayName = "同步表结构";
+            df.Url = "/Tools/DbTableSchema/SyncConnection?configId={Id}";
+            df.DataAction = "action";
+            df.GetValue = e => Localization.Translate("Sync");
+        }
+        {
+            var df = ListFields.AddListField("Audit", null, "Enable");
+            df.DisplayName = "审计日志";
+            df.Url = "/Admin/Log?category=" + Uri.EscapeDataString(Localization.Translate(DbAccessConfig.Meta.Table.DataTable.DisplayName)) + "&linkid={Id}";
+        }
 
         //{
         //    var df = ListFields.GetField("Code") as ListField;
@@ -55,10 +78,11 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
     protected override IEnumerable<DbAccessConfig> Search(Pager p)
     {
         var enable = p["enable"]?.ToBoolean();
+        var openMode = p["openMode"].ToInt(-1);
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return DbAccessConfig.Search(enable, start, end, p["Q"], p);
+        return DbAccessConfig.Search(enable, openMode >= 0 ? (DbOpenModes)openMode : null, start, end, p["Q"], p);
     }
 }

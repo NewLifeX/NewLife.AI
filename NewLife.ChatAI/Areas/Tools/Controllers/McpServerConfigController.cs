@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Mvc;
 using NewLife.ChatAI.Entity;
 using NewLife;
 using System.ComponentModel;
@@ -21,10 +21,16 @@ public class McpServerConfigController : EntityController<McpServerConfig>
 {
     static McpServerConfigController()
     {
-        //LogOnChange = true;
+        LogOnChange = true;
 
         //ListFields.RemoveField("Id", "Creator");
         ListFields.RemoveCreateField().RemoveRemarkField();
+
+        {
+            var df = ListFields.AddListField("Audit", null, "Enable");
+            df.DisplayName = "审计日志";
+            df.Url = "/Admin/Log?category=" + Uri.EscapeDataString(Localization.Translate(McpServerConfig.Meta.Table.DataTable.DisplayName)) + "&linkid={Id}";
+        }
 
         //{
         //    var df = ListFields.GetField("Code") as ListField;

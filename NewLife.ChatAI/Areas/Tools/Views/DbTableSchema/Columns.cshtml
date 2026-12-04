@@ -1,0 +1,41 @@
+@model NewLife.ChatAI.Areas.Tools.Controllers.DbTableSchemaColumnsModel
+@{
+    ViewBag.Title = "字段边界";
+    var mode = Model.WhiteColumns.Count > 0 ? "white" : (Model.BlackColumns.Count > 0 ? "black" : "all");
+    var selected = mode == "white" ? Model.WhiteColumns : (mode == "black" ? Model.BlackColumns : new List<String>());
+}
+<h3>@Model.Entity.TableName <small>@Model.Entity.Description</small></h3>
+@if (ViewBag.Error != null)
+{
+    <div class="alert alert-danger">@ViewBag.Error</div>
+}
+<p class="text-muted">白名单只返回勾选字段；黑名单不返回勾选字段；两者都不设置时返回全部字段。多表查询按涉及表的并集保守裁剪，同名字段可能被误拦。</p>
+<form method="post" action="@Url.Action("SaveColumns", new { id = Model.Entity.Id })">
+    @Html.AntiForgeryToken()
+    <div class="form-group">
+        <label class="radio-inline"><input type="radio" name="mode" value="all" @(mode == "all" ? "checked" : "") /> 全部字段</label>
+        <label class="radio-inline"><input type="radio" name="mode" value="white" @(mode == "white" ? "checked" : "") /> 仅勾选字段（白名单）</label>
+        <label class="radio-inline"><input type="radio" name="mode" value="black" @(mode == "black" ? "checked" : "") /> 排除勾选字段（黑名单）</label>
+    </div>
+    <table class="table table-bordered table-hover table-striped">
+        <thead>
+            <tr>
+                <th style="width:80px" class="text-center">选择</th>
+                <th>字段</th>
+                <th>说明</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var column in Model.Columns)
+            {
+                <tr>
+                    <td class="text-center"><input type="checkbox" name="columns" value="@column.Name" @(selected.Any(e => e.EqualIgnoreCase(column.Name)) ? "checked" : "") /></td>
+                    <td>@column.Name</td>
+                    <td class="text-muted">@column.Description</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <button type="submit" class="btn btn-primary">保存</button>
+    <a href="@Url.Action("Index", new { configId = Model.Entity.ConfigId })" class="btn btn-default">返回</a>
+</form>
