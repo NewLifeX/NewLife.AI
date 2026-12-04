@@ -100,228 +100,147 @@ public static class SqlGuard
         _ => false,
     };
 
-    /// <summary>提取SQL中的参数名。忽略系统变量 @@name 与注释；字符串字面量中整段就是一个占位符（如 ds='@date'）同样计入</summary>
+    /// <summary>提取SQL中的必填参数名。忽略系统变量 @@name 与注释；字符串字面量中整段就是一个占位符（如 ds='@date'）同样计入</summary>
     /// <param name="sql">SQL语句</param>
     /// <returns>去重后的参数名集合，不含 @ 前缀</returns>
     /// <remarks>
-    /// 驱动绑定参数时会跳过引号内容，<c>ds='@date'</c> 不会被替换成值，只会静默查到 0 行。
-    /// 因此把整段占位符也当作参数，执行前由 <see cref="ExpandLiteralParameters"/> 按模板插值补齐。
+    /// 模板是纯文本替换：字符串参数由模板自己写引号（如 ds='@date'），数字裸写（如 first_id=@first）。
+    /// 整段就是一个占位符的字面量必须给值；普通文本里的 @（如 LIKE '%@qq.com'）不算参数。
     /// </remarks>
     public static HashSet<String> FindParameters(String? sql)
     {
         var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         if (sql.IsNullOrWhiteSpace()) return names;
 
-        var text = sql!;
-        foreach (var token in ScanParameters(text))
+        // 引号外的占位符
+        var cleaned = StripLiteralsAndComments(sql);
+        foreach (Match m in Regex.Matches(cleaned, @"(?<!@)@([A-Za-z_]\w*)", RegexOptions.None, TimeSpan.FromSeconds(1)))
         {
-            if (!token.InLiteral || token.IsExact) names.Add(token.Name);
+            names.Add(m.Groups[1].Value);
+        }
+
+        // 整段就是一个占位符的字符串字面量，如 ds='@date'
+        foreach (Match m in _literalRegex.Matches(sql))
+        {
+            var name = _quotedOnlyRegex.Match(m.Value[1..^1]);
+            if (name.Success) names.Add(name.Groups[1].Value);
         }
 
         return names;
     }
 
-    /// <summary>把字符串字面量内的 @name 占位符按参数值插值</summary>
-    /// <param name="sql">SQL模板</param>
-    /// <param name="args">参数值。只替换提供了值的占位符</param>
-    /// <returns>插值后的SQL；没有可替换内容时返回原SQL</returns>
-    /// <remarks>
-    /// 只处理单引号字符串字面量，值按SQL文本转义（单引号翻倍），与 XCode 拼接SQL的规则一致。
-    /// 未提供值的占位符保持原样，避免把 <c>LIKE '%@qq.com'</c> 这类普通文本误当参数替换。
-    /// </remarks>
-    public static String ExpandLiteralParameters(String? sql, IDictionary<String, Object?>? args)
+    /// <summary>提取SQL中的全部参数名，含可选条件块与普通文本中的占位符</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <returns>去重后的参数名集合，不含 @ 前缀</returns>
+    public static HashSet<String> FindAllParameters(String? sql)
     {
-        if (sql.IsNullOrWhiteSpace() || args == null || args.Count == 0) return sql ?? String.Empty;
+        var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        if (sql.IsNullOrWhiteSpace()) return names;
 
-        var text = sql!;
-        if (text.IndexOf('@') < 0) return text;
-
-        var sb = new System.Text.StringBuilder(text.Length + 16);
-        var index = 0;
-        foreach (var token in ScanParameters(text))
+        foreach (Match m in _paramRegex.Matches(sql))
         {
-            if (!token.InLiteral || !args.TryGetValue(token.Name, out var value)) continue;
-
-            sb.Append(text, index, token.Start - index);
-            sb.Append(FormatLiteralValue(value));
-            index = token.End;
+            names.Add(m.Groups[1].Value);
         }
 
-        // 没有任何替换时原样返回，避免无谓的字符串拷贝
-        if (index == 0) return text;
+        return names;
+    }
 
-        sb.Append(text, index, text.Length - index);
-        return sb.ToString();
+    /// <summary>解析可选条件块，块内参数无值时整块删除</summary>
+    /// <param name="sql">SQL模板</param>
+    /// <param name="args">参数值</param>
+    /// <returns>处理后的SQL</returns>
+    /// <remarks>
+    /// 与 Metabase 一致：可选块用双中括号，块内任一参数缺失或为空就整块删除，支持嵌套（由内向外）。
+    /// 推荐 where 1=1 [[and a=@a]] [[and b=@b]]，连接词写在块内，删块不会留下残渣。
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">可选块缺少配对的 ]]</exception>
+    public static String ResolveOptionalBlocks(String? sql, IDictionary<String, Object?>? args)
+        => ProcessOptionalBlocks(sql, inner => FindAllParameters(inner).All(e => HasValue(args, e)));
+
+    /// <summary>删除全部可选条件块，用于生成参数Schema</summary>
+    /// <param name="sql">SQL模板</param>
+    /// <returns>删除可选块后的SQL</returns>
+    public static String StripOptionalBlocks(String? sql) => ProcessOptionalBlocks(sql, _ => false);
+
+    /// <summary>校验可选条件块是否配对</summary>
+    /// <param name="sql">SQL模板</param>
+    /// <exception cref="InvalidOperationException">[[ 未闭合，或 ]] 缺少配对的 [[</exception>
+    public static void ValidateOptionalBlocks(String? sql)
+    {
+        if (sql.IsNullOrEmpty()) return;
+
+        var text = ProcessOptionalBlocks(sql, _ => true);
+        if (text.Contains("]]", StringComparison.Ordinal))
+            throw new InvalidOperationException(Localization.Translate("Optional clause ]] is missing its opening [[ in the SQL template"));
+    }
+
+    /// <summary>把 @name 占位符按参数值做文本替换</summary>
+    /// <param name="sql">SQL语句</param>
+    /// <param name="args">参数值</param>
+    /// <returns>替换后的SQL</returns>
+    /// <remarks>
+    /// 值一律按文本插入，单引号翻倍转义，引号由模板自己写，不再经过数据库参数化。
+    /// 一次正则回调替换，避免参数值里的 @xxx 被二次替换。
+    /// </remarks>
+    public static String ApplyParameters(String? sql, IDictionary<String, Object?>? args)
+    {
+        if (sql.IsNullOrWhiteSpace() || args == null || args.Count == 0) return sql ?? String.Empty;
+        if (sql.IndexOf('@') < 0) return sql;
+
+        return _paramRegex.Replace(sql, m =>
+        {
+            if (!args.TryGetValue(m.Groups[1].Value, out var value) || value == null) return m.Value;
+
+            return FormatParameterValue(value);
+        });
+    }
+
+    /// <summary>判断参数是否有值。缺失、null 与空串都算没有值</summary>
+    /// <param name="args">参数值</param>
+    /// <param name="name">参数名</param>
+    /// <returns>有值返回true</returns>
+    public static Boolean HasValue(IDictionary<String, Object?>? args, String name)
+    {
+        if (args == null || !args.TryGetValue(name, out var value) || value == null) return false;
+
+        return value is not String str || str.Length > 0;
     }
 
     #endregion
 
     #region 参数扫描
-    /// <summary>参数占位符。Start/End 为 @name 在原始SQL中的位置</summary>
-    private readonly record struct ParameterToken(String Name, Int32 Start, Int32 End, Boolean InLiteral, Boolean IsExact);
+    /// <summary>单引号字符串字面量，'' 为转义</summary>
+    private static readonly Regex _literalRegex = new(@"'(?:[^']|'')*'", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
-    /// <summary>扫描 @name 占位符，区分引号内外；跳过注释与双引号标识符</summary>
-    private static List<ParameterToken> ScanParameters(String sql)
+    /// <summary>字面量内容整段就是一个占位符，如 ds='@date'</summary>
+    private static readonly Regex _quotedOnlyRegex = new(@"^@([A-Za-z_]\w*)$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>参数占位符，排除 @@ 系统变量与标识符内部的 @</summary>
+    private static readonly Regex _paramRegex = new(@"(?<![A-Za-z0-9_@])@([A-Za-z_]\w*)", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+    /// <summary>处理可选条件块，keep 返回false时删除整块；由内向外，天然支持嵌套</summary>
+    private static String ProcessOptionalBlocks(String? sql, Func<String, Boolean> keep)
     {
-        var tokens = new List<ParameterToken>();
-        if (sql.IndexOf('@') < 0) return tokens;
+        if (sql.IsNullOrEmpty()) return sql ?? String.Empty;
 
-        var index = 0;
-        while (index < sql.Length)
+        var text = sql!;
+        while (true)
         {
-            var ch = sql[index];
+            var start = text.LastIndexOf("[[", StringComparison.Ordinal);
+            if (start < 0) return text;
 
-            if (ch == '\'')
-            {
-                var (end, closed) = FindLiteralEnd(sql, index);
-                ScanLiteral(sql, index + 1, closed ? end - 1 : end, tokens);
-                index = end;
-                continue;
-            }
+            var end = text.IndexOf("]]", start + 2, StringComparison.Ordinal);
+            if (end < 0) throw new InvalidOperationException(Localization.Translate("Optional clause [[ is not closed with ]] in the SQL template"));
 
-            // 双引号标识符（表名/列名），内部 @ 不作为参数
-            if (ch == '"')
-            {
-                index = FindQuotedIdentifierEnd(sql, index);
-                continue;
-            }
-
-            // 行注释
-            if (ch == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
-            {
-                while (index < sql.Length && sql[index] is not ('\r' or '\n')) index++;
-                continue;
-            }
-
-            // 块注释，Presto/Trino 支持嵌套
-            if (ch == '/' && index + 1 < sql.Length && sql[index + 1] == '*')
-            {
-                index = FindBlockCommentEnd(sql, index);
-                continue;
-            }
-
-            if (ch == '@' && IsParameterStart(sql, index, sql.Length))
-            {
-                var end = ReadNameEnd(sql, index + 1, sql.Length);
-                tokens.Add(new ParameterToken(sql[(index + 1)..end], index, end, false, false));
-                index = end;
-                continue;
-            }
-
-            index++;
-        }
-
-        return tokens;
-    }
-
-    /// <summary>扫描字面量内容中的占位符，整段内容就是一个占位符时标记为模板变量</summary>
-    private static void ScanLiteral(String sql, Int32 start, Int32 end, List<ParameterToken> tokens)
-    {
-        var index = start;
-        while (index < end)
-        {
-            var ch = sql[index];
-            if (ch == '\'')
-            {
-                // 双写单引号是转义，继续留在字面量内
-                index += index + 1 < end && sql[index + 1] == '\'' ? 2 : 1;
-                continue;
-            }
-
-            if (ch == '@' && IsParameterStart(sql, index, end))
-            {
-                var nameEnd = ReadNameEnd(sql, index + 1, end);
-                var isExact = index == start && nameEnd == end;
-                tokens.Add(new ParameterToken(sql[(index + 1)..nameEnd], index, nameEnd, true, isExact));
-                index = nameEnd;
-                continue;
-            }
-
-            index++;
+            var inner = text[(start + 2)..end];
+            text = keep(inner) ? text[..start] + inner + text[(end + 2)..] : text[..start] + text[(end + 2)..];
         }
     }
 
-    private static (Int32 End, Boolean Closed) FindLiteralEnd(String sql, Int32 start)
+    /// <summary>把参数值格式化为SQL文本</summary>
+    private static String FormatParameterValue(Object? value) => value switch
     {
-        var index = start + 1;
-        while (index < sql.Length)
-        {
-            if (sql[index] == '\'')
-            {
-                // 双写单引号是转义，仍在字面量内
-                if (index + 1 < sql.Length && sql[index + 1] == '\'') { index += 2; continue; }
-
-                return (index + 1, true);
-            }
-            index++;
-        }
-
-        return (sql.Length, false);
-    }
-
-    private static Int32 FindQuotedIdentifierEnd(String sql, Int32 start)
-    {
-        var index = start + 1;
-        while (index < sql.Length)
-        {
-            if (sql[index] == '"')
-            {
-                if (index + 1 < sql.Length && sql[index + 1] == '"') { index += 2; continue; }
-
-                return index + 1;
-            }
-            index++;
-        }
-
-        return sql.Length;
-    }
-
-    private static Int32 FindBlockCommentEnd(String sql, Int32 start)
-    {
-        var depth = 0;
-        var index = start;
-        while (index < sql.Length)
-        {
-            if (index + 1 < sql.Length && sql[index] == '/' && sql[index + 1] == '*') { depth++; index += 2; continue; }
-            if (index + 1 < sql.Length && sql[index] == '*' && sql[index + 1] == '/')
-            {
-                depth--;
-                index += 2;
-                if (depth <= 0) return index;
-                continue;
-            }
-            index++;
-        }
-
-        return sql.Length;
-    }
-
-    private static Boolean IsParameterStart(String sql, Int32 index, Int32 limit)
-    {
-        if (index + 1 >= limit || !IsNameStart(sql[index + 1])) return false;
-
-        // 参数前必须是分隔符；标识符内部或 @@ 转义都不按参数处理
-        if (index == 0) return true;
-
-        var previous = sql[index - 1];
-        return !IsNamePart(previous) && previous != '@';
-    }
-
-    private static Int32 ReadNameEnd(String sql, Int32 start, Int32 limit)
-    {
-        var index = start;
-        while (index < limit && IsNamePart(sql[index])) index++;
-        return index;
-    }
-
-    private static Boolean IsNameStart(Char ch) => ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
-
-    private static Boolean IsNamePart(Char ch) => IsNameStart(ch) || (ch >= '0' && ch <= '9');
-
-    /// <summary>把参数值格式化为字面量内的SQL文本</summary>
-    private static String FormatLiteralValue(Object? value) => value switch
-    {
-        null or DBNull => "NULL",
+        null or DBNull => "",
         Boolean b => b ? "true" : "false",
         DateTime dt => dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         DateTimeOffset dto => dto.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
