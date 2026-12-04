@@ -59,14 +59,16 @@ public class SqlGuardTests
     }
 
     [Fact]
-    [DisplayName("参数提取忽略字面量与系统变量")]
+    [DisplayName("参数提取识别引号内整段占位符，忽略普通文本与系统变量")]
     public void ExtractParameters()
     {
-        var names = SqlGuard.FindParameters("SELECT * FROM Orders WHERE Month = @month AND Owner = @owner AND Note = '@fake' AND @@ROWCOUNT > 0");
+        var names = SqlGuard.FindParameters("SELECT * FROM Orders WHERE Month = @month AND Owner = @owner AND Note = '@note' AND Mail LIKE '%@qq.com' AND @@ROWCOUNT > 0");
 
         Assert.Contains("month", names);
         Assert.Contains("owner", names);
-        Assert.DoesNotContain("fake", names);
+        // 驱动绑定会跳过引号内容，整段占位符必须自己插值，否则 ds='@date' 会原样下发并静默查到 0 行
+        Assert.Contains("note", names);
+        Assert.DoesNotContain("qq", names);
         Assert.DoesNotContain("ROWCOUNT", names);
     }
 
