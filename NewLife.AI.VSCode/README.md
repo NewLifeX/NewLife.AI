@@ -219,7 +219,7 @@ pnpm run package    # 生产构建（esbuild，压缩）
 
 ```bash
 pnpm run package:vsix
-code --install-extension newlife-ai-provider-0.1.2.vsix --force
+code --install-extension newlife-ai-provider-0.1.3.vsix --force
 ```
 
 安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
