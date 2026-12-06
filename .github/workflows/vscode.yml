@@ -63,10 +63,10 @@ jobs:
           NEWLIFE_AI_INTEGRATION: '0'
 
       - name: Build
-        run: pnpm run package
+        run: pnpm run build
 
       - name: Package VSIX
-        run: npx --yes @vscode/vsce@4 package --no-dependencies --out out/newlife-ai-provider.vsix
+        run: pnpm run mkdir && pnpm run package:vsix
 
       - uses: actions/upload-artifact@v7
         with:
@@ -128,10 +128,10 @@ jobs:
           node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')" '${{ steps.version.outputs.beta }}'
 
       - name: Build
-        run: pnpm run package
+        run: pnpm run build
 
       - name: Package pre-release VSIX
-        run: npx --yes @vscode/vsce@4 package --no-dependencies --pre-release --out out/newlife-ai-provider.vsix
+        run: pnpm run mkdir && npx --yes @vscode/vsce@4 package --no-dependencies --pre-release --out out/newlife-ai-provider.vsix
 
       - name: Publish pre-release
         run: npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc --pre-release

@@ -201,12 +201,14 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "pnpm run package",
+    "vscode:prepublish": "pnpm run build",
     "check": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
-    "package": "node esbuild.js --production",
-    "package:vsix": "npx --yes @vscode/vsce@4 package --no-dependencies",
+    "build": "node esbuild.js --production",
+    "mkdir": "node -e \"require('fs').mkdirSync('out',{recursive:true})\"",
+    "package": "pnpm run build && pnpm run mkdir && pnpm run package:vsix",
+    "package:vsix": "npx --yes @vscode/vsce@4 package --no-dependencies --out out/newlife-ai-provider.vsix",
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run test/unit --passWithNoTests",
     "test:integration": "vitest run test/integration --passWithNoTests",
