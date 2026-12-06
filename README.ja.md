@@ -21,7 +21,6 @@
 
 > ⚠️ この翻訳は最新版より遅れる場合があります。正式な内容は [English README](README.md) を参照してください。
 
-
 ## プロジェクト概要
 
 **NewLife.AI** は .NET エコシステム向けの**オープンソース AI 基盤ライブラリ**です。統一された `IChatClient` インターフェースを通じて **46 の主要 LLM プロバイダー**をラップし、関数呼び出し、MCP プロトコル、ストリーミング出力、マルチモーダル、マルチエージェント機能を内蔵しています。NuGet パッケージとして任意の .NET プロジェクト（`net45 → net11.0`）に組み込めます。
@@ -233,6 +232,26 @@ NewLife.ChatAI にはマルチプロトコル AI ゲートウェイが内蔵さ�
 **認証**：`Authorization: Bearer sk-xxxx`（AppKey）
 
 **特徴**：上流 429 指数バックオフリトライ（ランダムジッター、最大 5 回）；Token 使用量自動記録；AppKey + ユーザーの二次元統計
+
+---
+
+## VS Code 拡張機能
+
+DeepSeek、Alibaba Cloud Bailian、Tencent Hunyuan、Volcengine Ark、SiliconFlow、Moonshot、Zhipu、**NewLife AI ゲートウェイ**（OpenAI 互換の ChatAI エンドポイント）、さらに最大 3 つのカスタム OpenAI 互換エンドポイントを **VS Code Chat / Copilot Chat** で利用できます。自分の API キーを使い、グループ化された選択ツールからモデルを選び、**リクエスト単位の使用量と推定コスト**をローカルダッシュボードで確認できます — 中継なし、テレメトリなし、キーは `SecretStorage` にのみ保存されます。
+
+- **複数プロバイダーを 1 つの選択ツールで**：プロバイダーごとにグループ化。複数クラウドで共有されるモデル（例：複数のクラウド上の DeepSeek）は提供元を表示します。
+- **モデルの自動検出**：`GET /models`、3 種類のレスポンス形式（OpenAI / 素の配列 / Ollama）に対応。未知のモデルは推測せず「パラメーター未設定」と表示します。
+- **リクエスト単位の台帳**：リクエストごとに 1 行の JSONL（月別・時間枠別）。実測の使用量を優先し、欠損データは 0 ではなく*不明*と表示します。
+- **繁忙／閑散時間の料金**：DeepSeek は北京時間の繁忙時間帯で課金。閑散時間は半額で、リクエスト時刻に基づいて適用されます。
+- **セッション分析**：ローカルの Copilot セッションストアを読み取り専用で参照し、実際のタイトル、コード変更（+/-/ファイル数）、思考レベルを表示。リクエストはセッション id または時間枠で紐付けます。
+- **DeepSeek の Web ツール**：`deepseek-flash` 向けにサーバー側の `deepseek_web_search` / `deepseek_read_url` を任意で提供します。
+- **予算アラート**：日次／月次の予算が 80% / 100% に達すると通知しますが、リクエストはブロックしません。
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Marketplace（**発行元 `NewLife`、拡張機能 `newlife-ai-provider`**）または VSIX からインストールし、コマンドパレットで `NewLife AI: Manage Model Providers` を実行します。デスクトップ版 VS Code 1.104+ と Copilot Chat が必要です。詳細は[拡張機能の README](NewLife.AI.VSCode/README.md) を参照してください。
 
 ---
 

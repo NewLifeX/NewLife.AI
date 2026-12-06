@@ -21,7 +21,6 @@
 
 > ⚠️ Questa traduzione potrebbe essere arretrata; fa fede il [English README](README.md).
 
-
 ## Introduzione
 
 **NewLife.AI** è una libreria di base open source per l'IA nell'ecosistema .NET, che fornisce un'interfaccia unificata `IChatClient` per **46 provider LLM principali**. Include function calling, protocollo MCP, output in streaming e supporto multimodale, oltre a capacità multi-agente, e può essere integrata come pacchetto NuGet in qualsiasi progetto .NET (`net45 → net11.0`, compatibile con NativeAOT).
@@ -31,7 +30,6 @@ La libreria supporta **31 lingue di runtime** (messaggi sorgente in inglese con 
 **NewLife.ChatAI** è un'applicazione web di chat completa costruita su NewLife.AI (ASP.NET Core), che offre un frontend multi-modello pronto all'uso, un gateway AI unificato e l'evoluzione automatica della memoria. Può essere distribuita in modo autonomo o integrata nei progetti ASP.NET Core esistenti tramite NuGet.
 
 ---
-
 ## Funzionalità principali
 
 - **Compatibile con NativeAOT**: `IsAotCompatible` su net8.0/net10.0/net11.0, matrice smoke NativeAOT con 38 scenari su Windows / Linux / macOS e x64 / arm64 / loongarch64
@@ -237,6 +235,28 @@ NewLife.ChatAI include un gateway AI multi-protocollo integrato. I sistemi di te
 **Autenticazione**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Funzionalità**: retry con backoff esponenziale sugli errori 429 a monte (jitter casuale, fino a 5 tentativi); registrazione automatica dell'utilizzo dei token; statistiche su due dimensioni per AppKey + utente
+
+---
+
+## Estensione VS Code: NewLife AI Provider
+
+Porta DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, un **gateway NewLife AI** (endpoint ChatAI compatibile OpenAI) e fino a 3 endpoint personalizzati compatibili OpenAI dentro **VS Code Chat / Copilot Chat**. Usa la tua chiave API, scegli i modelli da un selettore raggruppato e consulta **l'utilizzo per richiesta e il costo stimato** in una dashboard locale 鈥?nessun proxy, nessuna telemetria, le chiavi restano in `SecretStorage`.
+
+- **Pi霉 provider, un solo selettore**: ogni provider 猫 un gruppo separato; i modelli condivisi (ad es. DeepSeek su pi霉 cloud) mostrano la loro origine.
+- **Rilevamento automatico dei modelli**: `GET /models`, tre forme di risposta (OpenAI / array semplice / Ollama); i modelli sconosciuti sono contrassegnati come "parametri richiesti" invece di essere indovinati.
+- **Registro per richiesta**: una riga JSONL per richiesta (per mese, per finestra); prima l'utilizzo reale, i dati mancanti sono mostrati come *sconosciuti*, non 0.
+- **Tariffazione picco / fuori picco**: DeepSeek 猫 addebitato secondo le ore di punta di Pechino; fuori picco 猫 a met脿 prezzo e viene applicato al momento della richiesta.
+- **Analisi delle sessioni**: legge l'archivio locale delle sessioni Copilot (solo lettura) per mostrare titoli reali delle sessioni, modifiche al codice (+/-/file) e livello di ragionamento; le richieste sono attribuite per id di sessione o finestra temporale.
+- **Strumenti web DeepSeek**: `deepseek_web_search` / `deepseek_read_url` lato server opzionali per `deepseek-flash`.
+- **Avvisi di budget**: i budget giornalieri/mensili avvisano all'80% / 100% senza bloccare le richieste.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Installa dal Marketplace (**publisher `NewLife`, estensione `newlife-ai-provider`**) o tramite VSIX, poi esegui `NewLife AI: Manage Model Providers` dalla palette dei comandi. Richiede VS Code desktop 1.104+ con Copilot Chat. Per i dettagli vedi [il README dell'estensione](NewLife.AI.VSCode/README.md).
+
+---
 
 ---
 

@@ -21,7 +21,6 @@
 
 > ⚠️ 本譯文可能落後於最新版本；以 [English README](README.md) 為準。
 
-
 ## 專案介紹
 
 **NewLife.AI** 是面向 .NET 生態系的**開源 AI 基礎庫**，透過統一的 `IChatClient` 介面封裝 **46 個主流大型語言模型服務商**，內建函式呼叫、MCP 協定、串流輸出、多模態、多智慧代理等能力，可作為 NuGet 套件嵌入任意 .NET 專案（`net45 → net11.0`，原生 AOT 就緒）。
@@ -249,6 +248,26 @@ NewLife.ChatAI 內建多協定 AI 閘道，第三方系統無需改造即可接�
 **驗證**：`Authorization: Bearer sk-xxxx`（AppKey）
 
 **特性**：上游 429 指數退避重試（隨機抖動，最多 5 次）、Token 用量自動記錄、依 AppKey + 使用者雙維度統計
+
+---
+
+## VS Code 擴充功能
+
+將 DeepSeek、阿里雲百煉、騰訊混元、火山引擎方舟、矽基流動、月之暗面、智譜、**NewLife AI 閘道**（OpenAI 相容的 ChatAI 端點）以及最多 3 個自訂 OpenAI 相容端點接入 **VS Code Chat / Copilot Chat**。使用自己的 API 金鑰，透過分組選擇器挑選模型，並在本機儀表板檢視**請求級用量與估算成本** —— 不中轉、不上報，金鑰只存放於 `SecretStorage`。
+
+- **多服務商、單一選擇器**：每家服務商各自分組；跨雲共用的模型會標註來源。
+- **自動探索模型**：`GET /models`，支援三種回應格式（OpenAI / 純陣列 / Ollama）；未知模型標記為「待補全」，不做猜測。
+- **請求級帳本**：每個請求一行 JSONL（依月份與時間窗分檔）；優先採用真實用量，缺失資料顯示為*未知*，而非 0。
+- **閒忙時段計價**：DeepSeek 依北京時間的忙時計費；空閒時段半價，並以請求發生時刻為準。
+- **工作階段分析**：唯讀讀取本機 Copilot 工作階段資料庫，顯示真實標題、程式碼變更（+/-/檔案數）與思考檔位；請求依工作階段 id 或時間窗歸屬。
+- **DeepSeek 聯網工具**：為 `deepseek-flash` 提供選用的伺服器端 `deepseek_web_search` / `deepseek_read_url`。
+- **預算提醒**：日 / 月預算達 80% / 100% 時提醒，但不攔截請求。
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.zh.png)
+
+![Manage model providers](Doc/vscode-manage-models.zh.png)
+
+可從 Marketplace 安裝（**發行者 `NewLife`，擴充功能 `newlife-ai-provider`**）或使用 VSIX，接著從命令面板執行 `NewLife AI: Manage Model Providers`。需要桌面版 VS Code 1.104+ 與 Copilot Chat，詳情請參閱[擴充功能 README](NewLife.AI.VSCode/README.md)。
 
 ---
 

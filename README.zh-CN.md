@@ -21,7 +21,6 @@
 
 > ℹ️ 本中文版与 [English README](README.md) 同批维护；若两者内容不一致，以英文版为对外口径。
 
-
 ## 项目介绍
 
 **NewLife.AI** 是面向 .NET 生态的**开源 AI 基础库**，通过统一的 `IChatClient` 接口封装 **46 个主流大模型服务商**，内置函数调用、MCP 协议、流式输出、多模态、多智能体等能力，可作为 NuGet 包嵌入任意 .NET 项目（`net45 → net11.0`，原生 AOT 就绪）。
@@ -249,6 +248,26 @@ NewLife.ChatAI 内置多协议 AI 网关，第三方系统无需改造即可接�
 **认证**：`Authorization: Bearer sk-xxxx`（AppKey）
 
 **特性**：上游 429 指数退避重试（随机抖动，最多 5 次）、Token 用量自动记录、按 AppKey + 用户双维度统计
+
+## VS Code 扩展：NewLife AI Provider
+
+把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、**NewLife AI 网关**（OpenAI 兼容的 ChatAI 端点）以及最多 3 个自定义 OpenAI 兼容端点接入 **VS Code Chat / Copilot Chat**。用自己的密钥，从分组的选择器里挑模型，并在本机仪表盘查看**请求级用量与估算成本**——不中转、不上报，密钥只存在 `SecretStorage`。
+
+- **多服务商、一个选择器**：每个服务商是一组；多平台共享的模型（如多家云上的 DeepSeek）会标注来源。
+- **自动发现模型**：`GET /models`，支持三种响应形状（OpenAI / 裸数组 / Ollama）；未知模型标记“参数待补全”，不猜测。
+- **请求级账本**：每次请求一行 JSONL（按月份、按窗口）；真实用量优先，缺失显示*未知*而不是 0。
+- **闲忙计价**：DeepSeek 按北京时间闲忙计费；空闲半价，按请求时刻生效。
+- **会话分析**：只读本机 Copilot 会话库，显示真实会话标题、代码变更（+/-/文件数）与思考档位；请求按会话 id 或时间窗归属。
+- **DeepSeek 联网工具**：为 `deepseek-flash` 提供可选的 `deepseek_web_search` / `deepseek_read_url` 服务端工具。
+- **预算提醒**：日/月预算到 80% / 100% 提醒，不拦截请求。
+
+![NewLife AI Provider 用量仪表盘](Doc/vscode-dashboard.zh.png)
+
+![模型服务商管理](Doc/vscode-manage-models.zh.png)
+
+从 Marketplace 安装（**发布者 `NewLife`，扩展 `newlife-ai-provider`**）或用 VSIX，然后在命令面板执行 `NewLife AI: 管理模型服务商`。需要桌面版 VS Code 1.104+ 与 Copilot Chat。详见[扩展说明](NewLife.AI.VSCode/README.zh-CN.md)。
+
+---
 
 ---
 

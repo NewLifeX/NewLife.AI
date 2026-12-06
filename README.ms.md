@@ -21,7 +21,6 @@
 
 > ⚠️ Terjemahan ini mungkin ketinggalan daripada versi terkini; rujukan muktamad ialah [English README](README.md).
 
-
 ## Pengenalan
 
 **NewLife.AI** ialah pustaka asas AI sumber terbuka untuk ekosistem .NET, menyediakan antara muka `IChatClient` bersatu yang membungkus **46 penyedia LLM utama**. Ia menampilkan panggilan fungsi terbina dalam, protokol MCP, output penstriman, sokongan multimodal, keupayaan multi-ejen, dan boleh disematkan sebagai pakej NuGet dalam mana-mana projek .NET (`net45 → net11.0`, sedia NativeAOT).
@@ -220,6 +219,28 @@ NewLife.ChatAI mengandungi gerbang AI berbilang protokol terbina dalam. Sistem p
 **Pengesahan**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Ciri**: cubaan semula backoff eksponen 429 huluan (jitter rawak, sehingga 5 cubaan); rakaman penggunaan Token automatik; statistik dua dimensi mengikut AppKey + Pengguna
+
+---
+
+## Sambungan VS Code: NewLife AI Provider
+
+Bawa DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, **NewLife AI Gateway** (titik akhir ChatAI serasi OpenAI) dan sehingga 3 titik akhir serasi OpenAI tersuai ke dalam **VS Code Chat / Copilot Chat**. Gunakan kunci anda sendiri, pilih model daripada pemilih bergroup, dan semak **penggunaan per-request serta kos anggaran** dalam papan pemuka setempat — tiada proksi, tiada telemetri, kunci kekal dalam `SecretStorage`.
+
+- **Pelbagai penyedia, satu pemilih**: setiap penyedia ialah satu kumpulan; model dikongsi (cth. DeepSeek pada beberapa awan) memaparkan sumbernya.
+- **Penemuan model automatik**: `GET /models`, tiga bentuk respons (OpenAI / tatasusunan kosong / Ollama); model tidak diketahui ditanda "perlu parameter", bukan diteka.
+- **Lejar per-request**: satu baris JSONL setiap permintaan (mengikut bulan, setiap tetingkap); penggunaan sebenar diutamakan, data hilang dipaparkan sebagai *tidak diketahui*, bukan 0.
+- **Harga waktu puncak / luar puncak**: DeepSeek dicaj mengikut waktu sibuk waktu Beijing; luar puncak separuh harga dan dikenakan pada masa permintaan.
+- **Analisis sesi**: membaca stor sesi Copilot setempat (baca sahaja) untuk memaparkan tajuk sesi sebenar, perubahan kod (+/-/fail) dan tahap pemikiran; permintaan dikaitkan mengikut id sesi atau tetingkap masa.
+- **Alat web DeepSeek**: pilihan `deepseek_web_search` / `deepseek_read_url` pihak pelayan untuk `deepseek-flash`.
+- **Makluman belanjawan**: belanjawan harian/bulanan memberi amaran pada 80% / 100% tanpa menyekat permintaan.
+
+![Papan pemuka penggunaan NewLife AI Provider](Doc/vscode-dashboard.en.png)
+
+![Pengurusan penyedia model](Doc/vscode-manage-models.en.png)
+
+Pasang daripada Marketplace (**penerbit `NewLife`, sambungan `newlife-ai-provider`**) atau VSIX, kemudian jalankan `NewLife AI: Manage Model Providers` daripada palet arahan. Memerlukan VS Code desktop 1.104+ dengan Copilot Chat. Lihat [README sambungan](NewLife.AI.VSCode/README.md) untuk butiran.
+
+---
 
 ---
 

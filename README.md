@@ -28,30 +28,6 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 **NewLife.ChatAI** is a complete web chat application built on NewLife.AI (ASP.NET Core), offering an out-of-the-box multi-model chat frontend, a unified AI gateway, and automatic memory evolution. It can be deployed standalone or embedded into existing ASP.NET Core projects via NuGet.
 
-**NewLife AI Provider** is a companion VS Code extension that brings multiple OpenAI-compatible providers into VS Code Chat (GitHub Copilot BYOK) and tracks request-level usage and estimated cost locally.
-
----
-
-## VS Code Extension: NewLife AI Provider
-
-Bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a **NewLife AI Gateway** (OpenAI-compatible ChatAI endpoint) and up to 3 custom OpenAI-compatible endpoints into **VS Code Chat / Copilot Chat**. Use your own API key, pick models from a grouped picker, and review **request-level usage and estimated cost** in a local dashboard — no proxy, no telemetry, keys stay in `SecretStorage`.
-
-- **Multi-provider, one picker**: each provider is a separate group; shared models (e.g. DeepSeek on several clouds) show their source.
-- **Auto model discovery**: `GET /models`, three response shapes (OpenAI / bare array / Ollama); unknown models are marked "needs parameters" instead of guessed.
-- **Request-level ledger**: one JSONL row per request (by month, per window); real usage first, missing data shown as *unknown*, not 0.
-- **Peak / off-peak pricing**: DeepSeek is charged by Beijing-time busy hours; off-peak is half price and applied at request time.
-- **Session analysis**: reads the local Copilot session store (read-only) to show real session titles, code changes (+/-/files) and thinking level; requests are attributed by session id or time window.
-- **DeepSeek web tools**: optional server-side `deepseek_web_search` / `deepseek_read_url` for `deepseek-flash`.
-- **Budget alerts**: daily/monthly budgets warn at 80% / 100% without blocking requests.
-
-<p align="center">
-  <img src="Doc/vscode-dashboard.png" alt="NewLife AI Provider usage dashboard" width="820" />
-</p>
-
-![Manage model providers](Doc/vscode-manage-models.png)
-
-Install from the Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) or a VSIX, then run `NewLife AI: Manage Model Providers` from the command palette. Requires desktop VS Code 1.104+ with Copilot Chat. See [the extension README](NewLife.AI.VSCode/README.md) for details.
-
 ---
 
 ## Core Features
@@ -259,6 +235,26 @@ NewLife.ChatAI includes a built-in multi-protocol AI gateway. Third-party system
 **Authentication**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Features**: Upstream 429 exponential backoff retry (random jitter, up to 5 retries); automatic Token usage recording; dual-dimension statistics by AppKey + User
+
+---
+
+## VS Code Extension: NewLife AI Provider
+
+Bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a **NewLife AI Gateway** (OpenAI-compatible ChatAI endpoint) and up to 3 custom OpenAI-compatible endpoints into **VS Code Chat / Copilot Chat**. Use your own API key, pick models from a grouped picker, and review **request-level usage and estimated cost** in a local dashboard — no proxy, no telemetry, keys stay in `SecretStorage`.
+
+- **Multi-provider, one picker**: each provider is a separate group; shared models (e.g. DeepSeek on several clouds) show their source.
+- **Auto model discovery**: `GET /models`, three response shapes (OpenAI / bare array / Ollama); unknown models are marked "needs parameters" instead of guessed.
+- **Request-level ledger**: one JSONL row per request (by month, per window); real usage first, missing data shown as *unknown*, not 0.
+- **Peak / off-peak pricing**: DeepSeek is charged by Beijing-time busy hours; off-peak is half price and applied at request time.
+- **Session analysis**: reads the local Copilot session store (read-only) to show real session titles, code changes (+/-/files) and thinking level; requests are attributed by session id or time window.
+- **DeepSeek web tools**: optional server-side `deepseek_web_search` / `deepseek_read_url` for `deepseek-flash`.
+- **Budget alerts**: daily/monthly budgets warn at 80% / 100% without blocking requests.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Install from the Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) or a VSIX, then run `NewLife AI: Manage Model Providers` from the command palette. Requires desktop VS Code 1.104+ with Copilot Chat. See [the extension README](NewLife.AI.VSCode/README.md) for details.
 
 ---
 

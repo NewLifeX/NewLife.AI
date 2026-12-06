@@ -224,6 +224,26 @@ NewLife.ChatAI, yerleşik bir çok protokollü yapay zeka ağ geçidi içerir. �
 
 ---
 
+## VS Code Uzant谋: NewLife AI Provider
+
+DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, bir **NewLife AI Gateway** (OpenAI uyumlu ChatAI u莽 noktas谋) ve en fazla 3 枚zel OpenAI uyumlu u莽 noktay谋 **VS Code Chat / Copilot Chat**'e getirin. Kendi API anahtar谋n谋z谋 kullan谋n, modelleri grupland谋r谋lm谋艧 se莽iciden se莽in ve **istek d眉zeyinde kullan谋m谋 ve tahmini maliyeti** yerel bir panoda inceleyin 鈥?arac谋 yok, telemetri yok, anahtarlar `SecretStorage` i莽inde kal谋r.
+
+- **脟ok sa臒lay谋c谋, tek se莽ici**: her sa臒lay谋c谋 ayr谋 bir gruptur; payla艧谋lan modeller kaynaklar谋n谋 g枚sterir.
+- **Otomatik model ke艧fi**: 眉莽 yan谋t 艧ekline sahip `GET /models` (OpenAI / yal谋n dizi / Ollama); bilinmeyen modeller tahmin edilmek yerine "tamamlanmas谋 gerekiyor" olarak i艧aretlenir.
+- **陌stek d眉zeyinde kay谋t**: her istek i莽in bir JSONL sat谋r谋 (ayl谋k, pencere ba艧谋na); 枚nce ger莽ek kullan谋m, eksik veriler 0 de臒il *bilinmiyor* olarak g枚sterilir.
+- **Yo臒un / yo臒un olmayan fiyatland谋rma**: DeepSeek, Pekin saatiyle yo臒un saatlere g枚re 眉cretlendirilir; yo臒un olmayan saatlerde yar谋 fiyat uygulan谋r ve istek an谋nda ge莽erli olur.
+- **Oturum analizi**: yerel Copilot oturum deposunu (salt okunur) okuyarak ger莽ek oturum ba艧l谋klar谋n谋, kod de臒i艧ikliklerini (+/-/dosyalar) ve d眉艧眉nme d眉zeyini g枚sterir; istekler oturum kimli臒ine veya zaman penceresine g枚re ili艧kilendirilir.
+- **DeepSeek web ara莽lar谋**: `deepseek-flash` i莽in iste臒e ba臒l谋 sunucu taraf谋 `deepseek_web_search` / `deepseek_read_url`.
+- **B眉t莽e uyar谋lar谋**: g眉nl眉k/ayl谋k b眉t莽eler %80 / %100'de uyar谋r, istekleri engellemez.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Marketplace'ten (**publisher `NewLife`, uzant谋 `newlife-ai-provider`**) veya bir VSIX dosyas谋ndan y眉kleyin, ard谋ndan komut paletinden `NewLife AI: Manage Model Providers` komutunu 莽al谋艧t谋r谋n. Masa眉st眉 VS Code 1.104+ ve Copilot Chat gerektirir. Ayr谋nt谋lar i莽in [uzant谋 README dosyas谋na](NewLife.AI.VSCode/README.md) bak谋n.
+
+---
+
 ## Uzantı Geliştirme
 
 ### Yeni Yapay Zeka Sağlayıcısı Ekleme

@@ -21,7 +21,6 @@
 
 > ⚠️ Deze vertaling kan achterlopen; het [English README](README.md) is leidend.
 
-
 ## Inleiding
 
 **NewLife.AI** is een **open-source AI-basisbibliotheek** voor het .NET-ecosysteem. De bibliotheek biedt één uniforme `IChatClient`-interface die **46 toonaangevende LLM-aanbieders** afdekt, met ingebouwde functieaanroepen, MCP-protocol, streaminguitvoer, multimodale ondersteuning en multi-agentmogelijkheden. Het geheel is als NuGet-pakket op te nemen in elk .NET-project (`net45 → net11.0`, klaar voor NativeAOT).
@@ -237,6 +236,26 @@ NewLife.ChatAI bevat een ingebouwde AI-gateway voor meerdere protocollen. Extern
 **Authenticatie**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Kenmerken**: exponentiële backoff-retry bij upstream 429 (willekeurige jitter, maximaal 5 pogingen); automatische registratie van tokengebruik; statistieken op twee dimensies (AppKey + gebruiker)
+
+---
+
+## VS Code-extensie: NewLife AI Provider
+
+Breng DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, een **NewLife AI Gateway** (OpenAI-compatibel ChatAI-eindpunt) en maximaal 3 eigen OpenAI-compatibele eindpunten naar **VS Code Chat / Copilot Chat**. Gebruik uw eigen API-sleutel, kies modellen uit een gegroepeerde selectielijst en bekijk **verbruik per verzoek en geschatte kosten** op een lokaal dashboard 鈥?geen proxy, geen telemetrie, sleutels blijven in `SecretStorage`.
+
+- **Meerdere aanbieders, 茅茅n selectielijst**: elke aanbieder staat in een eigen groep; gedeelde modellen tonen hun bron.
+- **Automatische modeldetectie**: `GET /models` met drie responsvormen (OpenAI / kale array / Ollama); onbekende modellen worden als "aanvulling nodig" gemarkeerd in plaats van geraden.
+- **Administratie per verzoek**: 茅茅n JSONL-regel per verzoek (per maand, per venster); echte cijfers eerst, ontbrekende gegevens worden als *onbekend* getoond, niet als 0.
+- **Piek- en daltarief**: DeepSeek rekent op basis van spitsuren in Peking-tijd; buiten de spits geldt de halve prijs, toegepast op het moment van het verzoek.
+- **Sessieanalyse**: leest de lokale Copilot-sessieopslag (alleen-lezen) en toont echte sessietitels, codewijzigingen (+/-/bestanden) en denkniveau; verzoeken worden toegewezen op sessie-id of tijdvenster.
+- **DeepSeek-webtools**: optionele `deepseek_web_search` / `deepseek_read_url` aan de serverzijde voor `deepseek-flash`.
+- **Budgetwaarschuwingen**: dag- en maandbudgetten waarschuwen bij 80% / 100% zonder verzoeken te blokkeren.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Installeer via de Marketplace (**publisher `NewLife`, extensie `newlife-ai-provider`**) of een VSIX en voer `NewLife AI: Manage Model Providers` uit via het opdrachtenpalet. Vereist desktop VS Code 1.104+ met Copilot Chat. Zie [de README van de extensie](NewLife.AI.VSCode/README.md) voor meer informatie.
 
 ---
 

@@ -21,7 +21,6 @@
 
 > ⚠️ Bản dịch này có thể chậm hơn bản gốc; nội dung chuẩn là [English README](README.md).
 
-
 ## Giới thiệu
 
 **NewLife.AI** là thư viện nền tảng AI mã nguồn mở cho hệ sinh thái .NET, cung cấp giao diện `IChatClient` thống nhất bao bọc **46 nhà cung cấp LLM phổ biến**. Thư viện tích hợp sẵn gọi hàm, giao thức MCP, đầu ra streaming, hỗ trợ đa phương thức và năng lực đa tác nhân; có thể nhúng dưới dạng gói NuGet vào bất kỳ dự án .NET nào (`net45 → net11.0`, sẵn sàng NativeAOT).
@@ -233,6 +232,26 @@ NewLife.ChatAI tích hợp sẵn cổng AI đa giao thức. Hệ thống bên th
 **Xác thực**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Tính năng**: Thử lại backoff lũy thừa khi thượng nguồn trả 429 (jitter ngẫu nhiên, tối đa 5 lần); tự ghi nhận lượng Token sử dụng; thống kê hai chiều theo AppKey + Người dùng
+
+---
+
+## Tiện ích mở rộng VS Code: NewLife AI Provider
+
+Đưa DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, **NewLife AI Gateway** (điểm cuối ChatAI tương thích OpenAI) và tối đa 3 điểm cuối tương thích OpenAI tự định nghĩa vào **VS Code Chat / Copilot Chat**. Dùng khóa API của chính bạn, chọn mô hình từ bộ chọn theo nhóm, và xem **mức sử dụng theo từng yêu cầu cùng chi phí ước tính** trên bảng điều khiển cục bộ — không qua trung gian, không gửi dữ liệu lên máy chủ, khóa chỉ lưu trong `SecretStorage`.
+
+- **Nhiều nhà cung cấp, một bộ chọn**: mỗi nhà cung cấp là một nhóm riêng; các mô hình dùng chung đều ghi rõ nguồn gốc.
+- **Tự động phát hiện mô hình**: gọi `GET /models`, hỗ trợ ba dạng phản hồi; mô hình chưa biết được đánh dấu "cần bổ sung tham số" thay vì đoán.
+- **Sổ cái theo từng yêu cầu**: mỗi yêu cầu một dòng JSONL, ưu tiên số liệu sử dụng thật, dữ liệu thiếu hiển thị là "không rõ" chứ không phải 0.
+- **Giá cao điểm / thấp điểm**: DeepSeek tính phí theo giờ cao điểm giờ Bắc Kinh; giờ thấp điểm bằng nửa giá và áp dụng theo thời điểm gửi yêu cầu.
+- **Phân tích phiên làm việc**: đọc chỉ-đọc kho phiên Copilot cục bộ, hiển thị tiêu đề phiên thật, thay đổi mã (+/-/tệp) và mức suy luận; yêu cầu được quy về theo id phiên hoặc khoảng thời gian.
+- **Công cụ web DeepSeek**: cung cấp tùy chọn công cụ tìm kiếm/đọc trang phía máy chủ cho `deepseek-flash`.
+- **Cảnh báo ngân sách**: cảnh báo ở mức 80% / 100% ngân sách ngày/tháng, không chặn yêu cầu.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Cài đặt từ Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) hoặc từ tệp VSIX, sau đó chạy `NewLife AI: Manage Model Providers` trong bảng lệnh. Yêu cầu VS Code bản máy tính 1.104+ có Copilot Chat. Chi tiết xem tại [README của tiện ích](NewLife.AI.VSCode/README.md).
 
 ---
 

@@ -21,7 +21,6 @@
 
 > ⚠️ To tłumaczenie może być nieaktualne; wiążąca jest wersja [English README](README.md).
 
-
 ## Wprowadzenie
 
 **NewLife.AI** to otwarta biblioteka fundamentowa AI dla ekosystemu .NET, udostępniająca ujednolicony interfejs `IChatClient`, który obejmuje **46 wiodących dostawców LLM**. Zawiera wbudowane wywoływanie funkcji, protokół MCP, strumieniowanie odpowiedzi, obsługę multimodalną i możliwości multi-agentowe, a ponadto można ją osadzić jako pakiet NuGet w dowolnym projekcie .NET (`net45 → net11.0`, gotowa na NativeAOT).
@@ -237,6 +236,26 @@ NewLife.ChatAI zawiera wbudowaną wieloprotokołową bramę AI. Systemy zewnętr
 **Uwierzytelnianie**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Funkcje**: wykładnicze ponawianie z backoffem przy 429 od dostawcy nadrzędnego (losowy jitter, maks. 5 prób); automatyczne rejestrowanie zużycia tokenów; statystyki dwuwymiarowe według AppKey + użytkownik
+
+---
+
+## Rozszerzenie VS Code: NewLife AI Provider
+
+Wprowad藕 DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, **NewLife AI Gateway** (punkt ko艅cowy ChatAI zgodny z OpenAI) oraz maksymalnie 3 w艂asne punkty ko艅cowe zgodne z OpenAI do **VS Code Chat / Copilot Chat**. U偶ywaj w艂asnego klucza API, wybieraj modele z pogrupowanej listy i przegl膮daj **zu偶ycie na poziomie 偶膮dania oraz szacowane koszty** na lokalnym pulpicie 鈥?bez po艣rednika, bez telemetrii, klucze pozostaj膮 w `SecretStorage`.
+
+- **Wielu dostawc贸w, jedna lista**: ka偶dy dostawca to osobna grupa; wsp贸艂dzielone modele pokazuj膮 swoje 藕r贸d艂o.
+- **Automatyczne wykrywanie modeli**: `GET /models` w trzech kszta艂tach odpowiedzi (OpenAI / sama tablica / Ollama); nieznane modele s膮 oznaczane jako 鈥瀢ymaga uzupe艂nienia鈥? a nie zgadywane.
+- **Rejestr na poziomie 偶膮dania**: jeden wiersz JSONL na 偶膮danie (wed艂ug miesi膮ca, na okno); najpierw rzeczywiste dane, brakuj膮ce warto艣ci pokazywane jako *nieznane*, a nie 0.
+- **Cennik szczytu i poza szczytem**: DeepSeek rozlicza wed艂ug godzin szczytu czasu peki艅skiego; poza szczytem obowi膮zuje po艂owa ceny, stosowana w momencie 偶膮dania.
+- **Analiza sesji**: odczytuje lokalny magazyn sesji Copilot (tylko do odczytu) i pokazuje rzeczywiste tytu艂y sesji, zmiany w kodzie (+/-/pliki) oraz poziom rozumowania; 偶膮dania przypisywane s膮 wed艂ug identyfikatora sesji lub okna czasowego.
+- **Narz臋dzia web DeepSeek**: opcjonalne narz臋dzia po stronie serwera `deepseek_web_search` / `deepseek_read_url` dla `deepseek-flash`.
+- **Ostrze偶enia bud偶etowe**: bud偶ety dzienne i miesi臋czne ostrzegaj膮 przy 80% / 100%, nie blokuj膮c 偶膮da艅.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Zainstaluj z Marketplace (**publisher `NewLife`, rozszerzenie `newlife-ai-provider`**) lub z pliku VSIX, a nast臋pnie uruchom `NewLife AI: Manage Model Providers` z palety polece艅. Wymaga desktopowego VS Code 1.104+ z Copilot Chat. Szczeg贸艂y znajdziesz w [README rozszerzenia](NewLife.AI.VSCode/README.md).
 
 ---
 
