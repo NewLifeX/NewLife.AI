@@ -13,6 +13,7 @@ import { promptAndSaveBudget } from './budgetUi';
 import { CATALOG_VERSION } from '../providers/catalog';
 import { evaluateBudgets } from '../usage/budget';
 import type { BudgetStatus } from '../usage/budget';
+import { renderHelpFooter } from './links';
 
 export interface DashboardDeps {
   store: UsageStore;
@@ -278,6 +279,7 @@ ${detailHtml}
 ${corruptLines || truncatedFiles ? `<p class="muted">${escapeHtml(
       t('账本中跳过 {0} 行损坏数据、{1} 个不完整文件。', 'Skipped {0} corrupt lines and {1} truncated files.', corruptLines, truncatedFiles)
     )}</p>` : ''}
+${renderHelpFooter(t('[VS Code] 用量仪表盘问题：', '[VS Code] Usage dashboard issue: '))}
 `;
     return renderHtml({
       title: t('NewLife AI 用量仪表盘', 'NewLife AI Usage Dashboard'),
@@ -482,7 +484,6 @@ const DASHBOARD_STYLE = `
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 14px 0; }
 .big { font-size: 1.5em; font-weight: 600; margin: 4px 0; }
 .window { opacity: 0.75; margin-left: 4px; }
-.small { font-size: 0.9em; }
 .scroll { overflow-x: auto; }
 details.trend { margin: 12px 0; }
 details.trend > summary { cursor: pointer; font-weight: 600; font-size: 1.1em; margin: 6px 0; }

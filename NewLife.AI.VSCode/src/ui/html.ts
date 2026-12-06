@@ -62,6 +62,17 @@ h1 { font-size: 1.35em; margin: 0 0 4px; font-weight: 600; }
 h2 { font-size: 1.05em; margin: 20px 0 8px; font-weight: 600; }
 h3 { font-size: 0.95em; margin: 14px 0 6px; font-weight: 600; }
 .muted { color: var(--vscode-descriptionForeground); }
+.small { font-size: 0.9em; }
+a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+a:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
+.footer {
+  margin-top: 28px;
+  padding-top: 10px;
+  border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 button {
   font-family: inherit;
   font-size: 12px;

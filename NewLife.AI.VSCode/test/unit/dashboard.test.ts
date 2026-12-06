@@ -45,5 +45,7 @@ describe('用量仪表盘', () => {
     expect(html).toContain('反馈价格');
     expect(html).toContain('只有 1 天有记录');
     expect(html).toContain('deepseek-flash');
+    expect(html).toContain('https://newlifex.com');
+    expect(html).toContain('issues/new?title=');
   });
 });

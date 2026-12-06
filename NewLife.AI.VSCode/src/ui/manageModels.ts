@@ -12,6 +12,7 @@ import { discoverModels } from '../providers/discovery';
 import { classifyError } from '../providers/openai-compatible/errors';
 import { testChatInference } from '../providers/openai-compatible/client';
 import { validateBaseUrl } from '../shared/http';
+import { renderHelpFooter } from './links';
 
 interface ManageModel {
   id: string;
@@ -575,7 +576,8 @@ export class ManageModelsPanel {
       )
     )}</p>
   </section>
-</div>`;
+</div>
+${renderHelpFooter(t('[VS Code] 模型管理问题：', '[VS Code] Model management issue: '))}`;
 
     return renderHtml({
       title: t('管理模型服务商', 'Manage Model Providers'),
