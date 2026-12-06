@@ -13,7 +13,7 @@ import { promptAndSaveBudget } from './budgetUi';
 import { CATALOG_VERSION } from '../providers/catalog';
 import { evaluateBudgets } from '../usage/budget';
 import type { BudgetStatus } from '../usage/budget';
-import { renderHelpFooter } from './links';
+import { newIssueUrl, renderHelpFooter } from './links';
 
 export interface DashboardDeps {
   store: UsageStore;
@@ -136,12 +136,7 @@ export class DashboardPanel {
         this.deps.openManageModels();
         break;
       case 'priceIssue':
-        await vscode.env.openExternal(
-          vscode.Uri.parse(
-            'https://github.com/NewLifeX/NewLife.AI/issues/new?title=' +
-              encodeURIComponent(t('计价数据异常：', 'Pricing data issue: '))
-          )
-        );
+        await vscode.env.openExternal(vscode.Uri.parse(newIssueUrl(t('计价数据异常：', 'Pricing data issue: '))));
         break;
       default:
         break;
