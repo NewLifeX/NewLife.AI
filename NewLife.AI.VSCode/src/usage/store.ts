@@ -26,6 +26,14 @@ export interface UsageRecord {
   estimated?: boolean;
   /** 计算时使用的费率快照，便于事后核对，不受价格表更新影响 */
   pricing?: ModelPricing;
+  /** 本请求实际按高峰(true)还是空闲(false)计价；仅分时段模型有值 */
+  peak?: boolean;
+  /** 推理档位（provider 能取到时才有） */
+  thinkLevel?: string;
+  /** 会话 id（provider 能探测到时才有，用于精确归属） */
+  sdk?: string;
+  /** 写入该记录的扩展窗口标识，用于区分不同 VS Code 窗口 */
+  win?: string;
   status: 'complete' | 'cancelled' | 'error';
   /** 错误摘要（已脱敏） */
   err?: string;
@@ -94,8 +102,9 @@ export class UsageStore {
 
   /** 追加一条记录；同窗口串行写入 */
   append(record: UsageRecord): Promise<void> {
-    const file = this.fileFor(record.ts);
-    const line = JSON.stringify(record);
+    const withWin: UsageRecord = record.win ? record : { ...record, win: this.windowId };
+    const file = this.fileFor(withWin.ts);
+    const line = JSON.stringify(withWin);
     const run = this.writeChain.then(() => appendLine(file, line));
     this.writeChain = run.catch((error) => {
       this.logger?.warn(`写入用量记录失败：${(error as Error).message}`);

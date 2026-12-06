@@ -154,7 +154,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
 
     const controller = new AbortController();
     const cancelSubscription = token.onCancellationRequested(() => controller.abort(new Error('cancelled')));
-    const recorderContext = this.recorder.begin(this.vendor, resolved.id, resolved.pricing);
+    const recorderContext = this.recorder.begin(this.vendor, resolved.id, resolved.pricing, readSessionHints(options));
     const startedAt = Date.now();
     let ttft: number | undefined;
     const accumulator = new StreamAccumulator();
@@ -446,9 +446,29 @@ function readReasoningEffort(options: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+/**
+ * 保守探测会话线索。VS Code 官方类型未暴露会话 id，这里只读防御式地尝试
+ * 一些可能存在的非公开字段；拿不到返回 undefined，交由时间窗归属兜底。
+ */
+function readSessionHints(options: unknown): { sdk?: string; thinkLevel?: string } {
+  const record = options as Record<string, unknown> | undefined;
+  const hints: { sdk?: string; thinkLevel?: string } = {};
+  const thinkLevel = readReasoningEffort(options);
+  if (thinkLevel) hints.thinkLevel = thinkLevel;
+  if (record) {
+    for (const key of ['sessionId', 'chatSessionId', 'conversationId', 'sdkSessionId']) {
+      const value = record[key];
+      if (typeof value === 'string' && value.length > 0) {
+        hints.sdk = value;
+        break;
+      }
+    }
+  }
+  return hints;
+}
+
 /** VS Code 非公开的配置描述：在模型配置界面渲染推理档位 */
-function reasoningConfiguration(model: ResolvedModel): unknown {
-  const efforts = model.reasoningEfforts ?? [];
+function reasoningConfiguration(model: ResolvedModel): unknown {  const efforts = model.reasoningEfforts ?? [];
   const values = ['none', ...efforts];
   const labels: Record<string, string> = {
     none: t('关闭', 'Off'),

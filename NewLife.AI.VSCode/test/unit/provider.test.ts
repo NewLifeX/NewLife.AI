@@ -61,7 +61,7 @@ const resolved = {
 
 const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
 
-async function setup(model: typeof resolved = resolved) {
+async function setup(model: typeof resolved = resolved, captured?: { begin?: { sdk?: string; thinkLevel?: string } }) {
   const baseUrl = await startServer();
   const registry = {
     runtime: async () => ({
@@ -78,7 +78,10 @@ async function setup(model: typeof resolved = resolved) {
   };
   const logger = { getLevel: () => 0, debug() {}, info() {}, warn() {}, error() {} };
   const recorder = {
-    begin: () => ({ id: 'test', vendor: 'deepseek', model: 'deepseek-flash', startedAt: Date.now() }),
+    begin: (_v: string, _m: string, _p: unknown, extra?: { sdk?: string; thinkLevel?: string }) => {
+      if (captured) captured.begin = extra;
+      return { id: 'test', vendor: 'deepseek', model: 'deepseek-flash', startedAt: Date.now() };
+    },
     finish: async () => ({}),
   };
   const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never);
@@ -175,6 +178,38 @@ describe('DeepSeek 联网工具', () => {
       token as never
     );
     expect(bodies.at(-1)?.tools).toBeUndefined();
+    provider.dispose();
+  });
+});
+
+describe('会话线索探测', () => {
+  it('无会话字段时 begin 只带思考档位', async () => {
+    const captured: { begin?: { sdk?: string; thinkLevel?: string } } = {};
+    const { provider, info } = await setup(resolved, captured);
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      { modelConfiguration: { reasoningEffort: 'high' } } as never,
+      { report() {} } as never,
+      token as never
+    );
+    expect(captured.begin?.thinkLevel).toBe('high');
+    expect(captured.begin?.sdk).toBeUndefined();
+    provider.dispose();
+  });
+
+  it('运行时存在 sessionId 时作为 sdk 传入', async () => {
+    const captured: { begin?: { sdk?: string; thinkLevel?: string } } = {};
+    const { provider, info } = await setup(resolved, captured);
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      { modelConfiguration: { reasoningEffort: 'low' }, sessionId: 'sess-123' } as never,
+      { report() {} } as never,
+      token as never
+    );
+    expect(captured.begin?.sdk).toBe('sess-123');
+    expect(captured.begin?.thinkLevel).toBe('low');
     provider.dispose();
   });
 });
