@@ -99,10 +99,12 @@ jobs:
         shell: bash
         working-directory: NewLife.AI.VSCode
         run: |
+          VER="$(node -p "require('./package.json').version")"
           EXTRA=()
-          if [[ "${GITHUB_REF}" == refs/tags/vscode-* && "${GITHUB_REF_NAME#vscode-}" == *-* ]]; then
+          if [[ "$VER" == *-* ]]; then
             EXTRA+=(--pre-release)
           fi
+          echo "Publishing $VER to publisher NewLife ${EXTRA[*]}"
           npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc "${EXTRA[@]}"
 
       - name: Create GitHub Release
@@ -111,9 +113,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          FLAGS=()
+          VERSION="${GITHUB_REF_NAME#vscode-}"
+          if [[ "$VERSION" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "Release $GITHUB_REF_NAME already exists"
           else
             gh release create "$GITHUB_REF_NAME" NewLife.AI.VSCode/out/newlife-ai-provider.vsix \
-              --title "$GITHUB_REF_NAME" --generate-notes
+              --title "$GITHUB_REF_NAME" --generate-notes "${FLAGS[@]}"
           fi
