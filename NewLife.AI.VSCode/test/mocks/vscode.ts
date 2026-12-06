@@ -80,6 +80,7 @@ export const mockState = {
   secretValues: new Map<string, string>(),
   chatParticipants: [] as Array<{ id: string; handler: any }>,
   createChatParticipantAvailable: true,
+  languageModelSelections: [] as Record<string, unknown>[],
   webviewPanels: [] as any[],
   reset(): void {
     this.commands = [];
@@ -91,6 +92,7 @@ export const mockState = {
     this.secretValues = new Map();
     this.chatParticipants = [];
     this.createChatParticipantAvailable = true;
+    this.languageModelSelections = [];
     this.webviewPanels = [];
   },
 };
@@ -196,6 +198,15 @@ export const commands = {
 };
 
 export const lm = {
+  async selectChatModels(selector: Record<string, unknown>) {
+    mockState.languageModelSelections.push(selector);
+    const vendor = typeof selector.vendor === 'string' ? selector.vendor : '';
+    const provider = mockState.modelProviders.find((item) => item.vendor === vendor);
+    if (!provider) return [];
+    return provider.instance.provideLanguageModelChatInformation({ silent: true }, {
+      isCancellationRequested: false,
+    });
+  },
   registerLanguageModelChatProvider(vendor: string, instance: any) {
     mockState.modelProviders.push({ vendor, instance });
     return { dispose() {} };
@@ -274,7 +285,14 @@ export class LanguageModelError extends Error {
   }
 }
 
+export enum ExtensionMode {
+  Production = 1,
+  Development = 2,
+  Test = 3,
+}
+
 export interface ExtensionContext {
+  extensionMode: ExtensionMode;
   subscriptions: Array<{ dispose(): void }>;
   globalState: {
     get<T>(key: string): T | undefined;
@@ -290,9 +308,10 @@ export interface ExtensionContext {
 }
 
 /** 构造一个最小可用的扩展上下文 */
-export function createExtensionContext(storageRoot: string): ExtensionContext {
+export function createExtensionContext(storageRoot: string, extensionMode: ExtensionMode = ExtensionMode.Production): ExtensionContext {
   const state = new Map<string, unknown>();
   return {
+    extensionMode,
     subscriptions: [],
     globalState: {
       get: <T>(key: string) => state.get(key) as T | undefined,

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import { openChatStream } from '../../src/providers/openai-compatible/client';
+import { openChatStream, testChatInference } from '../../src/providers/openai-compatible/client';
 import { HttpError, TimeoutError, NetworkError } from '../../src/shared/http';
 
 const servers: http.Server[] = [];
@@ -22,6 +22,50 @@ afterEach(async () => {
 });
 
 describe('openChatStream', () => {
+  it('测试推理接收普通 JSON 正文，DeepSeek 非思考模型关闭思考', async () => {
+    let requestBody: Record<string, unknown> | undefined;
+    const base = await startServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk: Buffer) => { raw += chunk.toString(); });
+      req.on('end', () => {
+        requestBody = JSON.parse(raw) as Record<string, unknown>;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'pong' }, finish_reason: 'stop' }] }));
+      });
+    });
+    await expect(testChatInference({ baseUrl: base, chatPath: '/chat/completions' }, 'deepseek', 'deepseek-flash'))
+      .resolves.toBe('pong');
+    expect(requestBody?.thinking).toEqual({ type: 'disabled' });
+    expect(requestBody?.max_tokens).toBe(128);
+  });
+
+  it('测试推理只有思考内容或响应异常时不报告成功', async () => {
+    const base = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"choices":[{"delta":{"reasoning_content":"thinking"},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n');
+    });
+    await expect(testChatInference({ baseUrl: base, chatPath: '/chat/completions' }, 'deepseek', 'deepseek-reasoner'))
+      .rejects.toThrow('length');
+  });
+
+  it('测试推理累积流式正文', async () => {
+    const base = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"choices":[{"delta":{"content":"你"}}]}\n\ndata: {"choices":[{"delta":{"content":"好"}}]}\n\ndata: [DONE]\n\n');
+    });
+    await expect(testChatInference({ baseUrl: base, chatPath: '/chat/completions' }, 'deepseek', 'deepseek-flash'))
+      .resolves.toBe('你好');
+  });
+
+  it('测试推理收到无效数据时报告协议错误', async () => {
+    const base = await startServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: invalid-json\n\n');
+    });
+    await expect(testChatInference({ baseUrl: base, chatPath: '/chat/completions' }, 'deepseek', 'deepseek-flash'))
+      .rejects.toThrow('无法解析');
+  });
+
   it('非 2xx 抛出 HttpError 并保留响应体', async () => {
     const base = await startServer((_req, res) => {
       res.writeHead(401, { 'content-type': 'application/json' });

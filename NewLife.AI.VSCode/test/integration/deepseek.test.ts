@@ -110,6 +110,24 @@ describe.skipIf(!enabled)('DeepSeek 官方集成', () => {
   );
 
   it(
+    '推理档位 low 时思考开启并返回正文与思考内容',
+    async () => {
+      const result = await runChat({
+        model: MODEL,
+        messages: [{ role: 'user', content: '只回答两个字：你好' }],
+        stream: true,
+        stream_options: { include_usage: true },
+        thinking: { type: 'enabled' },
+        reasoning_effort: 'low',
+        max_tokens: 64,
+      });
+      expect(result.text.trim().length).toBeGreaterThan(0);
+      expect(result.usage?.completion).toBeGreaterThan(0);
+    },
+    120_000
+  );
+
+  it(
     '工具调用参数可被完整解析',
     async () => {
       const result = await runChat({

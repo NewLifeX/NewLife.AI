@@ -15,12 +15,25 @@ describe('resolveModel', () => {
 
     expect(model.name).toBe('自定义名');
     expect(model.maxOutputTokens).toBe(1024);
-    expect(model.maxInputTokens).toBe(64_000);
+    expect(model.maxInputTokens).toBe(62_976);
     expect(model.capabilities.imageInput).toBe(true);
     expect(model.metaSources.name).toBe('user');
     expect(model.metaSources.maxInputTokens).toBe('provider');
     expect(model.metaSources.maxOutputTokens).toBe('user');
     expect(model.needsConfiguration).toBe(false);
+  });
+
+  it('总上下文扣除输出上限，推理档位来自目录', () => {
+    const model = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'DeepSeek 官方',
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+    expect(model.maxInputTokens).toBe(655_360);
+    expect(model.maxOutputTokens).toBe(393_216);
+    expect(model.reasoningEfforts).toEqual(['low', 'high', 'max']);
+    expect(model.defaultReasoningEffort).toBe('none');
   });
 
   it('未知参数保持未知并标记需要补全', () => {
@@ -86,6 +99,6 @@ describe('resolveModel', () => {
   it('目录别名可匹配到同一条目', () => {
     const entry = findCatalogEntry('deepseek', 'deepseek-v4-flash');
     expect(entry?.id).toBe('deepseek-v4-flash');
-    expect(entry?.maxInputTokens).toBe(1_048_576);
+    expect(entry?.contextWindow).toBe(1_048_576);
   });
 });

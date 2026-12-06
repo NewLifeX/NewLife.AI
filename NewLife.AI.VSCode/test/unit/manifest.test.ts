@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { PRESETS } from '../../src/providers/preset';
+import { PRESETS, vscodeVendor } from '../../src/providers/preset';
 
 const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8')) as {
   main: string;
@@ -17,7 +17,7 @@ const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../packa
 describe('扩展清单', () => {
   it('预置服务商与清单声明完全一致', () => {
     expect(manifest.contributes.languageModelChatProviders.map((item) => item.vendor)).toEqual(
-      PRESETS.map((preset) => preset.vendor)
+      PRESETS.map((preset) => vscodeVendor(preset.vendor))
     );
     expect(manifest.contributes.languageModelChatProviders.map((item) => item.displayName)).toEqual(
       PRESETS.map((preset) => preset.displayName)

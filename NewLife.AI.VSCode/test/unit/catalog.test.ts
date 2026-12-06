@@ -5,8 +5,9 @@ describe('catalog', () => {
   it('DeepSeek 官方价格按预期命中', () => {
     const entry = findCatalogEntry('deepseek', 'deepseek-v4-pro');
     expect(entry?.pricing).toMatchObject({ currency: 'CNY', cacheMissInput: 9.108, output: 27.324 });
-    expect(entry?.maxInputTokens).toBe(1_048_576);
+    expect(entry?.contextWindow).toBe(1_048_576);
     expect(entry?.maxOutputTokens).toBe(393_216);
+    expect(entry?.reasoningEfforts).toEqual(['low', 'high', 'max']);
   });
 
   it('同名模型在不同服务商使用不同价格', () => {
@@ -22,5 +23,16 @@ describe('catalog', () => {
 
   it('知识库带版本号', () => {
     expect(CATALOG_VERSION).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('腾讯混元按服务商命中 Hy4/Hy3 价格', () => {
+    const hy4 = findCatalogEntry('tencent-hunyuan', 'hy4');
+    expect(hy4?.family).toBe('hunyuan');
+    expect(hy4?.contextWindow).toBe(1_048_576);
+    expect(hy4?.pricing).toMatchObject({ currency: 'CNY', cacheMissInput: 6, output: 18 });
+
+    const hy3 = findCatalogEntry('tencent-hunyuan', 'hy3');
+    expect(hy3?.contextWindow).toBe(262_144);
+    expect(hy3?.pricing).toMatchObject({ currency: 'CNY', cacheMissInput: 1, output: 4 });
   });
 });
