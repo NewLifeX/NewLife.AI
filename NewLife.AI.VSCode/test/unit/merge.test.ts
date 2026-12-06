@@ -1,0 +1,91 @@
+import { describe, it, expect } from 'vitest';
+import { resolveModel } from '../../src/providers/merge';
+import { findCatalogEntry } from '../../src/providers/catalog';
+
+describe('resolveModel', () => {
+  it('用户覆盖优先于服务商与目录', () => {
+    const model = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'DeepSeek 官方',
+      override: { maxOutputTokens: 1024, imageInput: true, name: '自定义名' },
+      discovered: { id: 'deepseek-v4-pro', contextWindow: 64_000, fetchedAt: 1 },
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+
+    expect(model.name).toBe('自定义名');
+    expect(model.maxOutputTokens).toBe(1024);
+    expect(model.maxInputTokens).toBe(64_000);
+    expect(model.capabilities.imageInput).toBe(true);
+    expect(model.metaSources.name).toBe('user');
+    expect(model.metaSources.maxInputTokens).toBe('provider');
+    expect(model.metaSources.maxOutputTokens).toBe('user');
+    expect(model.needsConfiguration).toBe(false);
+  });
+
+  it('未知参数保持未知并标记需要补全', () => {
+    const model = resolveModel({
+      vendor: 'siliconflow',
+      modelId: 'unknown-model',
+      providerName: '硅基流动',
+    });
+    expect(model.maxInputTokens).toBe(0);
+    expect(model.maxOutputTokens).toBe(0);
+    expect(model.needsConfiguration).toBe(true);
+    expect(model.metaSources.maxInputTokens).toBe('unknown');
+    expect(model.capabilities.toolCalling).toBe(false);
+  });
+
+  it('目录价格按服务商区分', () => {
+    const official = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'DeepSeek 官方',
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+    const aliyun = resolveModel({
+      vendor: 'aliyun-bailian',
+      modelId: 'deepseek-v4-pro',
+      providerName: '阿里云百炼',
+      catalog: findCatalogEntry('aliyun-bailian', 'deepseek-v4-pro'),
+    });
+    expect(official.pricing?.cacheMissInput).toBe(9.108);
+    expect(aliyun.pricing?.cacheMissInput).toBe(12);
+    expect(official.detail).toBe('DeepSeek 官方');
+    expect(aliyun.detail).toBe('阿里云百炼');
+  });
+
+  it('用户价格覆盖最高优先级', () => {
+    const model = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'DeepSeek 官方',
+      pricingOverride: { currency: 'USD', perTokens: 1_000_000, cacheMissInput: 1, output: 2, source: 'user' },
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+    expect(model.pricing?.currency).toBe('USD');
+    expect(model.metaSources.pricing).toBe('user');
+  });
+
+  it('服务商返回的价格优先于内置目录', () => {
+    const model = resolveModel({
+      vendor: 'openrouter',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'OpenRouter',
+      discovered: {
+        id: 'deepseek-v4-pro',
+        pricing: { currency: 'USD', perTokens: 1_000_000, cacheMissInput: 3, output: 4, source: 'provider' },
+        fetchedAt: 1,
+      },
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+    expect(model.pricing?.currency).toBe('USD');
+    expect(model.metaSources.pricing).toBe('provider');
+  });
+
+  it('目录别名可匹配到同一条目', () => {
+    const entry = findCatalogEntry('deepseek', 'deepseek-v4-flash');
+    expect(entry?.id).toBe('deepseek-v4-flash');
+    expect(entry?.maxInputTokens).toBe(1_048_576);
+  });
+});
