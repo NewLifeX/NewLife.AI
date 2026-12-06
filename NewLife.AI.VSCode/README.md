@@ -16,7 +16,7 @@
 ## 主要功能
 
 <details>
-<summary><b>多服务商接入</b>（5 项）</summary>
+<summary><b>多服务商接入</b>（6 项）</summary>
 
 | 功能点 | 一句话特点 |
 | ------ | ---------- |
@@ -24,6 +24,7 @@
 | 三个自定义端点 | 任意兼容端点，可改显示名与 Base URL |
 | 服务商内模型分组 | 选择器里直接看出模型来自哪家 |
 | 服务商热更新 | 改配置或换密钥后无需重启 VS Code |
+| DeepSeek 联网工具 | 设置里勾选后由 DeepSeek 服务端搜索网页、读取引用页面 |
 | 一键恢复默认 | 清空配置与密钥，回到出厂状态 |
 
 </details>
@@ -117,12 +118,23 @@
 
 ### 推理强度
 
-DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求会强制关闭思考（DeepSeek 要求回传历史 `reasoning_content`，VS Code 不提供）。
+DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求（含下面开启的联网工具）会强制关闭思考（DeepSeek 要求回传历史 `reasoning_content`，VS Code 不提供）。
+
+### DeepSeek 联网搜索与抓取
+
+DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSeek 执行，扩展只负责声明：
+
+| 设置 | 工具 | 作用 |
+| ---- | ---- | ---- |
+| `newlife-ai-provider.deepseekWebSearch` | `deepseek_web_search` | 联网搜索并在回答中给出引用 |
+| `newlife-ai-provider.deepseekWebFetch` | `deepseek_read_url` | 读取回答中引用的网页正文 |
+
+两个开关默认关闭，可单独或同时打开。开启后扩展会让该请求使用 `tool_choice=auto` 并去掉采样类参数（DeepSeek 官方要求），同时关闭思考。搜索与抓取按 DeepSeek 官方规则计费；只有 `deepseek-flash` 生效，其它模型即使开关打开也不会声明工具。
 
 ### 状态栏、仪表盘与 `@usage`
 
-- 状态栏显示今日花费、今日 token、今日缓存命中率；点击打开仪表盘。
-- 仪表盘包含今日/本周/本月/累计汇总、最近 30 天趋势、按服务商/模型分组和最近请求明细。
+- 状态栏显示今日花费、今日 token、今日缓存命中率，每分钟自动刷新；点击打开仪表盘。
+- 仪表盘包含今日/本周/本月/累计汇总（标注真实日期范围）、按服务商/模型分组、最近 30 天趋势（可折叠，含刻度与首尾日期）和最近请求明细。
 - 对话里输入 `@usage /today` 看今日汇总，`@usage /export` 导出 CSV，`@usage /help` 看帮助。
 - 会话级统计暂不提供：provider 接口没有可靠的会话 id，无法稳定关联同一对话。
 
@@ -151,6 +163,8 @@ DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模
 | `newlife-ai-provider.language` | `auto` | `auto` 跟随 VS Code 显示语言，也可固定 `zh-cn` / `en` |
 | `newlife-ai-provider.allowInsecureHttp` | `false` | 是否允许非本机的明文 HTTP 端点；本机地址始终允许 |
 | `newlife-ai-provider.experimentalPriceHints` | `false` | 实验性：向模型选择器附带价格提示（非公开字段） |
+| `newlife-ai-provider.deepseekWebSearch` | `false` | DeepSeek 联网搜索（仅 `deepseek-flash`，服务端执行，按官方规则计费） |
+| `newlife-ai-provider.deepseekWebFetch` | `false` | DeepSeek 网页抓取（仅 `deepseek-flash`，读取引用页面正文） |
 
 ## 隐私与安全
 
@@ -172,6 +186,7 @@ DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模
 ## 已知限制
 
 - **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；**工具请求会强制关闭思考**，因为 VS Code 不提供历史思考内容，无法满足 DeepSeek 对 `reasoning_content` 回传的要求。
+- **联网工具**：`deepseek_web_search` / `deepseek_read_url` 只对 `deepseek-flash` 生效，由 DeepSeek 服务端执行并单独计费；开启后该请求不能使用“必选工具”模式（`tool_choice` 由扩展改为 `auto`）。
 - **远程 / 浏览器版**：未验证，不承诺可用。
 - **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。
 - **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
@@ -204,7 +219,7 @@ pnpm run package    # 生产构建（esbuild，压缩）
 
 ```bash
 pnpm run package:vsix
-code --install-extension newlife-ai-provider-0.1.1.vsix --force
+code --install-extension newlife-ai-provider-0.1.2.vsix --force
 ```
 
 安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
