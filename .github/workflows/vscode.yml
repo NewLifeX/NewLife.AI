@@ -15,14 +15,19 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 发布到 VS Code Marketplace
+        description: 按 package.json 版本发布正式版
         type: boolean
         default: false
 
 permissions:
   contents: read
 
+env:
+  PNPM_VERSION: '10.17.1'
+  NODE_VERSION: '22'
+
 jobs:
+  # 所有改动都先做类型检查、测试与打包校验；不发布
   build:
     runs-on: ubuntu-latest
     defaults:
@@ -33,11 +38,11 @@ jobs:
 
       - uses: pnpm/action-setup@v6
         with:
-          version: 10.17.1
+          version: ${{ env.PNPM_VERSION }}
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: NewLife.AI.VSCode/pnpm-lock.yaml
 
@@ -64,6 +69,75 @@ jobs:
           path: NewLife.AI.VSCode/out/*.vsix
           if-no-files-found: error
 
+  # 预发布：master 每次推送自动发一个 beta，用户需在扩展页选择“切换到预发布版本”
+  # 版本号规则（Marketplace 不支持 semver 后缀，只接受 major.minor.patch）：
+  #   正式版用偶数 minor（0.2.x、0.4.x），预发布用奇数 minor（0.3.x、0.5.x），
+  #   patch 取 GITHUB_RUN_NUMBER，保证单调递增且仓库内无需保存状态。
+  beta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: NewLife.AI.VSCode
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: NewLife.AI.VSCode/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute pre-release version
+        id: version
+        shell: bash
+        run: |
+          BASE="$(node -p "require('./package.json').version")"
+          MAJOR="${BASE%%.*}"
+          REST="${BASE#*.}"
+          MINOR="${REST%%.*}"
+          if (( MINOR % 2 == 0 )); then
+            BETA_MINOR=$((MINOR + 1))
+          else
+            BETA_MINOR=$MINOR
+          fi
+          BETA="$MAJOR.$BETA_MINOR.$GITHUB_RUN_NUMBER"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "beta=$BETA" >> "$GITHUB_OUTPUT"
+          echo "预发布版本：$BETA（正式版基线 $BASE）"
+
+      - name: Stamp version
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')" '${{ steps.version.outputs.beta }}'
+
+      - name: Build
+        run: pnpm run package
+
+      - name: Package pre-release VSIX
+        run: npx --yes @vscode/vsce@4 package --no-dependencies --pre-release --out out/newlife-ai-provider.vsix
+
+      - name: Publish pre-release
+        run: npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc --pre-release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-beta
+          path: NewLife.AI.VSCode/out/*.vsix
+          if-no-files-found: error
+
+  # 正式版：只由 tag（vscode-x.y.z）或手动勾选 publish 触发
   publish:
     if: startsWith(github.ref, 'refs/tags/vscode-') || (github.event_name == 'workflow_dispatch' && inputs.publish)
     needs: build
@@ -76,36 +150,43 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
 
       - uses: actions/download-artifact@v4
         with:
           name: vsix
           path: NewLife.AI.VSCode/out
 
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, 'refs/tags/vscode-')
+      - name: Verify version
+        id: verify
         shell: bash
         working-directory: NewLife.AI.VSCode
         run: |
-          TAG="${GITHUB_REF_NAME#vscode-}"
           VER="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$VER" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $VER"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::正式版版本必须是 major.minor.patch（Marketplace 不支持 semver 后缀），当前为 $VER"
             exit 1
           fi
+          MINOR="$(echo "$VER" | cut -d. -f2)"
+          if (( MINOR % 2 != 0 )); then
+            echo "::error::正式版应使用偶数 minor（如 0.2.x、0.4.x），奇数 minor 保留给预发布，当前为 $VER"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/vscode-* ]]; then
+            TAG="${GITHUB_REF_NAME#vscode-}"
+            if [[ "$TAG" != "$VER" ]]; then
+              echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 $VER 不一致"
+              exit 1
+            fi
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Publish to Marketplace
+      - name: Publish stable
         shell: bash
         working-directory: NewLife.AI.VSCode
         run: |
-          VER="$(node -p "require('./package.json').version")"
-          EXTRA=()
-          if [[ "$VER" == *-* ]]; then
-            EXTRA+=(--pre-release)
-          fi
-          echo "Publishing $VER to publisher NewLife ${EXTRA[*]}"
-          npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc "${EXTRA[@]}"
+          echo "发布正式版 ${{ steps.verify.outputs.version }} 到 publisher NewLife"
+          npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/vscode-')
@@ -113,14 +194,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          FLAGS=()
-          VERSION="${GITHUB_REF_NAME#vscode-}"
-          if [[ "$VERSION" == *-* ]]; then
-            FLAGS+=(--prerelease)
-          fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             echo "Release $GITHUB_REF_NAME already exists"
           else
             gh release create "$GITHUB_REF_NAME" NewLife.AI.VSCode/out/newlife-ai-provider.vsix \
-              --title "$GITHUB_REF_NAME" --generate-notes "${FLAGS[@]}"
+              --title "$GITHUB_REF_NAME" --generate-notes
           fi
