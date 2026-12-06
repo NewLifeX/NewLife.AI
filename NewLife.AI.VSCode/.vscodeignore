@@ -1,0 +1,11 @@
+.vscode/**
+.github/**
+src/**
+test/**
+node_modules/**
+**/.gitkeep
+.gitignore
+tsconfig.json
+esbuild.js
+pnpm-lock.yaml
+**/*.map
