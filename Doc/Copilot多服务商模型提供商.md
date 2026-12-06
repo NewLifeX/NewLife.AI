@@ -1,0 +1,597 @@
+# Copilot Chat 多服务商模型提供商扩展
+
+> 本文档为正式设计文档；代码实现见 `NewLife.AI.VSCode/`。
+> 命名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`，扩展 ID `NewLifeX.newlife-ai-provider`。
+> 编写日期：2026-12-06
+
+---
+
+## 1. 一句话结论
+
+做一个 VS Code 扩展，把多家 OpenAI 兼容服务商接入 VS Code Chat / Copilot Chat：密钥填一次，尽可能自动获取并选择模型；服务商返回用量时，在状态栏、面板和对话内查看请求级统计。费用是估算，无法获取的数据明确显示未知。
+
+**首版范围（已定）**：桌面 VS Code，接入 DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱，并提供 3 个自定义端点位；先打通文本、工具调用和请求级账本，再扩展界面与其余服务商。思考模式的工具回传、会话归属和多窗口存储须先验证，不能作为已实现能力承诺。
+
+---
+
+## 2. 目标与非目标
+
+### 2.1 目标
+
+| 编号 | 目标 | 判定方式 |
+|---|---|---|
+| G1 | 同一模型可从多个服务商接入 | 模型选择器里能同时看到"DeepSeek V4 Pro（官方）"和"DeepSeek V4 Pro（阿里云）" |
+| G2 | 尽可能自动拉取模型清单，勾选即用 | 支持发现的端点无需手写模型 id；不支持时提供明确的手动添加入口 |
+| G3 | 用量与成本可见 | 有真实用量的请求计入统计；缺失、估算及不同货币分别标明 |
+| G4 | VS Code 升级不致命 | 非公开能力全部特性探测，失效只降级不影响对话 |
+| G5 | 尽量减少运行时依赖 | 优先使用 VS Code 和 Node 内置能力；确需代理依赖时评估并随 VSIX 一起打包 |
+
+### 2.2 非目标
+
+- 不做独立聊天界面，不替换 Copilot Chat。
+- 不做本地代理服务器；这类能力由独立的本地代理产品承担。
+- 不做模型微调、提示词市场。
+- 不内置任何 API Key，不代收费用。
+
+---
+
+## 3. 参考实现核验（已核实）
+
+对一个 MIT 许可的开源参考插件（版本 0.9.6）核验如下：
+
+| 事实 | 依据 |
+|---|---|
+| 它已经是标准模型提供商 | 扩展清单声明了模型提供商贡献点；实现类直接继承 `LanguageModelChatProvider` |
+| 它没有申请提案 API | 扩展清单未声明提案 API |
+| 它只支持一个 vendor | 静态声明单一 vendor |
+| 它支持思考、工具回传和视觉代理 | 文档描述了视觉代理；流式实现输出思考和回传标记、回传用量并写日志 |
+| 它有 4 处非公开字段 | `configurationSchema`、`infoText`/`priceCategory`、`LanguageModelThinkingPart`、`usage` DataPart |
+
+**结论**：参考其接入和协议处理，但多服务商、用量账本、稳定降级仍需独立设计；是否复用代码待许可和实现评估后决定。来源信息只保留在 `.tmp/` 原稿，不进入正式文档。
+
+**许可**：参考实现为 MIT；实际复制或修改代码时保留原版权及 MIT 许可声明，并在发布物中注明来源。
+
+---
+
+## 4. 核心设计：服务商与模型解耦
+
+### 4.1 两层结构
+
+```
+服务商（Provider Instance）        模型（Model）
+  deepseek-official      ──┬──  deepseek-v4-pro
+  aliyun-bailian         ──┼──  deepseek-v4-pro     ← 同一个模型，三个来源
+  volcengine-ark         ──┘    qwen3-max
+  tencent-hunyuan        ────    hunyuan-t1
+  custom-1               ────    （任意 OpenAI 兼容端点）
+```
+
+- **服务商**决定：Base URL、密钥、请求头、计价表、限流策略。
+- **模型**决定：能力（视觉/工具）、上下文长度、思考强度、价格。
+- 通用元数据可按模型族组织，但能力和价格按服务商及精确模型验证；同名模型不能默认具有相同配置。
+
+### 4.2 为什么一个服务商一个 vendor
+
+VS Code 的 `contributes.languageModelChatProviders` 是**静态声明**，模型选择器按 vendor 分组。因此：
+
+- 每个服务商注册一个 vendor → 选择器里天然分组，用户一眼知道模型来自哪。
+- 模型显示名保持原名（"DeepSeek V4 Pro"），来源写在 `detail` 字段（"阿里云百炼"），`LanguageModelChatInformation.detail` 就是渲染在模型名旁边的说明。
+- 未配置的服务商 `provideLanguageModelChatInformation` 返回空数组；空分组是否显示以目标 VS Code 版本实测为准。
+
+**代价**：新增服务商需要发版（静态声明改不了）。对策是预置一批 vendor 占位 + 3 个 `custom-*` 通用位，用户自建端点不必等发版。
+
+备选方案是只声明一个 vendor，模型名带服务商前缀：自定义实例数量不受静态 vendor 数量限制，但选择器失去天然分组。**推荐首版沿用多个静态 vendor**，每个 custom 位只对应一个实例；同一服务商需要多个账号时可使用空闲 custom 位，超过数量必须明确提示。自定义显示名是否能改变选择器分组名须实测，不能作为承诺。
+
+### 4.3 预置服务商清单
+
+| vendor id | 显示名 | 默认 Base URL | 备注 |
+|---|---|---|---|
+| `deepseek` | DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价 |
+| `aliyun-bailian` | 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 模型名带 `qwen` / `deepseek` 前缀 |
+| `volcengine-ark` | 火山引擎方舟 | `https://ark.cn-beijing.volces.com/api/v3` | 部分模型用 endpoint id（`ep-xxx`） |
+| `tencent-hunyuan` | 腾讯混元 | 待官方文档验证 | 兼容端点和鉴权方式验证后再启用 |
+| `siliconflow` | 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
+| `moonshot` | 月之暗面 | `https://api.moonshot.cn/v1` | |
+| `zhipu` | 智谱 | `https://open.bigmodel.cn/api/paas/v4` | |
+| `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | 原生返回价格，见 §7.3 |
+| `ollama` | 本地 Ollama | `http://localhost:11434/v1` | 无需密钥；列为后续版本 |
+| `custom-1..3` | 自定义 | 空 | 任意 OpenAI 兼容端点 |
+
+> 预设不等于已验证支持。Base URL、鉴权、发现、模型能力和计价须逐家实测；未通过验证的不在首版标记可用。实现时提供"一键恢复默认"。
+
+---
+
+## 5. 架构
+
+```
+src/
+  extension.ts                 激活、注册全部已启用服务商、命令
+  providers/
+    registry.ts                vendor → provider 实例；配置变化时热重建
+    preset.ts                  预置服务商表（§4.3）
+    discovery.ts               GET /models 拉取 + 归一化
+    catalog.ts                 内置模型族元数据（能力/上下文/价格）
+    merge.ts                   元数据合并：catalog ← provider ← user 覆盖
+    openai-compatible/
+      provider.ts              LanguageModelChatProvider 实现（所有服务商共用）
+      messages.ts              Copilot 消息 → OpenAI 消息
+      stream.ts                SSE 解析、思考/工具增量、usage 抽取
+      errors.ts                错误分类（鉴权/限流/超时/内容拦截）
+  usage/
+    recorder.ts                请求级记录
+    store.ts                   JSONL 按月持久化 + 内存聚合
+    cost.ts                    计价（按 vendor+model 查表，按时段算）
+    budget.ts                  日/月预算告警
+  ui/
+    manageModels.ts            Manage Models 主界面（Webview）
+    statusBar.ts               状态栏 + 请求结束闪提示
+    dashboard.ts               仪表盘 Webview
+    chatParticipant.ts         @usage
+  shared/
+    featureProbe.ts            非公开字段探测与降级
+    secrets.ts                 SecretStorage 多服务商密钥
+    jsonFile.ts                原子读写
+    logger.ts
+```
+
+首版运行在桌面 VS Code 的本地扩展宿主；`extensionKind`、最低 VS Code 版本和 Copilot 版本以最小原型实测后固定。远程 SSH/容器、浏览器版暂不承诺：网络出口、localhost、密钥和存储位置均随宿主变化。VS Code 官方说明 BYOK 可不登录 GitHub 使用；组织用户仍可能受管理员策略限制。
+
+### 5.1 模块职责
+
+| 模块 | 职责 | 不该做什么 |
+|---|---|---|
+| `registry` | 读配置、造实例、监听变化 | 不碰网络 |
+| `discovery` | 只负责"问服务商有哪些模型"并归一化 | 不做 UI、不写盘 |
+| `catalog` | 内置的模型知识库 | 不写死服务商 |
+| `merge` | 三方合并，出最终 `LanguageModelChatInformation` | 不发请求 |
+| `provider` | 一次请求的完整生命周期 | 不管模型来自哪家、价格多少 |
+| `store` | 落盘与聚合 | 不算钱 |
+| `cost` | 纯函数算钱 | 不读文件 |
+
+---
+
+## 6. 关键流程
+
+### 6.1 首次配置（目标：三步完成）
+
+```
+① 打开 Manage Models → 左侧选服务商 → 填密钥 → 点"保存并拉取"
+② 自动 GET /models → 右侧出现模型复选框列表（带搜索、能力标签、上下文长度）
+③ 勾选想要的 → 关闭页面 → Copilot 模型选择器出现这些模型
+```
+
+细节：
+- 保存密钥后自动触发拉取，无需额外点击；拉取失败才显示"重试"按钮和错误原因。
+- 列表默认全不选（避免几百个模型刷屏），支持"全选当前筛选结果"。
+- 每个模型显示：名称、id、上下文窗口、能力标签（视觉/工具/思考）、是否有计价数据。
+- 能力或上下文未知时不猜测支持工具或视觉；标记未知，用户确认上下文和输出上限后才能启用。不能用模型名称前缀推断支持。
+- 提供"测试连接"：区分模型列表和实际推理测试；后者可能产生费用，执行前提示并由用户确认。
+
+### 6.2 一次对话请求
+
+```
+Copilot 调用 provideLanguageModelChatResponse
+  → registry 找到 vendor 对应的 provider 实例
+  → messages.ts 转 OpenAI 格式（含工具调用/工具结果/图片）
+  → stream.ts 发请求、逐块上报 text / toolCall；思考展示按能力降级
+  → 收到 usage 则记录真实用量；缺失则记录未知
+  → 状态栏更新 + 5 秒临时提示
+```
+
+### 6.3 服务商配置变化
+
+配置经扩展保存后 → 更新对应 provider 快照 → 触发 `onDidChangeLanguageModelChatInformation` → VS Code 重新拉取模型列表；SecretStorage 变化也触发刷新。已开始的请求使用原快照，后续请求使用新配置；跨窗口同步须实测。
+
+---
+
+## 7. 模型清单自动拉取
+
+### 7.1 拉取协议
+
+优先使用 OpenAI 兼容的 `GET {baseUrl}/models`；路径统一拼接，避免重复 `/v1`，不可对未知端点盲目替换路径：
+
+```http
+GET /v1/models
+Authorization: Bearer sk-xxx
+```
+
+期望返回 `{ "data": [ { "id": "deepseek-v4-pro", ... } ] }`。服务商特定响应由已验证适配器处理，不将所有形状当成通用协议；Ollama `/v1/models` 与原生 `/api/tags` 是不同端点。失败时保留已选列表、展示错误，并允许手动添加模型 id。额外元数据经字段校验后可用，缺失仍为未知。
+
+### 7.2 元数据三源合并
+
+模型要在选择器里正确显示，至少需要 `maxInputTokens`、`maxOutputTokens`、`imageInput`、`toolCalling`，而 `/models` 通常只有 id。
+
+| 优先级 | 来源 | 提供 |
+|---|---|---|
+| 1（最高） | 用户手动覆盖 | 任意字段 |
+| 2 | 服务商返回值 | 经适配器验证的能力、上下文和价格 |
+| 3 | 内置目录 `catalog.ts` | 精确匹配的服务商 + 模型元数据及适用版本 |
+| 4（兜底） | 未知 | 不推断能力和上下文，要求用户确认必要字段 |
+
+匹配规则：服务商内精确 id 优先；别名和版本后缀仅使用已验证映射，禁止把相似名称自动视为同一模型。来源按字段分别记录，避免混合来源被一个标签掩盖。
+
+**设计要点**：模型目录是"知识库"，服务商是"渠道"；通用协议可复用，但新增服务商仍须验证鉴权、发现、模型能力及计价，必要时新增适配器。
+
+### 7.3 价格来源
+
+| 来源 | 说明 |
+|---|---|
+| 内置计价表 | 按服务商、精确模型及生效区间存储，包含单位、币种和缓存价格 |
+| 服务商返回 | OpenRouter 等返回价格时，按其文档转换单位和币种后采用 |
+| 用户覆盖 | `pricing.json` 覆盖任意条目 |
+| 无数据 | 面板显示"未知价格"，只统计 token 不算钱 |
+
+---
+
+## 8. 交互设计
+
+### 8.1 Manage Models 页面
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ 模型服务商                                          [刷新全部] │
+├────────────────┬─────────────────────────────────────────────┤
+│ ● DeepSeek 官方 │  Base URL  [https://api.deepseek.com     ]  │
+│ ○ 阿里云百炼    │  API Key   [••••••••••••••] [保存并拉取]     │
+│ ○ 火山引擎方舟  │  [测试连接]  ✓ 12 个模型 · 已选 3 个          │
+│ ○ 腾讯混元      │  ┌─────────────────────────────────────────┐ │
+│ ○ 硅基流动      │  │ 🔍 搜索…        [全选] [反选] [仅已选]   │ │
+│ ○ 自定义 1      │  ├─────────────────────────────────────────┤ │
+│                │  │ ☑ DeepSeek V4 Pro   1M  视觉 工具  ¥    │ │
+│                │  │ ☑ DeepSeek V4 Flash 1M  视觉 工具  ¥    │ │
+│                │  │ ☐ DeepSeek V3.2     64k  —    工具  ¥    │ │
+│                │  └─────────────────────────────────────────┘ │
+└────────────────┴─────────────────────────────────────────────┘
+```
+
+示意图中的模型能力和上下文数字仅用于展示布局，不是已核实参数。行为：
+- 左侧未配置的服务商显示空心圆；配置且拉取成功的显示实心圆 + 模型数。
+- 勾选立即生效并持久化，不需要"应用"按钮。
+- 搜索按 id 与显示名同时匹配；支持 `-` 排除（可选）。
+- 顶部横幅提示："勾选的模型会立即出现在 Copilot Chat 的模型选择器中"。
+
+### 8.2 状态栏
+
+```
+$(chip) ¥1.23 · 128k · 缓存 76%
+       ↑今日    ↑今日  ↑今日缓存命中率
+```
+
+- 点击打开仪表盘。
+- 仅在获得可靠的当前请求输入量与模型上限时显示占用估计，不称为当前对话的精确占用；后台请求不应覆盖用户可见状态。
+- 请求完成后可短暂提示本次用量；缺失显示"未知"，不同货币分开展示。
+
+### 8.3 仪表盘
+
+| 区块 | 内容 |
+|---|---|
+| 汇总卡片 | 今日 / 本周 / 本月 / 累计：token、花费、请求数、平均缓存命中率 |
+| 趋势图 | 按天柱状（token）+ 折线（缓存命中率），内联 SVG |
+| 分组表 | 按服务商 / 按模型；工作区归属仅在可靠获取时显示，否则标未知 |
+| 明细表 | 时间、服务商、模型、输入(命中/未命中)、输出、思考、估算花费、耗时、TTFT；未知字段显示未知 |
+| 操作 | 导出 CSV（UTF-8 BOM）、清空本月、设置预算 |
+
+### 8.4 对话内查询 `@usage`
+
+用稳定的 `vscode.chat.createChatParticipant` 注册，不调用任何模型，直接回 Markdown：
+
+| 命令 | 输出 |
+|---|---|
+| `@usage /today` | 今日汇总表 + 各模型占比 |
+| `@usage /session` | 暂缓：没有可靠的跨 provider 与 participant 会话关联前不提供 |
+| `@usage /export` | 用户选择保存位置后导出 CSV |
+
+> 对话内查询先提供总账，不声称可以稳定识别当前会话；回复气泡内的非公开展示能力不作为首版依赖。
+
+---
+
+## 9. 用量与成本
+
+### 9.1 采集
+
+从流末块的 `usage` 归一化：
+
+```ts
+interface NormalizedUsage {
+  prompt?: number;        // 输入总量；缺失不等于 0
+  cacheHit?: number;      // 缓存命中输入
+  cacheMiss?: number;     // 服务商提供，或命中与总量均已知时计算
+  completion?: number;    // 输出总量；是否包含思考由适配器确定
+  reasoning?: number;     // 思考 token；是否另计由价格规则确定
+}
+```
+
+字段映射：
+
+| 服务商 | 命中字段 |
+|---|---|
+| DeepSeek | `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` |
+| OpenAI 兼容 | `prompt_tokens_details.cached_tokens` |
+| 其它 | 无 → 缓存命中、未命中均为未知；只能在明确标注假设的情况下估算，不能当作真实账单 |
+
+按服务商决定是否发送 `stream_options.include_usage`，不要假设所有兼容端点支持。流中断、取消或服务商未返回用量时，记录状态和请求 id，但 token/费用标未知；不能假定取消前的 usage 一定可取到。总计同时展示已知金额、未知请求数，避免把部分账单当成完整账单。
+
+### 9.2 存储
+
+```
+globalStorage/usage/
+  2026-12-{windowId}.jsonl  每个窗口独立追加，一行一次请求
+  totals.json              可重建的聚合缓存
+```
+
+单行结构：
+
+```json
+{"ts":1765030000123,"vendor":"aliyun-bailian","model":"deepseek-v4-pro",
+ "req":"r-8f2","kind":"unknown",
+ "usage":{"prompt":8123,"cacheHit":7290,"cacheMiss":833,"completion":412,"reasoning":180},
+ "ms":2840,"ttft":620,"cost":0.00231,"cur":"CNY","status":"complete"}
+```
+
+- 按月、窗口分文件，单窗口串行写入；读取时按请求唯一 id 去重，尾部不完整行提示并跳过，其他损坏不得静默忽略。聚合缓存可从明细重建，失败不得丢弃原账本。
+- provider 接口未保证提供稳定会话 id：首条消息哈希可能碰撞、受摘要和历史裁剪影响，也不能关联 `@usage`；不靠它计算会话数。
+- 请求类型仅在有可靠依据时标注，否则为 `unknown`；后台请求也可能计费，默认纳入总账，不能为了美观排除。
+- 保留期限和清理需用户选择；清空前确认并处理其他窗口的并发写入。多窗口读取、清理及崩溃恢复必须通过集成测试。
+
+### 9.3 计价
+
+```
+cost = (cacheHit × 命中价 + cacheMiss × 未命中价 + completion × 输出价) / 价格单位
+```
+
+- 此公式仅适用于服务商分别对缓存命中、未命中和含思考的全部输出定价的情形；其他计费规则由适配器定义，不重复计算思考 token。
+- 价格及计量单位按请求时刻、生效区间和服务商时区匹配；记录费率快照、来源及估算状态，价格变化不改写历史。
+- 缓存明细、价格或用量缺失时，费用默认未知；若提供按未命中价估算，须另行标注假设，不混入已知金额。
+- 不同币种默认分开汇总；可选手动汇率折算并记录汇率、时间，明确"仅供参考"。金额计算避免浮点累积误差，导出与显示统一舍入规则。
+
+### 9.4 预算
+
+- 日预算 / 月预算，可设多条，并明确币种、时区及统计范围；未知费用提示预算可能低估。
+- 到 80% 提醒一次，到 100% 再提醒一次，**不拦截请求**（拦截会在关键时刻让对话直接失败，损失大于多花的钱）。
+- 提醒通过状态栏变色 + `showWarningMessage` 一次性弹窗。
+
+---
+
+## 10. VS Code API 使用清单
+
+| 能力 | API | 稳定性 | 失效时的降级 |
+|---|---|---|---|
+| 提供商注册 | `contributes.languageModelChatProviders` + `lm.registerLanguageModelChatProvider` | 稳定 | — |
+| 对话流 | `provideLanguageModelChatResponse` + `progress.report` | 稳定 | — |
+| 模型元数据 | `LanguageModelChatInformation`（`id/name/family/version/maxInputTokens/maxOutputTokens/capabilities/detail/tooltip`） | 稳定 | — |
+| 令牌估算 | `provideTokenCount` | 稳定 | 估算需覆盖文本、工具及多模态内容；未知部分不能当零 |
+| 对话内查询 | `chat.createChatParticipant` | 稳定 | 命令面板兜底 |
+| 密钥 | `context.secrets`（SecretStorage） | 稳定 | — |
+| 每模型配置控件 | `configurationSchema` | **非公开** | 不显示思考强度菜单，固定用默认值 |
+| 选择器价格提示 | `infoText` / `priceCategory` | **非公开**，版本兼容性待验证 | 不显示价格，仪表盘里看 |
+| 思考折叠 | `LanguageModelThinkingPart` | **提案** | 不混入最终正文；工具回传方案未通过验证时禁用该模型思考模式 |
+| 用量回传给 Copilot | `LanguageModelDataPart(mime='usage')` | **未文档化** | 自己记账不受影响 |
+
+### 10.1 硬约束：不要声明 proposed API
+
+首版面向 Marketplace，不声明 `enabledApiProposals`；本地 `.d.ts` 只能解决编译类型，**不能**让提案 API 变成稳定 API，也不能保证运行或上架。对非公开能力须验证目标版本和平台，关闭后不影响已支持的基础能力。
+
+### 10.2 特性探测写法
+
+运行时先检查构造函数或方法是否存在且类型正确；没有可探测运行时符号的字段不能靠检查输入对象证明受支持。字段存在不代表语义可用；`try/catch` 也无法捕获被宿主静默忽略的情况。先通过受控的版本兼容测试验证，再以开关启用；失败记录一次警告，并在界面说明降级。
+
+---
+
+## 11. 可靠性
+
+| 场景 | 处理 |
+|---|---|
+| 401/403 | 区分认证失败与权限不足，提示检查密钥、账号权限和模型授权 |
+| 429 | 遵循 `Retry-After`；仅对明确拒绝且确认未执行的请求有限重试，其余提示用户手动重试 |
+| 5xx / 超时 | 默认不自动重试可能已到达服务商的推理请求；即使尚未输出也可能产生费用 |
+| 网络中断 | 保留已输出内容，报错可读，不崩 |
+| 连接超时 30s / 空闲超时 60s | 主动中断并给出明确原因 |
+| 用户取消 | 立即中止流；仅记录已收到的 usage，否则标未知（服务商仍可能计费） |
+| 代理 | 尊重 VS Code / 宿主网络配置；Node 版本及 fetch 的代理支持须实测。若依赖第三方库，明确打包、许可和安全更新策略 |
+
+SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、`[DONE]` 与无 choices 的 usage 块；按 index 累积工具调用片段，完整后校验 id、名称和 JSON，不能把坏参数默默替换成 `{}`。停止原因、工具 schema、并发调用与取消均需测试。
+
+---
+
+## 12. 隐私与合规
+
+- 提示词与文件内容只发往**用户自己配置的服务商**，扩展不做任何中转、不上报。
+- 默认不落盘任何请求内容；`debug` 级别才写请求快照，且需用户显式开启并二次确认。
+- 密钥只存 `SecretStorage`，不进 `settings.json`、不进日志、不进导出文件。
+- 自定义请求头不得在普通配置保存密钥或凭据；敏感头单独存 SecretStorage，日志、错误和导出统一脱敏。禁止跨域重定向携带认证头。
+- 默认仅允许 HTTPS；仅允许用户明确配置的本机 HTTP 开发端点，其他明文地址需显式风险确认。Webview 使用 CSP、限制资源来源并校验消息，不能把密钥回传页面。
+- CSV 导出不含提示词内容。
+- 导出时对以 `=`, `+`, `-`, `@` 等开头的文本做电子表格公式注入防护；不记录工作区路径、模型名之外的请求内容。
+- README 与 Marketplace 页面必须写明："本扩展会将代码上下文发送至你配置的第三方 API"。
+
+---
+
+## 13. 切片计划
+
+| 切片 | 内容 | 完成标准 |
+|---|---|---|
+| S1 | 可行性原型：固定 VS Code 版本 + DeepSeek 非思考模式 + 流式对话与工具调用 | 实机验证模型选择、工具往返、取消和企业策略；独立验证思考回传后再启用 |
+| S2 | 配置与密钥体系 + registry 热重建 | 改配置不重启即生效 |
+| S3 | Manage Models 页面 + 自动拉取 + 勾选 | 填 key → 拉取 → 勾选 → 选择器出现模型，全程零手写 |
+| S4 | 用量采集 + 成本计算 + JSONL | 已知用量与请求响应一致；缺失及价格未知不伪造为零 |
+| S5 | 状态栏 + 仪表盘 + `@usage` | 三处都能看到数字 |
+| S6 | 多服务商预设 + 元数据合并 | 阿里云鉴权、发现、文本及工具调用各有真实环境验证；差异由适配器处理 |
+| S7 | 非公开字段增强 + 探测降级 | 禁用非公开能力后，已支持的非思考文本与工具流程仍可用 |
+| S8 | 可靠性 + 预算 + i18n + 上架 | 断网/429/慢响应三场景不漏气；干净机器装 vsix 可用 |
+
+---
+
+## 14. 验收标准
+
+1. 选择官方与阿里云都实际支持的同一模型，选择器里是两个可区分条目，各自的账单分开统计；具体模型以实测为准。
+2. 新装机器：装扩展 → 填一个 key → 勾选已验证服务商返回的模型 → 在 Chat 里对话成功；不支持发现的端点可手动添加。
+3. 一次含 3 轮工具调用的对话产生 4 次上游请求；逐请求记录与真实 usage 一致，缺失显示未知。不以会话数或未经核实的控制台口径作为验收。
+4. 断网、429、服务端挂起三种情况：报错可读、不崩、不静默重试。
+5. 禁用非公开能力后重跑第 2 条和非思考工具调用；依赖回传的思考模式若无法可靠工作则明确禁用。
+6. 性能目标：10 万条记录下仪表盘打开 < 1 秒；实施时先固定测试机器、数据分布、冷/热启动和计时方法，达不到则记录实测并调整设计。
+7. 检查源码、打包产物、日志与存储：无测试密钥明文；默认不记录提示词；不声明非空 `enabledApiProposals`。
+8. 模拟 SSE 分片、并发工具调用、无 usage、取消、重启及两个窗口同时写入；验证不重复执行工具、不丢账且未知不当作零。
+
+---
+
+## 15. 风险与对策
+
+| 风险 | 影响 | 对策 |
+|---|---|---|
+| 各服务商 `/models` 形状不一、部分不支持 | 自动拉取失效 | 多形状容错 + 内置目录兜底 + 手动导入模型 id 的隐藏入口 |
+| 同一模型不同服务商能力有差异（上下文、视觉） | 选择器信息不准 | 用户覆盖优先，其次经过验证的服务商数据、精确目录；未知不猜测 |
+| 火山引擎使用 endpoint id | 用户不知道填什么 | Manage Models 页面给该服务商单独的说明与示例 |
+| 非公开字段变化 | 价格/思考折叠或工具回传失效 | 版本兼容测试 + 明确降级；无法安全回传时禁用思考模式 |
+| 名称含 "Copilot" 的商标风险 | 上架被拒 | 显示名用 "NewLife AI Provider"，包名 `newlife-ai-provider`；提交前查 Marketplace 政策 |
+| 计价表过期 | 成本数字失真 | 面板显示"计价表版本 + 更新日期"；提供"发现价格异常"入口 |
+| 代理需要额外依赖 | 包体与维护成本增加 | 先验证宿主能力，必要时随扩展打包并声明许可 |
+
+---
+
+## 16. 已定与待确认
+
+已定：
+
+1. 项目名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`；仓库目录 `NewLife.AI.VSCode/`，扩展 ID `NewLifeX.newlife-ai-provider`。
+2. 首版服务商：DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义端点位；腾讯混元、OpenRouter、Ollama 后续版本。
+3. 文档：正式设计为本文件；原稿（含参考实现来源）保存在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
+
+待确认：
+
+1. 是否需要团队用量上报（默认关闭，需单独设计鉴权与脱敏）。
+2. 目标 VS Code / Copilot Chat 最低版本，以 S1 原型实测后固定。
+3. Marketplace publisher `NewLifeX` 是否已注册，发布前核对。
+
+---
+
+## 附录 A：配置文件结构
+
+密钥单独存 `SecretStorage`，键名 `provider.<vendorId>.apiKey`；其余全部落 `globalStorage`。
+
+```jsonc
+// globalStorage/providers.json
+{
+  "version": 1,
+  "providers": {
+    "deepseek": {
+      "enabled": true,
+      "baseUrl": "https://api.deepseek.com",
+      "headers": {},                        // 仅非敏感请求头
+      "models": ["deepseek-v4-pro", "deepseek-v4-flash"],  // 勾选结果
+      "lastFetchedAt": 1765030000000
+    },
+    "custom-1": {
+      "enabled": true,
+      "displayName": "公司内网网关",          // 自定义位可改名
+      "baseUrl": "https://gw.corp/v1",
+      "models": ["internal-large"]
+    }
+  }
+}
+```
+
+```jsonc
+// globalStorage/state.json
+{
+  "dashboard": { "range": "month" },
+  "budget": [{ "period": "month", "limit": 100, "currency": "CNY" }],
+  "pricingOverrides": {
+    "aliyun-bailian/deepseek-v4-pro": {
+      "currency": "CNY", "perTokens": 1000000,
+      "cacheHitInput": 0.2, "cacheMissInput": 1, "output": 2
+    }
+  }
+}
+```
+
+**为什么不用 `settings.json`**：模型勾选是本机偏好，跟着设置同步到别的机器上会引起混乱；密钥更不可能进设置文件。`settings.json` 只留少量全局开关（是否显示状态栏、日志级别）。
+
+---
+
+## 附录 B：关键类型
+
+```ts
+/** 预置服务商（静态，写在代码里） */
+interface ProviderPreset {
+  vendor: string;
+  displayName: string;
+  baseUrl: string;
+  requiresKey: boolean;
+  quirks?: ('endpoint-id' | 'no-models-endpoint' | 'reasoning-field' | 'no-cache-usage')[];
+}
+
+/** 模型族知识库；具体适用服务商及版本须单独验证 */
+interface ModelFamily {
+  match: RegExp;                    // 仅匹配已验证的模型版本
+  displayName: string;
+  maxInputTokens: number;
+  maxOutputTokens: number;
+  imageInput: boolean;
+  toolCalling: boolean;
+  thinking?: { efforts: ('none' | 'low' | 'high' | 'max')[]; default: string };
+}
+
+/** 合并后的模型（喂给 Copilot） */
+interface ResolvedModel {
+  vendor: string;
+  id: string;                       // 服务商侧模型 id
+  name: string;                     // 显示名，如 "DeepSeek V4 Pro"
+  detail: string;                   // 来源，如 "阿里云百炼"
+  maxInputTokens: number;
+  maxOutputTokens: number;
+  capabilities: { imageInput: boolean; toolCalling: boolean };
+  pricing?: ModelPricing;
+  metaSources: Record<string, 'user' | 'catalog' | 'provider' | 'unknown'>;
+}
+```
+
+---
+
+## 附录 C：消息转换映射（最容易出错的一节）
+
+| Copilot 侧 | OpenAI 兼容侧 |
+|---|---|
+| `LanguageModelTextPart`（user） | `{ role:'user', content:'...' }` |
+| `LanguageModelTextPart`（assistant） | `{ role:'assistant', content:'...' }` |
+| `LanguageModelToolCallPart` | assistant 的 `tool_calls[]`，`arguments` 序列化成字符串 |
+| `LanguageModelToolResultPart` | `{ role:'tool', tool_call_id, content }` |
+| `LanguageModelDataPart(image/*)` | `content: [{ type:'image_url', image_url:{ url:'data:image/png;base64,...' } }]` |
+| 思考内容（历史回灌时） | 按服务商和请求模式处理；DeepSeek 工具请求需要完整回传 |
+
+三条硬规则：
+
+1. **成对顺序**：assistant 的 `tool_calls` 必须紧跟同 `id` 的 `tool` 消息，顺序错大多数服务商直接 400。
+2. **整轮转换**：转换 VS Code 本次提供的全部消息，不能只转最后一条；历史可能已被宿主裁剪或摘要，不假定它是完整原始对话。
+3. **思考按协议回传**：DeepSeek 官方要求携带 `tools` 的后续请求完整回传历史 `reasoning_content`，否则可能 400；无 tools 时不要求回传。回传可能增加上下文和费用，不向不支持该字段的端点发送。
+
+回传可行性是首版前置验证：检查 VS Code 能否可靠带回所需历史，包含连续工具调用、普通回答、历史截断、重启和多窗口。参考实现使用回传标记，但该机制并非稳定契约；不得依赖进程内按内容猜测会话归属。若不能无损恢复，明确关闭思考模式或拒绝该请求，不静默丢弃思考内容。若设计持久化或标记承载思考内容，须先确认数据位置、保留期和隐私提示。
+
+### C.1 服务商差异清单
+
+| 服务商 | 差异点 | 处理 |
+|---|---|---|
+| 火山引擎方舟 | 模型 id 可能是 `ep-xxx` 端点号 | Manage Models 页面给示例；id 原样透传，不做前缀判断 |
+| Ollama | 无需密钥；`/models` 是 `/api/tags` 形状 | `requiresKey: false`；拉取时双形状兼容 |
+| OpenRouter | `/models` 自带 `pricing` | 直接采用，覆盖内置表 |
+| 智谱 / 混元 | 缓存字段及计费规则待验证 | 缺失标未知，不假定未命中 |
+| 思考字段 | `reasoning_content`（DeepSeek）/ `reasoning`（部分网关） | 适配器按 `quirks` 映射，两者都认 |
+
+## 参考资料与验证范围
+
+- 参考实现的来源与链接保留在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
+- [VS Code 模型提供商 API](https://code.visualstudio.com/api/extension-guides/ai/language-model-chat-provider)及 [BYOK 使用说明](https://code.visualstudio.com/docs/agent-customization/model-providers)：注册、能力声明和组织策略。
+- [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)及 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)：工具回传和流式用量。
+- 上述资料于 2026-12-06 查阅；本文是设计，不代表已完成真实服务商、VS Code 版本或 Marketplace 上架验证。当前仓库只有项目骨架，模型提供商、用量账本和界面尚未实现。
+
+---
+
+## 17. 落地位置
+
+| 内容 | 位置 |
+|------|------|
+| VS Code 扩展工程 | `NewLife.AI.VSCode/` |
+| 正式设计文档 | `Doc/Copilot多服务商模型提供商.md` |
+| 原稿（含参考实现来源） | `.tmp/VSC-多模型提供商-原稿.md` |
+| 首版服务商 | DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
+
+当前状态：项目骨架；模型提供商注册、用量账本和界面尚未实现。下一步为 S1 可行性原型。
