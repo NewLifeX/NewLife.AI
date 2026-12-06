@@ -1,8 +1,8 @@
 # NewLife AI Provider
 
-> 新生命AI多模型：把 DeepSeek、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
+> 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
 
-扩展 ID：`NewLifeX.newlife-ai-provider`。设计文档见 [Doc/Copilot多服务商模型提供商.md](../Doc/Copilot多服务商模型提供商.md)。
+扩展 ID：`NewLifeX.newlife-ai-provider`。
 
 ## 快速开始
 
@@ -20,7 +20,7 @@
 
 | 功能点 | 一句话特点 |
 | ------ | ---------- |
-| 六个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用 |
+| 七个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用 |
 | 三个自定义端点 | 任意兼容端点，可改显示名与 Base URL |
 | 服务商内模型分组 | 选择器里直接看出模型来自哪家 |
 | 服务商热更新 | 改配置或换密钥后无需重启 VS Code |
@@ -29,7 +29,7 @@
 </details>
 
 <details>
-<summary><b>模型发现与元数据</b>（5 项）</summary>
+<summary><b>模型发现与元数据</b>（6 项）</summary>
 
 | 功能点 | 一句话特点 |
 | ------ | ---------- |
@@ -38,6 +38,7 @@
 | 三源元数据合并 | 用户覆盖 > 服务商返回 > 内置目录 > 未知 |
 | 未知不猜测 | 上下文或输出上限未知时标记待补全，补全后才启用 |
 | 参数与价格覆盖 | 每个模型可单独改显示名、上下文、输出、能力与价格 |
+| DeepSeek 推理档位 | 关闭 / 低 / 高 / 最高，普通对话生效 |
 
 </details>
 
@@ -84,8 +85,9 @@
 
 | 服务商 | 默认 Base URL | 备注 |
 | ------ | ------------- | ---- |
-| DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价；首版显式关闭思考模式 |
+| DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价；推理档位可选 |
 | 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 托管 Qwen、DeepSeek、GLM、Kimi 等 |
+| 腾讯混元 | `https://api.hunyuan.cloud.tencent.com/v1` | 混元 Hy4 / Hy3 系列 |
 | 火山引擎方舟 | `https://ark.cn-beijing.volces.com/api/v3` | 部分模型使用 `ep-` 开头的接入点 ID |
 | 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
 | 月之暗面 | `https://api.moonshot.cn/v1` | Kimi 系列 |
@@ -93,6 +95,8 @@
 | 自定义 1/2/3 | 留空，由用户填写 | 任意 OpenAI 兼容端点，密钥可留空（本机服务） |
 
 预置不等于已验证支持：Base URL、鉴权、发现和计价以服务商实际返回为准；未收录的模型会按“未知”处理。
+
+选择器里显示的上下文按“输入上限 + 输出上限”计算。DeepSeek Flash、V4 Pro 等按总上下文 1,048,576 注册，因此显示 **1M**，不是 1.4M。
 
 ## 使用说明
 
@@ -110,6 +114,10 @@
 ### 参数与价格覆盖
 
 每个模型可覆盖：显示名、上下文、输出上限、图片输入、工具调用、价格币种与三个单价。价格单位是“元/百万 token”，仅在需要修正内置表时填写。覆盖保存在 `globalStorage/state.json`，不会写进 `settings.json`。
+
+### 推理强度
+
+DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求会强制关闭思考（DeepSeek 要求回传历史 `reasoning_content`，VS Code 不提供）。
 
 ### 状态栏、仪表盘与 `@usage`
 
@@ -163,11 +171,12 @@
 
 ## 已知限制
 
-- **思考模式**：首版只承诺非思考模式的文本与工具调用。DeepSeek 官方请求会显式关闭思考；其它服务商若默认返回思考内容，扩展会忽略，但不保证工具回传的思考历史完整。
+- **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；**工具请求会强制关闭思考**，因为 VS Code 不提供历史思考内容，无法满足 DeepSeek 对 `reasoning_content` 回传的要求。
 - **远程 / 浏览器版**：未验证，不承诺可用。
 - **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。
 - **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
 - **非公开字段**：价格提示等能力默认关闭；VS Code 升级后可能失效，失效不影响基础对话。
+- **正式 Copilot 会话（agent-host）**：模型经 VS Code 的 BYOK 桥进入选择器，桥只读取已解析的模型缓存；扩展启动时会预热全部服务商（含原 DeepSeek 扩展），首次安装或升级后请重载一次窗口。
 
 ## 开发
 
@@ -175,9 +184,30 @@
 pnpm install
 pnpm run check      # 类型检查（源码 + 测试）
 pnpm test           # 单元测试 + 集成测试
+pnpm run test:e2e   # 真实 VS Code 扩展宿主端到端测试（需先 pnpm run compile；本机已安装 VS Code）
+pnpm run test:e2e:real # 隔离实例 + 真实 DeepSeek 密钥的全链路测试（不打印密钥）
 pnpm run compile    # 开发构建
 pnpm run package    # 生产构建（esbuild，压缩）
 ```
+
+### 本地调试（F5）
+
+1. 用 VS Code 打开 `NewLife.AI.VSCode` 文件夹。
+2. 执行 `pnpm install`，修改源码后执行一次 `pnpm run compile`。
+3. 按 `F5`，会打开“扩展开发宿主”窗口。
+4. 在宿主窗口里按 `Ctrl+Shift+P` 执行 **NewLife AI: 管理模型服务商**，填入服务商密钥后“保存并拉取”。
+5. 在 Copilot Chat 的模型选择器里选择刚勾选的模型并对话；状态栏和仪表盘会显示本次用量。
+
+宿主窗口需要 GitHub Copilot Chat 已登录；不需要把扩展安装到日常使用的 VS Code。
+
+### 打包并在本机安装 VSIX
+
+```bash
+pnpm run package:vsix
+code --install-extension newlife-ai-provider-0.1.1.vsix --force
+```
+
+安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
 
 集成测试会读取 `DEEPSEEK_API_KEY` 环境变量，或下列位置的密钥文件（第一条非空即用）：
 
@@ -196,9 +226,10 @@ pnpm run package    # 生产构建（esbuild，压缩）
 | 请求过于频繁（429） | 扩展仅在未产生输出时重试一次；其余需要稍后手动重试 |
 | 端点或模型不存在（404） | 检查 Base URL 是否包含正确的版本段，模型 id 是否正确 |
 | 模型不出现 | 确认已勾选且参数已补全；打开输出面板查看 NewLife AI Provider 日志 |
+| 正式 Copilot 会话没有分组 | 重载窗口让扩展重新预热；确认扩展已启用，并在模型管理里检查隐藏勾选 |
 | 工具调用报“参数不是合法 JSON” | 模型返回了坏参数，扩展会中止本次请求并记录原因 |
 
 ## 许可证
 
-MIT。参考实现为 MIT 许可；本实现独立编写，未复制其代码。第三方参考资料仅用于协议与 API 行为核对。
+MIT。
 

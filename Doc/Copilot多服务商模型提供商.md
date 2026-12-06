@@ -10,7 +10,7 @@
 
 做一个 VS Code 扩展，把多家 OpenAI 兼容服务商接入 VS Code Chat / Copilot Chat：密钥填一次，尽可能自动获取并选择模型；服务商返回用量时，在状态栏、面板和对话内查看请求级统计。费用是估算，无法获取的数据明确显示未知。
 
-**首版范围（已定）**：桌面 VS Code，接入 DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱，并提供 3 个自定义端点位；先打通文本、工具调用和请求级账本，再扩展界面与其余服务商。思考模式的工具回传、会话归属和多窗口存储须先验证，不能作为已实现能力承诺。
+**首版范围（已定）**：桌面 VS Code，接入 DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱，并提供 3 个自定义端点位；先打通文本、工具调用和请求级账本，再扩展界面与其余服务商。思考模式的工具回传、会话归属和多窗口存储须先验证，不能作为已实现能力承诺。
 
 ---
 
@@ -47,9 +47,9 @@
 | 它支持思考、工具回传和视觉代理 | 文档描述了视觉代理；流式实现输出思考和回传标记、回传用量并写日志 |
 | 它有 4 处非公开字段 | `configurationSchema`、`infoText`/`priceCategory`、`LanguageModelThinkingPart`、`usage` DataPart |
 
-**结论**：参考其接入和协议处理，但多服务商、用量账本、稳定降级仍需独立设计；是否复用代码待许可和实现评估后决定。来源信息只保留在 `.tmp/` 原稿，不进入正式文档。
+**结论**：参考其接入和协议处理，但多服务商、用量账本、稳定降级仍需独立设计；本实现独立编写。来源信息只保留在 `.tmp/` 原稿，不进入正式文档。
 
-**许可**：参考实现为 MIT；实际复制或修改代码时保留原版权及 MIT 许可声明，并在发布物中注明来源。
+**独立性**：本实现独立编写，代码与注释不引用同行或参考项目名称。
 
 ---
 
@@ -62,7 +62,7 @@
   deepseek-official      ──┬──  deepseek-v4-pro
   aliyun-bailian         ──┼──  deepseek-v4-pro     ← 同一个模型，三个来源
   volcengine-ark         ──┘    qwen3-max
-  tencent-hunyuan        ────    hunyuan-t1
+  tencent-hunyuan        ────    hy4 / hy3
   custom-1               ────    （任意 OpenAI 兼容端点）
 ```
 
@@ -75,6 +75,9 @@
 VS Code 的 `contributes.languageModelChatProviders` 是**静态声明**，模型选择器按 vendor 分组。因此：
 
 - 每个服务商注册一个 vendor → 选择器里天然分组，用户一眼知道模型来自哪。
+- VS Code 注册标识加 `newlife-ai-` 前缀，避免与其他扩展使用同名 vendor 冲突；配置、密钥和账本仍沿用原服务商标识。
+- `isUserSelectable` 尚未进入 VS Code 公开类型；各版本判定为 `!== false`（undefined 也可选），仍显式声明 true 以避免语义漂移。
+- 正式 Copilot 会话（agent-host）的模型来自 BYOK 桥：桥只读取 renderer **已解析**的模型缓存，因此扩展激活时按 vendor 预热（`newlife-ai-*` 与 `deepseek`，每个 5 秒超时），保证每个窗口都能把模型发布给桥。
 - 模型显示名保持原名（"DeepSeek V4 Pro"），来源写在 `detail` 字段（"阿里云百炼"），`LanguageModelChatInformation.detail` 就是渲染在模型名旁边的说明。
 - 未配置的服务商 `provideLanguageModelChatInformation` 返回空数组；空分组是否显示以目标 VS Code 版本实测为准。
 
@@ -89,7 +92,7 @@ VS Code 的 `contributes.languageModelChatProviders` 是**静态声明**，模�
 | `deepseek` | DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价 |
 | `aliyun-bailian` | 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 模型名带 `qwen` / `deepseek` 前缀 |
 | `volcengine-ark` | 火山引擎方舟 | `https://ark.cn-beijing.volces.com/api/v3` | 部分模型用 endpoint id（`ep-xxx`） |
-| `tencent-hunyuan` | 腾讯混元 | 待官方文档验证 | 兼容端点和鉴权方式验证后再启用 |
+| `tencent-hunyuan` | 腾讯混元 | `https://api.hunyuan.cloud.tencent.com/v1` | 混元 Hy4 / Hy3；价格取仓库 `AiClientModel` 注册 |
 | `siliconflow` | 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
 | `moonshot` | 月之暗面 | `https://api.moonshot.cn/v1` | |
 | `zhipu` | 智谱 | `https://open.bigmodel.cn/api/paas/v4` | |
@@ -442,7 +445,7 @@ SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、
 | 同一模型不同服务商能力有差异（上下文、视觉） | 选择器信息不准 | 用户覆盖优先，其次经过验证的服务商数据、精确目录；未知不猜测 |
 | 火山引擎使用 endpoint id | 用户不知道填什么 | Manage Models 页面给该服务商单独的说明与示例 |
 | 非公开字段变化 | 价格/思考折叠或工具回传失效 | 版本兼容测试 + 明确降级；无法安全回传时禁用思考模式 |
-| 名称含 "Copilot" 的商标风险 | 上架被拒 | 显示名用 "NewLife AI Provider"，包名 `newlife-ai-provider`；提交前查 Marketplace 政策 |
+| 名称含 "Copilot" 的商标风险 | 上架被拒 | 同类插件普遍以 Copilot 作为搜索关键词；显示名继续用 "NewLife AI Provider"，包名 `newlife-ai-provider` |
 | 计价表过期 | 成本数字失真 | 面板显示"计价表版本 + 更新日期"；提供"发现价格异常"入口 |
 | 代理需要额外依赖 | 包体与维护成本增加 | 先验证宿主能力，必要时随扩展打包并声明许可 |
 
@@ -453,7 +456,7 @@ SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、
 已定：
 
 1. 项目名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`；仓库目录 `NewLife.AI.VSCode/`，扩展 ID `NewLifeX.newlife-ai-provider`。
-2. 首版服务商：DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义端点位；腾讯混元、OpenRouter、Ollama 后续版本。
+2. 首版服务商：DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义端点位；OpenRouter、Ollama 后续版本。
 3. 文档：正式设计为本文件；原稿（含参考实现来源）保存在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
 
 待确认：
@@ -592,9 +595,9 @@ interface ResolvedModel {
 | VS Code 扩展工程 | `NewLife.AI.VSCode/` |
 | 正式设计文档 | `Doc/Copilot多服务商模型提供商.md` |
 | 原稿（含参考实现来源） | `.tmp/VSC-多模型提供商-原稿.md` |
-| 首版服务商 | DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
+| 首版服务商 | DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
 
-当前状态：S1–S8 代码已实现（模型提供商、用量账本、Manage Models、状态栏、仪表盘、`@usage`、预算与中英文案），VSIX 可打包并在干净扩展目录安装；真实服务商仅 DeepSeek 官方完成联调；图形界面人工走查与 Marketplace 上架待完成。详见 §18。
+当前状态：S1–S8 代码已实现（模型提供商、用量账本、Manage Models、状态栏、仪表盘、`@usage`、预算与中英文案），0.1.0 先在真实 VS Code 里验证；真实服务商仅 DeepSeek 官方完成联调；Marketplace 上架待完成。详见 §18。
 
 ---
 
@@ -609,15 +612,18 @@ interface ResolvedModel {
 | S3 Manage Models | ✅ | Webview 页面：保存并拉取、勾选、搜索、全选、手动添加、参数与价格覆盖、测试推理 |
 | S4 用量与成本 | ✅ | 请求级 JSONL（按月光窗口分文件）、去重、损坏行/半行处理、分币种汇总、缓存计价 |
 | S5 状态栏/仪表盘/`@usage` | ✅ | 状态栏摘要与请求后闪示、仪表盘（卡片/SVG 趋势/分组/明细/导出/预算）、`@usage /today`、`/export`、`/help` |
-| S6 多服务商预设与合并 | 🟡 代码完成 | 6 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调 |
+| S6 多服务商预设与合并 | 🟡 代码完成 | 7 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调，腾讯混元待真实账号验证 |
 | S7 非公开字段与降级 | ✅ | 非公开字段默认关闭；`LanguageModelThinkingPart` 仅探测不依赖；失效不影响文本与工具 |
-| S8 可靠性/预算/i18n/上架 | 🟡 部分完成 | 错误分类、有限重试、超时、取消、预算提醒、中英文案、VSIX 打包与安装已完成；Marketplace 上架未执行 |
+| S8 可靠性/预算/i18n/上架 | 🟡 部分完成 | 错误分类、有限重试、超时、取消、预算提醒、中英文案、VSIX 打包已完成；安装与界面走查、Marketplace 上架未执行 |
 
 ### 18.2 与设计的实现差异
 
 | 决策 | 原因 |
 |---|---|
-| DeepSeek 官方非 reasoner 模型显式发送 `thinking: {type:'disabled'}` | 首版不承诺思考回传；关闭后可安全携带工具历史，避免 `reasoning_content` 协议要求导致 400 |
+| DeepSeek 官方非 reasoner 模型默认 `thinking: {type:'disabled'}` | 未选推理档位时关闭思考；选档后仅在无工具请求中开启，工具请求仍关闭，避免 `reasoning_content` 协议要求导致 400 |
+| `configurationSchema` 提供推理档位（关闭/低/高/最高） | VS Code 通过非公开字段渲染档位，并在请求时以 `modelConfiguration.reasoningEffort` 回传；失效只影响档位，不影响对话 |
+| 知识库存“总上下文”，合并时扣除输出上限得到 `maxInputTokens` | VS Code 显示的上下文 = 输入上限 + 输出上限；避免 DeepSeek 1M 显示成 1.4M |
+| 选择器 `isUserSelectable` 显式 true | 各版本判定为 `!== false`，显式声明避免语义漂移 |
 | `stream_options.include_usage` 默认发送，收到 400 且错误文本包含 `stream_options`/`include_usage` 时自动去掉并在本会话记住 | 不同兼容端点支持程度不一；避免每次请求都失败一次 |
 | 参数未知的模型不注册到选择器，Manage Models 标记“参数待补全” | 遵守“不猜测上下文与输出上限”；用户补全后才启用 |
 | 内置价格取仓库已核对的 `AiClientModel` 注册（元/百万 token），并显示计价表版本 | 避免编造价格；用户可在页面或 `state.json` 覆盖 |
@@ -630,17 +636,37 @@ interface ResolvedModel {
 | 项目 | 命令/方式 | 结果 |
 |---|---|---|
 | 类型检查 | `pnpm run check` | 通过（源码 + 测试） |
-| 单元 + 集成测试 | `pnpm test` | 19 个文件、118 个用例全部通过 |
+| 单元 + 集成测试 | `pnpm test` | 19 个文件、122 个通过、4 个跳过（联网用例） |
 | 真实服务商 | DeepSeek 官方 `/models`、流式对话、工具调用、401 分类 | 通过；usage 含真实 prompt/completion |
-| 激活冒烟 | mock `vscode` 运行 `activate` | 9 个 vendor、6 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
+| 激活冒烟 | mock `vscode` 运行 `activate` | 10 个 vendor、7 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
 | 10 万条性能 | 22.7MB JSONL | 读取约 300–520ms；仪表盘单遍聚合 60–130ms；满足“打开 < 1 秒” |
-| 打包安装 | `vsce package` + 干净扩展目录安装 | 6 个文件、41.8KB；安装成功；产物无密钥、无 `enabledApiProposals` |
+| 打包安装 | `pnpm run package:vsix` + 临时扩展目录安装 | 7 个文件、135.92KB（含四叶草图标）；安装成功；产物无密钥、无 `enabledApiProposals`；界面走查待用户执行 |
 
 ### 18.4 未验证与已知缺口
 
-- 图形界面人工走查（管理页、仪表盘、模型选择器、状态栏）未在本环境执行；界面与注册逻辑由 mock 激活冒烟覆盖。
-- 阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱未使用真实账号联调；若协议或鉴权有差异，需要新增适配器。
+- 图形界面人工走查（管理页、仪表盘、模型选择器、状态栏）未在本环境执行；界面与注册逻辑由 mock 激活冒烟覆盖。正式 Copilot 会话（agent-host）的分组显示需用户安装 0.1.0 后确认。
+- 阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱未使用真实账号联调；若协议或鉴权有差异，需要新增适配器。腾讯混元已加入预置并内置 Hy4/Hy3 价格，`hunyuan-t1` 的上下文与输出上限待补全。
 - 思考模式不承诺；`@usage /session` 按设计不提供。
 - 代理、多窗口并发写入压测、Marketplace 上架未完成。
 - 账本保留期限与自动清理未实现，当前只提供“清空本月”和手动导出。
-- 仓库根 `LICENSE` 文件为 Apache 2.0，与 `NewLife.AI.csproj` 和 README 的 MIT 声明不一致，属既有问题，本次未改动。
+- 仓库根 `LICENSE` 已统一为 MIT，与各 `csproj` 和 README 一致。
+
+---
+
+## 19. 发布与本地验证（2026-12-06）
+
+- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.1`。
+- 图标：`NewLife.AI.VSCode/media/leaf.png`（四叶草），`package.json` 的 `icon` 指向它。
+- 许可证：仓库根与扩展目录统一 MIT；代码与注释不写同行或参考项目名称。
+- 发布渠道：VS Code Marketplace，publisher `NewLifeX`；发布前需在 Marketplace 管理页创建并核对 publisher。
+- CI：`.github/workflows/vscode.yml`；tag 形如 `vscode-0.1.0`，与 `package.json` 版本一致；发布使用 `vsce publish --oidc`（Trusted Publishing），不保存 PAT。现有 `publish.yml` 的标签规则已收紧为 `v[0-9]*`，`vscode-0.1.0` 不会触发 NuGet 发布。
+- 首版真实联调：DeepSeek 官方；腾讯混元已加入预置并内置 Hy4/Hy3 价格，但仍需真实账号验证；其余预置服务商未联调。
+- 本地验证：
+  0. `pnpm run compile && pnpm run test:e2e`：用本机 VS Code 开独立实例（临时用户目录与扩展目录），连本地模拟服务，覆盖激活、模型列表、流式对话、用量落盘、工具往返、401、取消、管理页/仪表盘。
+  1. `pnpm run test:e2e:real`：隔离实例 + 真实 DeepSeek 密钥，9 个用例（预热枚举、模型变更事件、真实流式与 token、工具往返、取消、401 恢复、账本、页面命令）全部通过；密钥不落盘。
+  2. `pnpm exec vitest run test/integration/deepseek.test.ts`：真实 DeepSeek 5 个用例通过，含 `reasoning_effort: low` 思考模式。
+  3. `pnpm run test:e2e`：本地模拟服务 11 个用例，覆盖 DeepSeek 工具请求强制关闭思考。
+- 模型发布链路：正式 Copilot 会话经 BYOK 桥读取 renderer 缓存；启动预热后已用隔离实例验证 `lm.onDidChangeChatModels` 会触发，桥可据此刷新。
+  1. 用 VS Code 打开 `NewLife.AI.VSCode`，`pnpm install` 后按 F5，在“扩展开发宿主”里走查管理页、模型选择器、对话、状态栏与仪表盘。
+  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.0.vsix --force` 安装后走查。
+- Marketplace 上架前必须完成：publisher 注册、图形界面人工走查、正式会话分组确认、README 隐私声明复核。
