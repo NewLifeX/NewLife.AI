@@ -57,7 +57,7 @@
 </details>
 
 <details>
-<summary><b>界面</b>（4 项）</summary>
+<summary><b>界面</b>（5 项）</summary>
 
 | 功能点 | 一句话特点 |
 | ------ | ---------- |
@@ -65,6 +65,7 @@
 | 用量仪表盘 | 汇总卡片、30 天趋势图、按服务商 / 模型分组、请求明细 |
 | `@usage` 对话查询 | 在 Chat 里输入 `@usage /today` 直接看账本 |
 | CSV 导出 | UTF-8 BOM，Excel 打开不乱码，并防护公式注入 |
+| 反馈与官网入口 | 仪表盘和模型管理页底部可跳 GitHub 新建 issue、访问新生命团队官网 |
 
 </details>
 
@@ -219,7 +220,7 @@ pnpm run package    # 生产构建（esbuild，压缩）
 
 ```bash
 pnpm run package:vsix
-code --install-extension newlife-ai-provider-0.1.3.vsix --force
+code --install-extension newlife-ai-provider-0.1.4.vsix --force
 ```
 
 安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。

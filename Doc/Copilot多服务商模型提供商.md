@@ -627,6 +627,7 @@ interface ResolvedModel {
 | 知识库存“总上下文”，合并时扣除输出上限得到 `maxInputTokens` | VS Code 显示的上下文 = 输入上限 + 输出上限；避免 DeepSeek 1M 显示成 1.4M |
 | DeepSeek 联网工具以设置开关声明服务端工具，并强制 `tool_choice=auto`、去掉采样参数 | 官方服务端工具规则；关闭思考避免 `reasoning_content` 回传冲突；仅 `deepseek-flash` 支持 |
 | 仪表盘趋势图用 4 档刻度并标注首尾日期，汇总卡显示真实日期范围 | 原单柱无刻度、卡片只写“今日/本周”容易与状态栏或实际数据误读 |
+| 仪表盘与模型管理页共用页脚链接 | 统一 GitHub 新建 issue 与官网入口，避免各页面分别维护 URL |
 | 选择器 `isUserSelectable` 显式 true | 各版本判定为 `!== false`，显式声明避免语义漂移 |
 | `stream_options.include_usage` 默认发送，收到 400 且错误文本包含 `stream_options`/`include_usage` 时自动去掉并在本会话记住 | 不同兼容端点支持程度不一；避免每次请求都失败一次 |
 | 参数未知的模型不注册到选择器，Manage Models 标记“参数待补全” | 遵守“不猜测上下文与输出上限”；用户补全后才启用 |
@@ -640,7 +641,7 @@ interface ResolvedModel {
 | 项目 | 命令/方式 | 结果 |
 |---|---|---|
 | 类型检查 | `pnpm run check` | 通过（源码 + 测试） |
-| 单元 + 集成测试 | `pnpm test` | 23 个文件、138 个通过、0 跳过（含真实 DeepSeek 联网工具与推理档位） |
+| 单元 + 集成测试 | `pnpm test` | 24 个文件、140 个通过、0 跳过（含真实 DeepSeek 联网工具与推理档位） |
 | 真实服务商 | DeepSeek 官方 `/models`、流式对话、工具调用、联网搜索、推理档位、401 分类 | 通过；usage 含真实 prompt/completion |
 | 激活冒烟 | mock `vscode` 运行 `activate` | 10 个 vendor、7 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
 | 10 万条性能 | 22.7MB JSONL | 读取约 300–520ms；仪表盘单遍聚合 60–130ms；满足“打开 < 1 秒” |
@@ -659,7 +660,7 @@ interface ResolvedModel {
 
 ## 19. 发布与本地验证（2026-12-06）
 
-- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.3`。
+- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.4`。
 - 图标：`NewLife.AI.VSCode/media/leaf.png`（四叶草），`package.json` 的 `icon` 指向它。
 - 许可证：仓库根与扩展目录统一 MIT；代码与注释不写同行或参考项目名称。
 - 发布渠道：VS Code Marketplace，publisher `NewLifeX`；发布前需在 Marketplace 管理页创建并核对 publisher。
@@ -672,5 +673,5 @@ interface ResolvedModel {
   3. `pnpm run test:e2e`：本地模拟服务 11 个用例，覆盖 DeepSeek 工具请求强制关闭思考。
 - 模型发布链路：正式 Copilot 会话经 BYOK 桥读取 renderer 缓存；启动预热后已用隔离实例验证 `lm.onDidChangeChatModels` 会触发，桥可据此刷新。
   1. 用 VS Code 打开 `NewLife.AI.VSCode`，`pnpm install` 后按 F5，在“扩展开发宿主”里走查管理页、模型选择器、对话、状态栏与仪表盘。
-  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.3.vsix --force` 安装后走查。
+  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.4.vsix --force` 安装后走查。
 - Marketplace 上架前必须完成：publisher 注册、图形界面人工走查、正式会话分组确认、README 隐私声明复核。
