@@ -34,7 +34,7 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 ## VS Code Extension: NewLife AI Provider
 
-Bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu and up to 3 custom OpenAI-compatible endpoints into **VS Code Chat / Copilot Chat**. Use your own API key, pick models from a grouped picker, and review **request-level usage and estimated cost** in a local dashboard — no proxy, no telemetry, keys stay in `SecretStorage`.
+Bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a **NewLife AI Gateway** (OpenAI-compatible ChatAI endpoint) and up to 3 custom OpenAI-compatible endpoints into **VS Code Chat / Copilot Chat**. Use your own API key, pick models from a grouped picker, and review **request-level usage and estimated cost** in a local dashboard — no proxy, no telemetry, keys stay in `SecretStorage`.
 
 - **Multi-provider, one picker**: each provider is a separate group; shared models (e.g. DeepSeek on several clouds) show their source.
 - **Auto model discovery**: `GET /models`, three response shapes (OpenAI / bare array / Ollama); unknown models are marked "needs parameters" instead of guessed.

@@ -96,6 +96,7 @@ VS Code 的 `contributes.languageModelChatProviders` 是**静态声明**，模�
 | `siliconflow` | 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
 | `moonshot` | 月之暗面 | `https://api.moonshot.cn/v1` | |
 | `zhipu` | 智谱 | `https://open.bigmodel.cn/api/paas/v4` | |
+| `newlife-ai` | NewLife AI 网关 | `http://localhost:5080` | NewLife.ChatAI 自建网关，OpenAI 兼容；AppKey 可选；`/v1/models` 带 `context_length` 与 `support_*` 能力 |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | 原生返回价格，见 §7.3 |
 | `ollama` | 本地 Ollama | `http://localhost:11434/v1` | 无需密钥；列为后续版本 |
 | `custom-1..3` | 自定义 | 空 | 任意 OpenAI 兼容端点 |
@@ -457,7 +458,7 @@ SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、
 已定：
 
 1. 项目名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`；仓库目录 `NewLife.AI.VSCode/`，扩展 ID `NewLife.newlife-ai-provider`。
-2. 首版服务商：DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义端点位；OpenRouter、Ollama 后续版本。
+2. 首版服务商：DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、NewLife AI 网关 + 3 个自定义端点位；OpenRouter、Ollama 后续版本。
 3. 文档：正式设计为本文件；原稿（含参考实现来源）保存在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
 
 待确认：
@@ -598,7 +599,7 @@ interface ResolvedModel {
 | 编译输出 | `NewLife.AI.VSCode/Bin/extension.js`（与仓库其它项目一致） |
 | 正式设计文档 | `Doc/Copilot多服务商模型提供商.md` |
 | 原稿（含参考实现来源） | `.tmp/VSC-多模型提供商-原稿.md` |
-| 首版服务商 | DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
+| 首版服务商 | DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、NewLife AI 网关 + 3 个自定义位 |
 | 协议与计价基准 | 同仓库 `NewLife.AI/` 的 `AiClientModel` 与 DeepSeek 客户端实现（只对齐模型元数据、计价和请求形状，VSIX 无 .NET 运行时依赖） |
 
 当前状态：S1–S8 代码已实现（模型提供商、用量账本、Manage Models、状态栏、仪表盘、`@usage`、预算与中英文案、DeepSeek 联网工具），0.1.2 在真实 VS Code 里验证；真实服务商仅 DeepSeek 官方完成联调；Marketplace 上架待完成。详见 §18。
@@ -616,7 +617,7 @@ interface ResolvedModel {
 | S3 Manage Models | ✅ | Webview 页面：保存并拉取、勾选、搜索、全选、手动添加、参数与价格覆盖、测试推理 |
 | S4 用量与成本 | ✅ | 请求级 JSONL（按月光窗口分文件）、去重、损坏行/半行处理、分币种汇总、缓存计价 |
 | S5 状态栏/仪表盘/`@usage` | ✅ | 状态栏摘要与请求后闪示（每分钟刷新）、仪表盘（真实日期范围卡片/四档刻度趋势/分组/明细/导出/预算）、`@usage /today`、`/export`、`/help` |
-| S6 多服务商预设与合并 | 🟡 代码完成 | 7 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调，腾讯混元待真实账号验证 |
+| S6 多服务商预设与合并 | 🟡 代码完成 | 8 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调，腾讯混元待真实账号验证 |
 | S7 非公开字段与降级 | ✅ | 非公开字段默认关闭；`LanguageModelThinkingPart` 仅探测不依赖；失效不影响文本与工具 |
 | S8 可靠性/预算/i18n/上架 | 🟡 部分完成 | 错误分类、有限重试、超时、取消、预算提醒、中英文案、VSIX 打包已完成；安装与界面走查、Marketplace 上架未执行 |
 
@@ -646,7 +647,7 @@ interface ResolvedModel {
 | 类型检查 | `pnpm run check` | 通过（源码 + 测试） |
 | 单元 + 集成测试 | `pnpm test` | 25 个文件、142 个通过、0 跳过（含真实 DeepSeek 联网工具与推理档位） |
 | 真实服务商 | DeepSeek 官方 `/models`、流式对话、工具调用、联网搜索、推理档位、401 分类 | 通过；usage 含真实 prompt/completion |
-| 激活冒烟 | mock `vscode` 运行 `activate` | 10 个 vendor、7 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
+| 激活冒烟 | mock `vscode` 运行 `activate` | 11 个 vendor、7 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
 | 10 万条性能 | 22.7MB JSONL | 读取约 300–520ms；仪表盘单遍聚合 60–130ms；满足“打开 < 1 秒” |
 | 打包安装 | `pnpm run package:vsix` + 临时扩展目录安装 | 7 个文件、135.92KB（含四叶草图标）；安装成功；产物无密钥、无 `enabledApiProposals`；界面走查待用户执行 |
 

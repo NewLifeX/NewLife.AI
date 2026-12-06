@@ -1,6 +1,6 @@
 # NewLife AI Provider
 
-> 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
+> 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、NewLife AI 网关和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
 
 扩展 ID：`NewLife.newlife-ai-provider`。
 
@@ -22,7 +22,7 @@
 
 | 功能点 | 一句话特点 |
 | ------ | ---------- |
-| 七个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用 |
+| 八个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用（含 NewLife.ChatAI 自建网关） |
 | 三个自定义端点 | 任意兼容端点，可改显示名与 Base URL |
 | 服务商内模型分组 | 选择器里直接看出模型来自哪家 |
 | 服务商热更新 | 改配置或换密钥后无需重启 VS Code |
@@ -96,6 +96,7 @@
 | 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
 | 月之暗面 | `https://api.moonshot.cn/v1` | Kimi 系列 |
 | 智谱 | `https://open.bigmodel.cn/api/paas/v4` | GLM 系列 |
+| NewLife AI 网关 | `http://localhost:5080` | NewLife.ChatAI 自建网关，OpenAI 兼容；AppKey 可选；模型列表带上下文与视觉/工具能力 |
 | 自定义 1/2/3 | 留空，由用户填写 | 任意 OpenAI 兼容端点，密钥可留空（本机服务） |
 
 预置不等于已验证支持：Base URL、鉴权、发现和计价以服务商实际返回为准；未收录的模型会按“未知”处理。
