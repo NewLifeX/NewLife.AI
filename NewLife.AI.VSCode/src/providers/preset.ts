@@ -9,7 +9,9 @@ export type ProviderQuirk =
   /** 工具请求需要回传 reasoning_content */
   | 'reasoning-field'
   /** 不返回缓存用量明细 */
-  | 'no-cache-usage';
+  | 'no-cache-usage'
+  /** NewLife 自建网关：模型列表带 context_length 与 support_* 能力字段 */
+  | 'newlife-gateway';
 
 /** 预置服务商定义。首版支持的端点在这里静态声明 */
 export interface ProviderPreset {
@@ -120,6 +122,18 @@ export const PRESETS: readonly ProviderPreset[] = [
     custom: false,
   },
   {
+    vendor: 'newlife-ai',
+    displayName: 'NewLife AI 网关',
+    baseUrl: 'http://localhost:5080',
+    requiresKey: false,
+    modelsPath: MODEL_LIST,
+    chatPath: CHAT,
+    quirks: ['newlife-gateway'],
+    docsUrl: 'https://github.com/NewLifeX/NewLife.AI',
+    description: 'NewLife.ChatAI 自建网关，OpenAI 兼容；AppKey 可选，模型列表带上下文与能力',
+    custom: false,
+  },
+  {
     vendor: 'custom-1',
     displayName: '自定义 1',
     baseUrl: '',
@@ -188,6 +202,14 @@ export function providerHint(preset: ProviderPreset): string {
   }
   if (preset.quirks.includes('reasoning-field')) {
     parts.push(t('思考内容按服务商协议处理，首版不承诺思考回传', 'Reasoning passthrough is not promised in this version'));
+  }
+  if (preset.quirks.includes('newlife-gateway')) {
+    parts.push(
+      t(
+        'NewLife.ChatAI 自建网关：默认本机 localhost:5080，AppKey 可选；模型列表自动带上下文与视觉/工具能力',
+        'NewLife.ChatAI gateway: defaults to localhost:5080, AppKey optional; model list carries context and vision/tool capabilities'
+      )
+    );
   }
   return parts.join('；');
 }

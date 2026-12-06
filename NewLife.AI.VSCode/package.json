@@ -71,6 +71,10 @@
         "displayName": "智谱"
       },
       {
+        "vendor": "newlife-ai-newlife-ai",
+        "displayName": "NewLife AI 网关"
+      },
+      {
         "vendor": "newlife-ai-custom-1",
         "displayName": "自定义 1"
       },

@@ -57,6 +57,7 @@ describe('扩展激活冒烟', () => {
       'newlife-ai-siliconflow',
       'newlife-ai-moonshot',
       'newlife-ai-zhipu',
+      'newlife-ai-newlife-ai',
       'newlife-ai-custom-1',
       'newlife-ai-custom-2',
       'newlife-ai-custom-3',

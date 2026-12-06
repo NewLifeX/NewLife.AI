@@ -69,4 +69,28 @@ describe('normalizeModelsPayload', () => {
     expect(normalizeModelsPayload({ object: 'list' })).toEqual([]);
     expect(normalizeModelsPayload(null)).toEqual([]);
   });
+
+  it('识别 NewLife 网关的 context_length 与 support_* 能力', () => {
+    const models = normalizeModelsPayload({
+      object: 'list',
+      data: [
+        {
+          id: 'qwen3-max',
+          name: 'Qwen3 Max',
+          context_length: 1_048_576,
+          support_thinking: true,
+          support_function: true,
+          support_vision: false,
+        },
+        { id: 'text-only', support_function: false },
+      ],
+    });
+    const [qwen, textOnly] = models;
+    expect(qwen.id).toBe('qwen3-max');
+    expect(qwen.contextWindow).toBe(1_048_576);
+    expect(qwen.toolCalling).toBe(true);
+    expect(qwen.imageInput).toBe(false);
+    // support_* 显式为 false 时如实反映，不猜测
+    expect(textOnly.toolCalling).toBe(false);
+  });
 });

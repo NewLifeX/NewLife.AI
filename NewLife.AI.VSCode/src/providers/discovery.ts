@@ -128,6 +128,7 @@ function detectPricing(record: Record<string, unknown>): ModelPricing | undefine
 }
 
 function detectImageInput(record: Record<string, unknown>): boolean | undefined {
+  if (typeof record.support_vision === 'boolean') return record.support_vision;
   const architecture = record.architecture;
   if (architecture && typeof architecture === 'object') {
     const modalities = (architecture as Record<string, unknown>).input_modalities;
@@ -142,6 +143,7 @@ function detectImageInput(record: Record<string, unknown>): boolean | undefined 
 }
 
 function detectToolCalling(record: Record<string, unknown>): boolean | undefined {
+  if (typeof record.support_function === 'boolean') return record.support_function;
   const parameters = record.supported_parameters;
   if (Array.isArray(parameters)) return parameters.includes('tools');
   const capabilities = record.capabilities;
