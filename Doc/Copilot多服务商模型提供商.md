@@ -1,7 +1,7 @@
 # Copilot Chat 多服务商模型提供商扩展
 
 > 本文档为正式设计文档；代码实现见 `NewLife.AI.VSCode/`。
-> 命名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`，扩展 ID `NewLifeX.newlife-ai-provider`。
+> 命名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`，扩展 ID `NewLife.newlife-ai-provider`。
 > 编写日期：2026-12-06
 
 ---
@@ -455,7 +455,7 @@ SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、
 
 已定：
 
-1. 项目名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`；仓库目录 `NewLife.AI.VSCode/`，扩展 ID `NewLifeX.newlife-ai-provider`。
+1. 项目名：英文 `NewLife AI Provider`，中文 `新生命AI多模型`；仓库目录 `NewLife.AI.VSCode/`，扩展 ID `NewLife.newlife-ai-provider`。
 2. 首版服务商：DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义端点位；OpenRouter、Ollama 后续版本。
 3. 文档：正式设计为本文件；原稿（含参考实现来源）保存在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
 
@@ -463,7 +463,7 @@ SSE 按 UTF-8 字节增量解码，处理分片、CRLF、多行 data、心跳、
 
 1. 是否需要团队用量上报（默认关闭，需单独设计鉴权与脱敏）。
 2. 目标 VS Code / Copilot Chat 最低版本，以 S1 原型实测后固定。
-3. Marketplace publisher `NewLifeX` 是否已注册，发布前核对。
+3. Marketplace publisher `NewLife` 已注册；`package.json` 的 `publisher` 与扩展 ID 以它为准。
 
 ---
 
@@ -594,6 +594,7 @@ interface ResolvedModel {
 | 内容 | 位置 |
 |------|------|
 | VS Code 扩展工程 | `NewLife.AI.VSCode/` |
+| 编译输出 | `NewLife.AI.VSCode/Bin/extension.js`（与仓库其它项目一致） |
 | 正式设计文档 | `Doc/Copilot多服务商模型提供商.md` |
 | 原稿（含参考实现来源） | `.tmp/VSC-多模型提供商-原稿.md` |
 | 首版服务商 | DeepSeek 官方、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
@@ -660,18 +661,22 @@ interface ResolvedModel {
 
 ## 19. 发布与本地验证（2026-12-06）
 
-- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.4`。
+- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.5`。
+- 扩展标识：Marketplace 发布者 `NewLife`，扩展 ID `NewLife.newlife-ai-provider`；`package.json` 的 `publisher` 必须与 Marketplace 一致。
+- 构建输出：esbuild 产物为 `Bin/extension.js`，`main` 指向 `./Bin/extension.js`；`.vscodeignore` 只打包该文件，不包含源码与旧 `dist`。
+- 预发布通道：版本 `x.y.z-beta.N` + 标签 `vscode-x.y.z-beta.N` 自动加 `--pre-release` 并标记 GitHub Release 为 prerelease；正式版使用 `x.y.z` + `vscode-x.y.z`，两个通道共用同一 workflow。
 - 图标：`NewLife.AI.VSCode/media/leaf.png`（四叶草），`package.json` 的 `icon` 指向它。
 - 许可证：仓库根与扩展目录统一 MIT；代码与注释不写同行或参考项目名称。
-- 发布渠道：VS Code Marketplace，publisher `NewLifeX`；发布前需在 Marketplace 管理页创建并核对 publisher。
+- 发布渠道：VS Code Marketplace，publisher `NewLife`；发布前需在 Marketplace 管理页核对 publisher。
 - CI：`.github/workflows/vscode.yml`；tag 形如 `vscode-0.1.0`，与 `package.json` 版本一致；发布使用 `vsce publish --oidc`（Trusted Publishing），不保存 PAT。现有 `publish.yml` 的标签规则已收紧为 `v[0-9]*`，`vscode-0.1.0` 不会触发 NuGet 发布。
+- Trusted Publishing 策略：已创建并 Active（Policy name `NewLife AI Provider release`，Repository owner `NewLifeX`、Repository `NewLife.AI`、Workflow `vscode.yml`，Environment 留空）。
 - 首版真实联调：DeepSeek 官方；腾讯混元已加入预置并内置 Hy4/Hy3 价格，但仍需真实账号验证；其余预置服务商未联调。
 - 本地验证：
   0. `pnpm run compile && pnpm run test:e2e`：用本机 VS Code 开独立实例（临时用户目录与扩展目录），连本地模拟服务，覆盖激活、模型列表、流式对话、用量落盘、工具往返、401、取消、管理页/仪表盘。
   1. `pnpm run test:e2e:real`：隔离实例 + 真实 DeepSeek 密钥，9 个用例（预热枚举、模型变更事件、真实流式与 token、工具往返、取消、401 恢复、账本、页面命令）全部通过；密钥不落盘。
   2. `pnpm exec vitest run test/integration/deepseek.test.ts`：真实 DeepSeek 6 个用例通过，含 `reasoning_effort: low` 思考模式与 `deepseek_web_search` 联网搜索。
-  3. `pnpm run test:e2e`：本地模拟服务 11 个用例，覆盖 DeepSeek 工具请求强制关闭思考。
+  3. `pnpm run test:e2e`：本地模拟服务 10 个用例，覆盖 DeepSeek 工具请求强制关闭思考。
 - 模型发布链路：正式 Copilot 会话经 BYOK 桥读取 renderer 缓存；启动预热后已用隔离实例验证 `lm.onDidChangeChatModels` 会触发，桥可据此刷新。
   1. 用 VS Code 打开 `NewLife.AI.VSCode`，`pnpm install` 后按 F5，在“扩展开发宿主”里走查管理页、模型选择器、对话、状态栏与仪表盘。
-  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.4.vsix --force` 安装后走查。
-- Marketplace 上架前必须完成：publisher 注册、图形界面人工走查、正式会话分组确认、README 隐私声明复核。
+  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.5.vsix --force` 安装后走查。
+- Marketplace 上架前必须完成：图形界面人工走查、正式会话分组确认、README 隐私声明复核；Trusted Publishing 策略已就绪。

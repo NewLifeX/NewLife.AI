@@ -2,7 +2,7 @@
 
 > 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
 
-扩展 ID：`NewLifeX.newlife-ai-provider`。
+扩展 ID：`NewLife.newlife-ai-provider`。
 
 ## 快速开始
 
@@ -220,10 +220,21 @@ pnpm run package    # 生产构建（esbuild，压缩）
 
 ```bash
 pnpm run package:vsix
-code --install-extension newlife-ai-provider-0.1.4.vsix --force
+code --install-extension newlife-ai-provider-0.1.5.vsix --force
 ```
 
 安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
+
+### 发布到 Marketplace
+
+扩展 ID：`NewLife.newlife-ai-provider`，发布者 `NewLife`。CI 在 `.github/workflows/vscode.yml`，使用 GitHub Actions OIDC，不需要保存 PAT。
+
+| 通道 | package.json 版本 | Git 标签 | 结果 |
+| ---- | ---- | ---- | ---- |
+| 正式版 | `0.1.5` | `vscode-0.1.5` | 所有用户可见 |
+| 测试版 | `0.2.0-beta.1` | `vscode-0.2.0-beta.1` | 只有选择预发布版本的用户可见 |
+
+Marketplace 的 Trusted Publishing 策略已创建并处于 Active：Policy name `NewLife AI Provider release`、Repository owner `NewLifeX`、Repository `NewLife.AI`、Workflow `vscode.yml`、Environment 留空。手动触发 workflow 时，CI 会按 `package.json` 的版本自动判断是否预发布。
 
 集成测试会读取 `DEEPSEEK_API_KEY` 环境变量，或下列位置的密钥文件（第一条非空即用）：
 
