@@ -58,6 +58,25 @@ describe('calculateCost', () => {
     const result = calculateCost({ prompt: 1_000_000, cacheHit: 0, cacheMiss: 1_000_000, completion: 0 }, pricing);
     expect(result.amount).toBe(1);
   });
+
+  it('分时段价：高峰用原价、空闲用 offPeak 价', () => {
+    const timed: ModelPricing = { ...pricing, offPeak: { cacheHitInput: 0.05, cacheMissInput: 0.5, output: 1 } };
+    const usage = { prompt: 1_000_000, cacheHit: 0, cacheMiss: 1_000_000, completion: 1_000_000 };
+    // 周一 10 点（北京时间）高峰
+    const peakAt = new Date(Date.UTC(2026, 11, 7, 2, 0));
+    const peak = calculateCost(usage, timed, peakAt);
+    expect(peak.peak).toBe(true);
+    expect(peak.amount).toBeCloseTo(3, 6); // 1×1 + 1×2
+    // 周一 00:30（北京时间）空闲
+    const offAt = new Date(Date.UTC(2026, 11, 6, 16, 30));
+    const off = calculateCost(usage, timed, offAt);
+    expect(off.peak).toBe(false);
+    expect(off.amount).toBeCloseTo(1.5, 6); // 0.5 + 1
+  });
+
+  it('未给时刻或无 offPeak 时按统一价', () => {
+    expect(calculateCost({ prompt: 1, cacheMiss: 1, completion: 0 }, pricing).peak).toBeUndefined();
+  });
 });
 
 describe('formatMoney', () => {

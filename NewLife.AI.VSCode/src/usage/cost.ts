@@ -1,5 +1,6 @@
 import type { ModelPricing, NormalizedUsage } from '../shared/types';
 import { t } from '../shared/i18n';
+import { isPeak } from '../shared/peak';
 
 /** 计价结果。amount 为 null 表示无法计算，不伪装成 0 */
 export interface CostResult {
@@ -8,13 +9,33 @@ export interface CostResult {
   /** 是否包含估算成分（如缺少缓存明细时按未命中价估算） */
   estimated: boolean;
   reason?: string;
+  /** 是否按高峰价计算；仅当 pricing 含分时段价时有意义 */
+  peak?: boolean;
 }
 
-/** 计价：cacheHit×命中价 + cacheMiss×未命中价 + completion×输出价 */
-export function calculateCost(usage: NormalizedUsage | undefined, pricing: ModelPricing | undefined): CostResult {
+/** 按请求时刻选择生效的价格档（高峰价或空闲价） */
+function effectivePricing(pricing: ModelPricing, at?: Date): { cacheHitInput?: number; cacheMissInput?: number; output?: number; peak?: boolean } {
+  if (pricing.offPeak && at) {
+    const peak = isPeak(at);
+    if (!peak) {
+      return {
+        cacheHitInput: pricing.offPeak.cacheHitInput ?? pricing.cacheHitInput,
+        cacheMissInput: pricing.offPeak.cacheMissInput ?? pricing.cacheMissInput,
+        output: pricing.offPeak.output ?? pricing.output,
+        peak: false,
+      };
+    }
+    return { cacheHitInput: pricing.cacheHitInput, cacheMissInput: pricing.cacheMissInput, output: pricing.output, peak: true };
+  }
+  return { cacheHitInput: pricing.cacheHitInput, cacheMissInput: pricing.cacheMissInput, output: pricing.output, peak: pricing.offPeak ? true : undefined };
+}
+
+/** 计价：cacheHit×命中价 + cacheMiss×未命中价 + completion×输出价；给出 at 且含分时段价时按闲忙选价 */
+export function calculateCost(usage: NormalizedUsage | undefined, pricing: ModelPricing | undefined, at?: Date): CostResult {
   if (!pricing) return { amount: null, currency: null, estimated: false, reason: '缺少计价数据' };
   if (!usage) return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少用量数据' };
 
+  const rates = effectivePricing(pricing, at);
   const perTokens = pricing.perTokens > 0 ? pricing.perTokens : 1_000_000;
   let estimated = false;
   const parts: Array<[number, number]> = [];
@@ -24,37 +45,37 @@ export function calculateCost(usage: NormalizedUsage | undefined, pricing: Model
 
   if (prompt !== undefined) {
     if (usage.cacheHit !== undefined && usage.cacheMiss !== undefined) {
-      if (pricing.cacheMissInput === undefined) {
-        return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入未命中价格' };
+      if (rates.cacheMissInput === undefined) {
+        return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入未命中价格', peak: rates.peak };
       }
-      let hitPrice = pricing.cacheHitInput;
+      let hitPrice = rates.cacheHitInput;
       if (hitPrice === undefined) {
-        hitPrice = pricing.cacheMissInput;
+        hitPrice = rates.cacheMissInput;
         estimated = true;
       }
       parts.push([usage.cacheHit, hitPrice]);
-      parts.push([usage.cacheMiss, pricing.cacheMissInput]);
+      parts.push([usage.cacheMiss, rates.cacheMissInput]);
     } else {
-      if (pricing.cacheMissInput === undefined) {
-        return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入价格' };
+      if (rates.cacheMissInput === undefined) {
+        return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入价格', peak: rates.peak };
       }
       // 缓存明细未知：全部按未命中价估算，并明确标注
-      parts.push([prompt, pricing.cacheMissInput]);
+      parts.push([prompt, rates.cacheMissInput]);
       estimated = true;
     }
   } else if (usage.completion !== undefined) {
-    return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入用量' };
+    return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输入用量', peak: rates.peak };
   }
 
   if (usage.completion !== undefined) {
-    if (pricing.output === undefined) {
-      return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输出价格' };
+    if (rates.output === undefined) {
+      return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少输出价格', peak: rates.peak };
     }
-    parts.push([usage.completion, pricing.output]);
+    parts.push([usage.completion, rates.output]);
   }
 
   if (parts.length === 0) {
-    return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少用量数据' };
+    return { amount: null, currency: pricing.currency, estimated: false, reason: '缺少用量数据', peak: rates.peak };
   }
 
   let numerator = 0;
@@ -66,6 +87,7 @@ export function calculateCost(usage: NormalizedUsage | undefined, pricing: Model
     amount: Math.round(amount * 1e6) / 1e6,
     currency: pricing.currency,
     estimated,
+    peak: rates.peak,
   };
 }
 

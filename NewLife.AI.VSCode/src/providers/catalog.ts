@@ -29,23 +29,24 @@ export interface CatalogModel {
 }
 
 /** 知识库版本，显示在仪表盘上 */
-export const CATALOG_VERSION = '2026-12-06';
+export const CATALOG_VERSION = '2026-12-07';
 
 const CNY = 'CNY';
 
 /** DeepSeek 官方支持的推理档位；`none` 由扩展映射为关闭思考 */
 const DEEPSEEK_EFFORTS = ['low', 'high', 'max'] as const;
 
-function price(cacheHitInput: number, cacheMissInput: number, output: number): ModelPricing {
+function price(cacheHitInput: number, cacheMissInput: number, output: number, offPeak?: { cacheHitInput: number; cacheMissInput: number; output: number }): ModelPricing {
   return {
     currency: CNY,
     perTokens: 1_000_000,
     cacheHitInput,
     cacheMissInput,
     output,
+    ...(offPeak ? { offPeak } : {}),
     source: 'catalog',
     version: CATALOG_VERSION,
-    updatedAt: '2026-12-06',
+    updatedAt: '2026-12-07',
   };
 }
 
@@ -152,7 +153,7 @@ export const CATALOG: readonly CatalogModel[] = [
     thinking: true,
     reasoningEfforts: DEEPSEEK_EFFORTS,
     defaultReasoningEffort: 'none',
-    pricing: price(0.0414, 2.07, 8.28),
+    pricing: price(0.04, 2, 8, { cacheHitInput: 0.02, cacheMissInput: 1, output: 4 }),
   },
   {
     id: 'deepseek-v4-pro',
@@ -166,7 +167,7 @@ export const CATALOG: readonly CatalogModel[] = [
     thinking: true,
     reasoningEfforts: DEEPSEEK_EFFORTS,
     defaultReasoningEffort: 'none',
-    pricing: price(0.3036, 9.108, 27.324),
+    pricing: price(0.3, 9, 27, { cacheHitInput: 0.15, cacheMissInput: 4.5, output: 13.5 }),
   },
   {
     id: 'deepseek-v4-flash',
@@ -180,7 +181,7 @@ export const CATALOG: readonly CatalogModel[] = [
     thinking: true,
     reasoningEfforts: DEEPSEEK_EFFORTS,
     defaultReasoningEffort: 'none',
-    pricing: price(0.0414, 2.07, 8.28),
+    pricing: price(0.04, 2, 8, { cacheHitInput: 0.02, cacheMissInput: 1, output: 4 }),
   },
   {
     id: 'deepseek-v4-flash-vision-exp',
@@ -194,7 +195,7 @@ export const CATALOG: readonly CatalogModel[] = [
     thinking: true,
     reasoningEfforts: DEEPSEEK_EFFORTS,
     defaultReasoningEffort: 'none',
-    pricing: price(0.0414, 2.07, 8.28),
+    pricing: price(0.04, 2, 8, { cacheHitInput: 0.02, cacheMissInput: 1, output: 4 }),
   },
 
   // ---------- 阿里云百炼：Qwen ----------

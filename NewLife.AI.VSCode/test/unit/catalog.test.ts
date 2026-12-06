@@ -4,7 +4,8 @@ import { findCatalogEntry, CATALOG_VERSION } from '../../src/providers/catalog';
 describe('catalog', () => {
   it('DeepSeek 官方价格按预期命中', () => {
     const entry = findCatalogEntry('deepseek', 'deepseek-v4-pro');
-    expect(entry?.pricing).toMatchObject({ currency: 'CNY', cacheMissInput: 9.108, output: 27.324 });
+    expect(entry?.pricing).toMatchObject({ currency: 'CNY', cacheMissInput: 9, output: 27 });
+    expect(entry?.pricing?.offPeak).toMatchObject({ cacheMissInput: 4.5, output: 13.5 });
     expect(entry?.contextWindow).toBe(1_048_576);
     expect(entry?.maxOutputTokens).toBe(393_216);
     expect(entry?.reasoningEfforts).toEqual(['low', 'high', 'max']);

@@ -26,12 +26,21 @@ export interface ModelPricing {
   cacheMissInput?: number;
   /** 输出单价 */
   output?: number;
+  /** 空闲时段价：北京时间工作日 9-12、14-18 以外（含周末与法定节假日）适用；价格通常是高峰价的一半。缺省表示不分时段 */
+  offPeak?: PeakPricing;
   /** 价格来源 */
   source?: 'catalog' | 'provider' | 'user';
   /** 计价表版本 */
   version?: string;
   /** 计价表更新日期 */
   updatedAt?: string;
+}
+
+/** 分时段价格档：DeepSeek 等按闲忙计价的模型，空闲时段使用这一组单价 */
+export interface PeakPricing {
+  cacheHitInput?: number;
+  cacheMissInput?: number;
+  output?: number;
 }
 
 /** 预算规则 */

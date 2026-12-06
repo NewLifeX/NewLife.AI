@@ -62,7 +62,7 @@ describe('resolveModel', () => {
       providerName: '阿里云百炼',
       catalog: findCatalogEntry('aliyun-bailian', 'deepseek-v4-pro'),
     });
-    expect(official.pricing?.cacheMissInput).toBe(9.108);
+    expect(official.pricing?.cacheMissInput).toBe(9);
     expect(aliyun.pricing?.cacheMissInput).toBe(12);
     expect(official.detail).toBe('DeepSeek 官方');
     expect(aliyun.detail).toBe('阿里云百炼');
