@@ -1,5 +1,6 @@
 import { httpRequest, HttpError, joinUrl, readErrorBody, readWithIdleTimeout, DEFAULT_IDLE_TIMEOUT_MS, NetworkError, TimeoutError } from '../../shared/http';
-import { SseDecoder } from './stream';
+import { SseDecoder, StreamAccumulator } from './stream';
+import { t } from '../../shared/i18n';
 
 export interface ChatStreamOptions {
   baseUrl: string;
@@ -19,6 +20,56 @@ export interface ChatStreamHandle {
   events: AsyncGenerator<string>;
   status: number;
   headers: Headers;
+}
+
+/** DeepSeek 思考参数：无工具时按用户档位开启思考；工具请求必须关闭（缺少 reasoning_content 回传） */
+export function configureThinking(
+  body: Record<string, unknown>,
+  vendor: string,
+  modelId: string,
+  effort?: string,
+  toolsPresent = false
+): void {
+  if (vendor !== 'deepseek') return;
+  const id = modelId.toLowerCase();
+  const reasoningOnly = id.includes('reasoner') || /(^|[-_/])r1($|[-_/])/.test(id);
+  if (reasoningOnly) return;
+  if (!toolsPresent && effort && effort !== 'none') {
+    body.thinking = { type: 'enabled' };
+    body.reasoning_effort = effort;
+    return;
+  }
+  body.thinking = { type: 'disabled' };
+}
+
+/** 请求简短回复，未返回正文时明确报错 */
+export async function testChatInference(
+  options: Omit<ChatStreamOptions, 'body'>,
+  vendor: string,
+  modelId: string
+): Promise<string> {
+  const body: Record<string, unknown> = {
+    model: modelId,
+    messages: [{ role: 'user', content: 'ping' }],
+    stream: true,
+    max_tokens: 128,
+  };
+  configureThinking(body, vendor, modelId);
+  const handle = await openChatStream({ ...options, body });
+  const accumulator = new StreamAccumulator();
+  for await (const data of handle.events) {
+    if (data === '[DONE]') break;
+    accumulator.handleData(data);
+  }
+  const result = accumulator.finish();
+  if (!result.text.trim()) {
+    throw new Error(t(
+      '模型未返回正文（结束原因：{0}）',
+      'The model returned no text (finish reason: {0})',
+      result.finishReason ?? t('未知', 'unknown')
+    ));
+  }
+  return result.text;
 }
 
 /**

@@ -2,13 +2,18 @@
   "name": "newlife-ai-provider",
   "displayName": "NewLife AI Provider",
   "description": "新生命AI多模型：在 VS Code Chat 中接入多家 OpenAI 兼容模型服务商，并查看请求级用量与成本。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "NewLifeX",
   "license": "MIT",
+  "icon": "media/leaf.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/NewLifeX/NewLife.AI.git",
     "directory": "NewLife.AI.VSCode"
+  },
+  "homepage": "https://github.com/NewLifeX/NewLife.AI/tree/master/NewLife.AI.VSCode",
+  "bugs": {
+    "url": "https://github.com/NewLifeX/NewLife.AI/issues"
   },
   "engines": {
     "vscode": "^1.104.0"
@@ -38,39 +43,43 @@
   "contributes": {
     "languageModelChatProviders": [
       {
-        "vendor": "deepseek",
+        "vendor": "newlife-ai-deepseek",
         "displayName": "DeepSeek 官方"
       },
       {
-        "vendor": "aliyun-bailian",
+        "vendor": "newlife-ai-aliyun-bailian",
         "displayName": "阿里云百炼"
       },
       {
-        "vendor": "volcengine-ark",
+        "vendor": "newlife-ai-tencent-hunyuan",
+        "displayName": "腾讯混元"
+      },
+      {
+        "vendor": "newlife-ai-volcengine-ark",
         "displayName": "火山引擎方舟"
       },
       {
-        "vendor": "siliconflow",
+        "vendor": "newlife-ai-siliconflow",
         "displayName": "硅基流动"
       },
       {
-        "vendor": "moonshot",
+        "vendor": "newlife-ai-moonshot",
         "displayName": "月之暗面"
       },
       {
-        "vendor": "zhipu",
+        "vendor": "newlife-ai-zhipu",
         "displayName": "智谱"
       },
       {
-        "vendor": "custom-1",
+        "vendor": "newlife-ai-custom-1",
         "displayName": "自定义 1"
       },
       {
-        "vendor": "custom-2",
+        "vendor": "newlife-ai-custom-2",
         "displayName": "自定义 2"
       },
       {
-        "vendor": "custom-3",
+        "vendor": "newlife-ai-custom-3",
         "displayName": "自定义 3"
       }
     ],
@@ -183,13 +192,17 @@
     "compile": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "package": "node esbuild.js --production",
+    "package:vsix": "npx --yes @vscode/vsce@4 package --no-dependencies",
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run test/unit --passWithNoTests",
-    "test:integration": "vitest run test/integration --passWithNoTests"
+    "test:integration": "vitest run test/integration --passWithNoTests",
+    "test:e2e": "node test/e2e/runTests.cjs",
+    "test:e2e:real": "node test/e2e/real/run.cjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
     "@types/vscode": "^1.104.0",
+    "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.28.2",
     "typescript": "~5.9.3",
     "vitest": "^4.1.12"

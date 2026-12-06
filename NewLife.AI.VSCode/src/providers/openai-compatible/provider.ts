@@ -6,7 +6,7 @@ import type { UsageRecorder } from '../../usage/recorder';
 import type { ProviderRegistry } from '../registry';
 import type { ResolvedModel } from '../merge';
 import { estimateMessageTokens, estimateTokens } from '../tokenCount';
-import { openChatStream, type ChatStreamHandle } from './client';
+import { configureThinking, openChatStream, type ChatStreamHandle } from './client';
 import { classifyError, type ErrorInfo } from './errors';
 import { convertMessages, convertTools } from './messages';
 import { StreamAccumulator } from './stream';
@@ -26,6 +26,8 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   private readonly unableModelsLogged = new Set<string>();
   /** 服务商拒绝 stream_options 时记住，避免每次请求都失败一次 */
   private readonly usageOptionDisabled = new Set<string>();
+  /** 已提示过“工具请求会关闭思考”的服务商 */
+  private readonly reasoningToolWarned = new Set<string>();
 
   /** 模型列表变化事件 */
   readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
@@ -111,9 +113,18 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     if (runtime.includeUsage && !this.usageOptionDisabled.has(this.vendor)) {
       body.stream_options = { include_usage: true };
     }
-    // DeepSeek 官方：首版只承诺非思考模式，显式关闭可避免工具回传 reasoning_content 的协议要求
-    if (this.vendor === 'deepseek' && !isReasoningOnlyModel(resolved.id)) {
-      body.thinking = { type: 'disabled' };
+    configureThinking(body, this.vendor, resolved.id, readReasoningEffort(options), !!useTools);
+    if (this.vendor === 'deepseek' && useTools) {
+      const effort = readReasoningEffort(options);
+      if (effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
+        this.reasoningToolWarned.add(this.vendor);
+        this.logger.warn(
+          t(
+            'DeepSeek 工具请求会关闭思考：VS Code 不提供历史思考内容，无法满足 reasoning_content 回传要求',
+            'DeepSeek tool requests disable thinking because VS Code cannot replay reasoning_content'
+          )
+        );
+      }
     }
     if (this.logger.getLevel() >= LogLevel.Debug) {
       this.logger.debug(`请求 ${this.vendor}/${resolved.id}`, {
@@ -219,6 +230,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       toolCalling: model.capabilities.toolCalling,
     };
     const tooltip = this.buildTooltip(model);
+    // isUserSelectable 尚未进入 VS Code 公开类型；各版本判定为 !== false，这里显式声明避免语义漂移
     const info: ResolvedModelInformation = {
       id: model.id,
       name: model.name,
@@ -229,8 +241,9 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       maxInputTokens: model.maxInputTokens,
       maxOutputTokens: model.maxOutputTokens,
       capabilities,
+      isUserSelectable: true,
       resolved: model,
-    };
+    } as ResolvedModelInformation;
 
     if (vscode.workspace.getConfiguration('newlife-ai-provider').get<boolean>('experimentalPriceHints', false)) {
       // 非公开字段：仅在用户显式开启实验开关时附加，失效不影响对话
@@ -239,6 +252,10 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       if (model.pricing) {
         extended.infoText = `${model.pricing.currency}/${model.pricing.perTokens}`;
       }
+    }
+    if (this.vendor === 'deepseek' && model.reasoningEfforts?.length) {
+      // 非公开字段：VS Code 据此在模型配置里渲染推理档位，并在请求时通过 modelConfiguration 回传
+      (info as unknown as Record<string, unknown>).configurationSchema = reasoningConfiguration(model);
     }
     return info;
   }
@@ -250,7 +267,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       t(
         '上下文 {0} · 输出上限 {1}',
         'Context {0} · Max output {1}',
-        model.maxInputTokens,
+        model.maxInputTokens + model.maxOutputTokens,
         model.maxOutputTokens
       ),
     ];
@@ -354,11 +371,6 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   }
 }
 
-function isReasoningOnlyModel(modelId: string): boolean {
-  const id = modelId.toLowerCase();
-  return id.includes('reasoner') || /(^|[-_/])r1($|[-_/])/.test(id);
-}
-
 function isAbortError(error: unknown): boolean {
   if (!error) return false;
   const record = error as { name?: string; code?: string; message?: string };
@@ -375,6 +387,60 @@ function toVscodeError(info: ErrorInfo): Error {
   if (info.kind === 'not_found') return vscode.LanguageModelError.NotFound(info.userMessage);
   if (info.kind === 'rate_limit') return vscode.LanguageModelError.Blocked(info.userMessage);
   return new Error(info.userMessage);
+}
+
+/** 读取用户选择的推理档位；VS Code 通过 modelConfiguration / configuration 回传 */
+function readReasoningEffort(options: unknown): string | undefined {
+  const record = options as
+    | {
+        modelConfiguration?: { reasoningEffort?: unknown };
+        configuration?: { reasoningEffort?: unknown };
+        modelOptions?: {
+          reasoningEffort?: unknown;
+          modelConfiguration?: { reasoningEffort?: unknown };
+          configuration?: { reasoningEffort?: unknown };
+        };
+      }
+    | undefined;
+  const value =
+    record?.modelConfiguration?.reasoningEffort ??
+    record?.configuration?.reasoningEffort ??
+    record?.modelOptions?.modelConfiguration?.reasoningEffort ??
+    record?.modelOptions?.configuration?.reasoningEffort ??
+    record?.modelOptions?.reasoningEffort;
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/** VS Code 非公开的配置描述：在模型配置界面渲染推理档位 */
+function reasoningConfiguration(model: ResolvedModel): unknown {
+  const efforts = model.reasoningEfforts ?? [];
+  const values = ['none', ...efforts];
+  const labels: Record<string, string> = {
+    none: t('关闭', 'Off'),
+    low: t('低', 'Low'),
+    high: t('高', 'High'),
+    max: t('最高', 'Max'),
+  };
+  const descriptions: Record<string, string> = {
+    none: t('不启用思考，响应最快', 'Thinking disabled for the fastest response'),
+    low: t('较少思考，适合简单任务', 'Light reasoning for simple tasks'),
+    high: t('默认思考强度', 'Default reasoning effort'),
+    max: t('最大思考强度，可能更慢更贵', 'Maximum reasoning effort; slower and costlier'),
+  };
+  const fallback = values.includes(model.defaultReasoningEffort ?? 'none') ? model.defaultReasoningEffort ?? 'none' : 'none';
+  return {
+    properties: {
+      reasoningEffort: {
+        type: 'string',
+        title: t('推理强度', 'Reasoning effort'),
+        enum: values,
+        enumItemLabels: values.map((value) => labels[value] ?? value),
+        enumDescriptions: values.map((value) => descriptions[value] ?? ''),
+        default: fallback,
+        group: 'navigation',
+      },
+    },
+  };
 }
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {

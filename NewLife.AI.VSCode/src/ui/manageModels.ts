@@ -10,7 +10,7 @@ import { PRESETS, getPreset, providerDisplayName, providerHint } from '../provid
 import { describeSources } from '../providers/merge';
 import { discoverModels } from '../providers/discovery';
 import { classifyError } from '../providers/openai-compatible/errors';
-import { openChatStream } from '../providers/openai-compatible/client';
+import { testChatInference } from '../providers/openai-compatible/client';
 import { validateBaseUrl } from '../shared/http';
 
 interface ManageModel {
@@ -450,29 +450,12 @@ export class ManageModelsPanel {
     this.errors.delete(vendor);
     await this.update();
     try {
-      const handle = await openChatStream({
+      const text = await testChatInference({
         baseUrl: runtime.baseUrl,
         chatPath: runtime.preset.chatPath,
         apiKey: runtime.apiKey,
         headers: runtime.headers,
-        body: {
-          model: modelId,
-          messages: [{ role: 'user', content: 'ping' }],
-          stream: true,
-          max_tokens: 8,
-        },
-      });
-      let text = '';
-      for await (const data of handle.events) {
-        if (data === '[DONE]') break;
-        try {
-          const payload = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
-          text += payload.choices?.[0]?.delta?.content ?? '';
-        } catch {
-          // 忽略测试阶段无法解析的块
-        }
-        if (text.length > 80) break;
-      }
+      }, vendor, modelId);
       void vscode.window.showInformationMessage(
         t('测试成功：{0} 返回了内容（{1} 字）', 'Test succeeded: {0} returned content ({1} chars)', modelId, text.length)
       );

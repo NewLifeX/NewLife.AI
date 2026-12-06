@@ -7,7 +7,7 @@ import type { UsageRecorder } from '../usage/recorder';
 import { findCatalogEntry } from './catalog';
 import { resolveModel, type ResolvedModel } from './merge';
 import { OpenAICompatibleProvider } from './openai-compatible/provider';
-import { allVendors, getPreset, providerDisplayName, type ProviderPreset } from './preset';
+import { allVendors, getPreset, providerDisplayName, vscodeVendor, type ProviderPreset } from './preset';
 
 /** 服务商运行时快照 */
 export interface ProviderRuntime {
@@ -44,7 +44,7 @@ export class ProviderRegistry implements vscode.Disposable {
       const provider = new OpenAICompatibleProvider(vendor, this, this.logger, this.recorder);
       this.instances.set(vendor, provider);
       try {
-        const disposable = vscode.lm.registerLanguageModelChatProvider(vendor, provider);
+        const disposable = vscode.lm.registerLanguageModelChatProvider(vscodeVendor(vendor), provider);
         this.disposables.push(disposable, provider);
         this.logger.debug(`已注册模型服务商 ${vendor}`);
       } catch (error) {

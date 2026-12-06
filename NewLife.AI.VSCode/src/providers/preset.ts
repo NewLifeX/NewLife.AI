@@ -60,6 +60,18 @@ export const PRESETS: readonly ProviderPreset[] = [
     custom: false,
   },
   {
+    vendor: 'tencent-hunyuan',
+    displayName: '腾讯混元',
+    baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
+    requiresKey: true,
+    modelsPath: MODEL_LIST,
+    chatPath: CHAT,
+    quirks: ['reasoning-field'],
+    docsUrl: 'https://cloud.tencent.com/document/product/1729/111007',
+    description: '混元 Hy4 / Hy3 系列，兼容 OpenAI 协议',
+    custom: false,
+  },
+  {
     vendor: 'volcengine-ark',
     displayName: '火山引擎方舟',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
@@ -152,6 +164,11 @@ export function getPreset(vendor: string): ProviderPreset | undefined {
 /** 全部 vendor 标识 */
 export function allVendors(): string[] {
   return PRESETS.map((preset) => preset.vendor);
+}
+
+/** VS Code 服务商标识，配置与密钥仍使用原有 vendor */
+export function vscodeVendor(vendor: string): string {
+  return `newlife-ai-${vendor}`;
 }
 
 /** 服务商显示名：自定义位优先取用户命名 */

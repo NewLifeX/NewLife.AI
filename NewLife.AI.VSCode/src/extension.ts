@@ -4,7 +4,7 @@ import { probeFeatures } from './shared/featureProbe';
 import { resolveLanguage, setLanguage, t } from './shared/i18n';
 import { Logger, LogLevel, parseLogLevel } from './shared/logger';
 import { SecretStore } from './shared/secrets';
-import { allVendors, getPreset } from './providers/preset';
+import { allVendors, getPreset, vscodeVendor } from './providers/preset';
 import { ProviderRegistry } from './providers/registry';
 import { BudgetWatcher, budgetMessage, evaluateBudgets } from './usage/budget';
 import { UsageRecorder } from './usage/recorder';
@@ -19,7 +19,7 @@ import { UsageStatusBar } from './ui/statusBar';
 let cleanup: (() => void) | undefined;
 
 /** 扩展激活：注册服务商、界面与命令 */
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export async function activate(context: vscode.ExtensionContext): Promise<DevelopmentApi | undefined> {
   const logger = new Logger('NewLife AI Provider', LogLevel.Info);
   applySettings(logger);
   context.subscriptions.push(logger);
@@ -35,7 +35,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         'This VS Code version does not support the language model provider API (1.104+ required)'
       )
     );
-    return;
+    return undefined;
   }
 
   const config = new ConfigStore(context.globalStorageUri, logger);
@@ -51,6 +51,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const registry = new ProviderRegistry(context, config, secrets, logger, recorder);
   registry.registerAll();
   context.subscriptions.push(registry);
+  await warmLanguageModels(logger);
 
   const statusBar = new UsageStatusBar(store);
   context.subscriptions.push(statusBar);
@@ -293,6 +294,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     disposed = true;
     if (budgetTimer) clearTimeout(budgetTimer);
   };
+
+  // 仅在开发/测试宿主中暴露：端到端测试需要把真实密钥写入 SecretStorage，生产安装不返回任何接口
+  if (context.extensionMode === vscode.ExtensionMode.Production) return undefined;
+  return { setApiKey: (vendor, apiKey) => secrets.setApiKey(vendor, apiKey) };
+}
+
+/** 开发/测试宿主中可用的接口 */
+export interface DevelopmentApi {
+  setApiKey(vendor: string, apiKey: string): Promise<void>;
 }
 
 /** 扩展停用 */
@@ -314,4 +324,35 @@ function applySettings(logger: Logger): void {
   setLanguage(resolveLanguage(configuration.get<string>('language'), vscode.env.language));
   const level = parseLogLevel(configuration.get<string>('logLevel'));
   logger.setLevel(level);
+}
+
+/** 预解析全部模型，使 Copilot Agent Host 的 BYOK 桥拿到完整服务商集合 */
+async function warmLanguageModels(logger: Logger): Promise<void> {
+  const vendors = ['deepseek', ...allVendors().map(vscodeVendor)];
+  let count = 0;
+  for (const vendor of vendors) {
+    try {
+      const models = await withTimeout(Promise.resolve(vscode.lm.selectChatModels({ vendor })), 5_000);
+      count += models.length;
+    } catch (error) {
+      logger.warn(`预热模型服务商 ${vendor} 失败：${(error as Error).message}`);
+    }
+  }
+  logger.info(`模型服务商预热完成：${count} 个可选模型`);
+}
+
+function withTimeout<T>(task: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`超过 ${ms} 毫秒`)), ms);
+    task.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }

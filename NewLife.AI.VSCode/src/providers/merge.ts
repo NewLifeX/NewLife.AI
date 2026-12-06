@@ -20,6 +20,10 @@ export interface ResolvedModel {
   maxOutputTokens: number;
   capabilities: { imageInput: boolean; toolCalling: boolean };
   thinking: boolean;
+  /** 可选推理档位（不含“关闭”）；由内置目录提供 */
+  reasoningEfforts?: readonly string[];
+  /** 默认推理档位；`none` 表示默认关闭思考 */
+  defaultReasoningEffort?: string;
   pricing?: ModelPricing;
   metaSources: Record<'name' | 'maxInputTokens' | 'maxOutputTokens' | 'imageInput' | 'toolCalling' | 'pricing', MetaSource>;
   /** 缺少必要参数，需要用户确认后才能启用 */
@@ -44,8 +48,15 @@ export interface ResolveInput {
 export function resolveModel(input: ResolveInput): ResolvedModel {
   const { vendor, modelId, providerName, override, pricingOverride, discovered, catalog } = input;
 
-  const maxInputTokens = firstPositive(override?.maxInputTokens, discovered?.contextWindow, catalog?.maxInputTokens);
+  // 知识库与发现接口给的是总上下文；VS Code 显示的上下文 = maxInputTokens + maxOutputTokens
+  const contextWindow = firstPositive(discovered?.contextWindow, catalog?.contextWindow);
   const maxOutputTokens = firstPositive(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens);
+  const derivedInput = contextWindow
+    ? maxOutputTokens
+      ? Math.max(contextWindow - maxOutputTokens, 1)
+      : contextWindow
+    : undefined;
+  const maxInputTokens = firstPositive(override?.maxInputTokens, derivedInput);
 
   const imageInput = firstBoolean(override?.imageInput, discovered?.imageInput, catalog?.imageInput) ?? false;
   const toolCalling = firstBoolean(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling) ?? false;
@@ -56,7 +67,14 @@ export function resolveModel(input: ResolveInput): ResolvedModel {
 
   const metaSources: ResolvedModel['metaSources'] = {
     name: sourceOf(override?.name, catalog?.displayName, discovered?.name),
-    maxInputTokens: sourceOf(override?.maxInputTokens, discovered?.contextWindow, catalog?.maxInputTokens),
+    maxInputTokens:
+      override?.maxInputTokens !== undefined
+        ? 'user'
+        : discovered?.contextWindow !== undefined
+          ? 'provider'
+          : catalog?.contextWindow !== undefined
+            ? 'catalog'
+            : 'unknown',
     maxOutputTokens: sourceOf(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens),
     imageInput: sourceOf(override?.imageInput, discovered?.imageInput, catalog?.imageInput),
     toolCalling: sourceOf(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling),
@@ -82,6 +100,8 @@ export function resolveModel(input: ResolveInput): ResolvedModel {
     maxOutputTokens: maxOutputTokens ?? 0,
     capabilities: { imageInput, toolCalling },
     thinking,
+    reasoningEfforts: catalog?.reasoningEfforts,
+    defaultReasoningEffort: catalog?.defaultReasoningEffort,
     pricing,
     metaSources,
     needsConfiguration: (maxInputTokens ?? 0) <= 0 || (maxOutputTokens ?? 0) <= 0,
