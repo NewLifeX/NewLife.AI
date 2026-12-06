@@ -659,6 +659,22 @@ interface ResolvedModel {
 - 账本保留期限与自动清理未实现，当前只提供“清空本月”和手动导出。
 - 仓库根 `LICENSE` 已统一为 MIT，与各 `csproj` 和 README 一致。
 
+### 18.5 会话分析与闲忙计价（2026-12-07）
+
+- **会话标题来源**：读取本机 Copilot 会话库 `<globalStorage>/agent-host.db`（SQLite，只读）。
+  - 标题：`chats_v2.metadata.data.summary`；会话时间：`sessions(start_time, modified_time)`，`provider='copilotcli'`。
+  - 附加字段：`metadata.data.changes`（additions/deletions/files）、`provider_data(model.id, config.thinkingLevel, sdkSessionId)`。
+  - 通过 Node 内置 `node:sqlite` 读取；宿主不支持或库结构变化时整体降级返回空，不影响仪表盘。
+- **请求→会话归属**：
+  - 账本记录带 `sdk` 且与会话 `sdkSessionId` 匹配时精确归属；否则按请求时间落在会话 `[start, end+5min]` 且 `start` 最近归属，并发重叠标注“近似”。
+  - provider 在请求时防御式探测会话线索（官方类型未暴露 session 字段），能取到则写入账本 `sdk`；取不到退回时间窗。
+  - 新增账本字段：`win`（窗口 id）、`sdk`、`thinkLevel`、`peak`。
+- **闲忙分时段计价**（DeepSeek 官网 2026-12 核实）：
+  - 高峰 = 北京时间工作日 09:00–12:00、14:00–18:00；其余含周末/节假日为空闲，空闲价 = 高峰一半。
+  - flash 高峰 0.04/2/8、空闲 0.02/1/4；v4-pro 高峰 0.30/9/27、空闲 0.15/4.5/13.5（元/百万 token，命中/未命中/输出）。
+  - `calculateCost(usage, pricing, at)` 按请求开始时刻选价；历史价格快照不回溯重算；首版不内置法定节假日表。
+- **验证**：本机真实账本 225 条请求 100% 归属到会话，正确区分“VSCode 扩展改进与提交整理”与“皮肤功能补齐”两个会话；读到 changes 与思考档位。
+
 ---
 
 ## 19. 发布与本地验证（2026-12-06）

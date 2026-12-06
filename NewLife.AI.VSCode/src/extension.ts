@@ -69,6 +69,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
     config,
     logger,
     openManageModels: () => ManageModelsPanel.show(manageDeps),
+    globalStoragePath: context.globalStorageUri.fsPath,
     onDataChanged: () => {
       void refreshStatusBar();
       void updateBudgetState(false);

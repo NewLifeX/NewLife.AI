@@ -14,6 +14,8 @@ import { CATALOG_VERSION } from '../providers/catalog';
 import { evaluateBudgets } from '../usage/budget';
 import type { BudgetStatus } from '../usage/budget';
 import { newIssueUrl, renderHelpFooter } from './links';
+import { readCopilotSessions } from '../usage/copilotSessions';
+import { attributeRequests, type AttributionResult, type SessionGroup } from '../usage/attribution';
 
 export interface DashboardDeps {
   store: UsageStore;
@@ -21,6 +23,8 @@ export interface DashboardDeps {
   logger: Logger;
   openManageModels: () => void;
   onDataChanged?: () => void;
+  /** 扩展 globalStorage 目录，用于定位 Copilot 会话库；缺省则不启用会话标题 */
+  globalStoragePath?: string;
 }
 
 /** 仪表盘 Webview，单例 */
@@ -90,6 +94,9 @@ export class DashboardPanel {
       const dashboard = aggregateDashboard(all.records, this.range, now);
       const records = all.records.filter((record) => record.ts >= rangeStartMs(this.range, now));
       const budgets = evaluateBudgets(this.deps.config.getState().budget, dashboard.selected, now);
+      const attribution = this.deps.globalStoragePath
+        ? attributeRequests(records, readCopilotSessions(this.deps.globalStoragePath, this.deps.logger).sessions)
+        : undefined;
       const html = this.render(
         records,
         dashboard.summaries,
@@ -97,7 +104,8 @@ export class DashboardPanel {
         budgets,
         all.corruptLines.length,
         all.truncatedFiles.length,
-        now
+        now,
+        attribution
       );
       this.panel.webview.html = html;
     } catch (error) {
@@ -219,7 +227,8 @@ document.addEventListener('click', (event) => {
     budgets: BudgetStatus[],
     corruptLines: number,
     truncatedFiles: number,
-    now: Date
+    now: Date,
+    attribution?: AttributionResult
   ): string {
     const nonce = createNonce();
     const chartDays = lastDays(aggregate.byDay, now, 30);
@@ -227,6 +236,7 @@ document.addEventListener('click', (event) => {
     const chartHtml = this.renderChart(chartDays);
     const vendorHtml = this.renderGroups(aggregate.byVendor, t('按服务商', 'By provider'));
     const modelHtml = this.renderGroups(aggregate.byModel, t('按模型', 'By model'));
+    const sessionsHtml = this.renderSessions(rangeRecords, attribution, now);
     const detailHtml = this.renderDetails(rangeRecords.slice(-200).reverse());
     const budgetHtml = this.renderBudgets(budgets);
     const rangeButtons = (['today', 'week', 'month', 'all'] as const)
@@ -269,6 +279,8 @@ ${modelHtml}
   <summary>${escapeHtml(t('最近 30 天趋势', 'Last 30 days'))}</summary>
   ${chartHtml}
 </details>
+<h2>${escapeHtml(t('最近会话', 'Recent sessions'))}</h2>
+${sessionsHtml}
 <h2>${escapeHtml(t('最近请求', 'Recent requests'))}</h2>
 ${detailHtml}
 ${corruptLines || truncatedFiles ? `<p class="muted">${escapeHtml(
@@ -419,36 +431,77 @@ document.addEventListener('click', (event) => {
       .map((record) => {
         const usage = record.usage;
         const cost = record.cost === null || record.cost === undefined ? t('未知', 'unknown') : formatMoney(record.cost, record.cur);
+        const rate = hitRatePercent(usage?.cacheHit, usage?.cacheMiss);
         return `<tr>
 <td>${escapeHtml(formatTime(record.ts))}</td>
-<td>${escapeHtml(record.vendor)}</td>
 <td>${escapeHtml(record.model)}</td>
 <td class="num">${usage?.prompt ?? '-'}</td>
 <td class="num">${usage?.cacheHit ?? '-'}</td>
 <td class="num">${usage?.cacheMiss ?? '-'}</td>
+<td class="num">${rate}</td>
 <td class="num">${usage?.completion ?? '-'}</td>
-<td class="num">${usage?.reasoning ?? '-'}</td>
 <td class="num">${escapeHtml(cost)}</td>
 <td class="num">${record.ms ?? '-'}</td>
 <td class="num">${record.ttft ?? '-'}</td>
-<td>${escapeHtml(record.status)}</td>
+<td>${escapeHtml(statusLabel(record.status))}</td>
 </tr>`;
       })
       .join('');
     return `<div class="scroll"><table><thead><tr>
 <th>${escapeHtml(t('时间', 'Time'))}</th>
-<th>${escapeHtml(t('服务商', 'Provider'))}</th>
 <th>${escapeHtml(t('模型', 'Model'))}</th>
 <th class="num">${escapeHtml(t('输入', 'Input'))}</th>
 <th class="num">${escapeHtml(t('命中', 'Cached'))}</th>
 <th class="num">${escapeHtml(t('未命中', 'Uncached'))}</th>
+<th class="num">${escapeHtml(t('命中率', 'Hit rate'))}</th>
 <th class="num">${escapeHtml(t('输出', 'Output'))}</th>
-<th class="num">${escapeHtml(t('思考', 'Reasoning'))}</th>
 <th class="num">${escapeHtml(t('费用', 'Cost'))}</th>
 <th class="num">${escapeHtml(t('耗时ms', 'ms'))}</th>
 <th class="num">${escapeHtml(t('首字ms', 'TTFT ms'))}</th>
 <th>${escapeHtml(t('状态', 'Status'))}</th>
 </tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  /** 会话卡片：标题、changes、思考档位、费用、缓存命中率；无 Copilot 库时退回窗口+模型分段 */
+  private renderSessions(records: readonly UsageRecord[], attribution: AttributionResult | undefined, now: Date): string {
+    if (records.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+
+    const groups = attribution?.groups ?? fallbackGroups(records);
+    const unattributed = attribution?.unattributed ?? [];
+    const cards = groups
+      .slice(0, 30)
+      .map((group) => {
+        const reqs = group.requests;
+        const cost = sumCosts(reqs);
+        const hit = reqs.reduce((sum, r) => sum + (r.usage?.cacheHit ?? 0), 0);
+        const miss = reqs.reduce((sum, r) => sum + (r.usage?.cacheMiss ?? 0), 0);
+        const rate = hitRatePercent(hit, miss);
+        const avgMs = Math.round(reqs.reduce((s, r) => s + (r.ms ?? 0), 0) / Math.max(1, reqs.length));
+        const session = group.session;
+        const title = session?.title || t('未命名会话', 'Untitled session');
+        const window = reqs.find((r) => r.win)?.win;
+        const span = `${formatTime(reqs[0].ts)}–${formatTime(reqs[reqs.length - 1].ts)}`;
+        const changes = session && session.files
+          ? `<span class="muted">${t('变更', 'Changes')} <b style="color:var(--vscode-charts-green)">+${session.additions ?? 0}</b>/<b style="color:var(--vscode-errorForeground)">-${session.deletions ?? 0}</b> · ${session.files} ${t('文件', 'files')}</span>`
+          : '';
+        const think = session?.thinkingLevel ? `<span class="muted">${t('思考', 'Thinking')} <b>${escapeHtml(session.thinkingLevel)}</b></span>` : '';
+        const approx = group.approx ? `<span class="muted" title="${escapeHtml(t('并发会话重叠，按时间窗近似归属', 'Overlapping sessions; approximate by time window'))}">${t('（近似）', '(approx)')}</span>` : '';
+        return `<details class="card session-card">
+<summary><span class="session-title">${escapeHtml(title)}${approx}</span>
+<span class="muted">${window ? escapeHtml(window) + ' · ' : ''}${span} · ${reqs.length} ${t('请求', 'reqs')} · ${escapeHtml(formatCosts(cost))} · ${t('缓存', 'cache')} ${rate}</span></summary>
+<div class="session-meta">${changes} ${think}</div>
+${this.renderDetails(reqs.slice(-50).reverse())}
+</details>`;
+      })
+      .join('');
+
+    const fallback = attribution
+      ? ''
+      : `<p class="muted">${escapeHtml(t('未找到 Copilot 会话库，按窗口与模型分段显示。', 'Copilot session store not found; grouped by window and model.'))}</p>`;
+    const tail = unattributed.length > 0
+      ? `<p class="muted">${escapeHtml(t('{0} 条请求无法归属到会话。', '{0} requests could not be attributed to a session.', unattributed.length))}</p>`
+      : '';
+    return `${fallback}${cards}${tail}`;
   }
 
   private renderBudgets(budgets: BudgetStatus[]): string {
@@ -487,6 +540,10 @@ svg { width: 100%; height: auto; max-height: 220px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; }
 .swatch.bar { background: var(--vscode-charts-blue, #3b82f6); }
 .swatch.line { background: var(--vscode-charts-orange, #f59e0b); height: 3px; }
+details.session-card { background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); border-radius: 6px; margin: 8px 0; padding: 8px 12px; }
+details.session-card > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+details.session-card > summary .session-title { font-weight: 600; }
+.session-meta { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 2px; font-size: 0.9em; }
 `;
 
 function rangeLabel(range: 'today' | 'week' | 'month' | 'all'): string {
@@ -504,6 +561,54 @@ function rangeLabel(range: 'today' | 'week' | 'month' | 'all'): string {
 
 function displayGroupKey(key: string): string {
   return key.includes('/') ? key.replace('/', ' / ') : key;
+}
+
+/** 缓存命中率（保留一位小数）；无数据返回 - */
+function hitRatePercent(hit: number | undefined, miss: number | undefined): string {
+  const h = hit ?? 0;
+  const m = miss ?? 0;
+  if (hit === undefined && miss === undefined) return '-';
+  const total = h + m;
+  if (total <= 0) return '-';
+  return `${((h / total) * 100).toFixed(1)}%`;
+}
+
+/** 状态文案 */
+function statusLabel(status: UsageRecord['status']): string {
+  switch (status) {
+    case 'complete':
+      return t('完成', 'done');
+    case 'cancelled':
+      return t('取消', 'cancelled');
+    default:
+      return t('失败', 'error');
+  }
+}
+
+/** 多币种费用汇总 */
+function sumCosts(records: readonly UsageRecord[]): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const record of records) {
+    if (record.cost === null || record.cost === undefined || !record.cur) continue;
+    result[record.cur] = Math.round(((result[record.cur] ?? 0) + record.cost) * 1e6) / 1e6;
+  }
+  return result;
+}
+
+/** 无 Copilot 会话库时的兜底：按窗口 + 模型 + 6 分钟间隔分段 */
+function fallbackGroups(records: readonly UsageRecord[]): SessionGroup[] {
+  const gap = 6 * 60 * 1000;
+  const ordered = [...records].sort((a, b) => a.ts - b.ts);
+  const groups: SessionGroup[] = [];
+  let last: { win?: string; model: string; ts: number } | undefined;
+  for (const record of ordered) {
+    if (!last || last.win !== record.win || last.model !== record.model || record.ts - last.ts > gap) {
+      groups.push({ requests: [], approx: true });
+    }
+    groups[groups.length - 1].requests.push(record);
+    last = { win: record.win, model: record.model, ts: record.ts };
+  }
+  return groups.reverse();
 }
 
 function lastDays(byDay: DayBucket[], now: Date, count: number): DayBucket[] {
