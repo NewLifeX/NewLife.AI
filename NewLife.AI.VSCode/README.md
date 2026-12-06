@@ -222,7 +222,7 @@ pnpm run package    # 生产构建（esbuild，压缩）
 
 ```bash
 pnpm run package:vsix
-code --install-extension newlife-ai-provider-0.1.5.vsix --force
+code --install-extension newlife-ai-provider-0.2.0.vsix --force
 ```
 
 安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
@@ -231,12 +231,22 @@ code --install-extension newlife-ai-provider-0.1.5.vsix --force
 
 扩展 ID：`NewLife.newlife-ai-provider`，发布者 `NewLife`。CI 在 `.github/workflows/vscode.yml`，使用 GitHub Actions OIDC，不需要保存 PAT。
 
-| 通道 | package.json 版本 | Git 标签 | 结果 |
-| ---- | ---- | ---- | ---- |
-| 正式版 | `0.1.5` | `vscode-0.1.5` | 所有用户可见 |
-| 测试版 | `0.2.0-beta.1` | `vscode-0.2.0-beta.1` | 只有选择预发布版本的用户可见 |
+Marketplace 只接受 `major.minor.patch`（不支持 `-beta` 这类后缀），预发布与正式版必须是不同版本号。因此约定：**偶数 minor 是正式版，奇数 minor 是预发布**。
 
-Marketplace 的 Trusted Publishing 策略已创建并处于 Active：Policy name `NewLife AI Provider release`、Repository owner `NewLifeX`、Repository `NewLife.AI`、Workflow `vscode.yml`、Environment 留空。手动触发 workflow 时，CI 会按 `package.json` 的版本自动判断是否预发布。
+| 通道 | 触发方式 | 版本号 | 用户可见性 |
+| ---- | ---- | ---- | ---- |
+| 预发布（beta） | 推送到 master 自动发布 | `0.3.<运行号>`，`--pre-release` | 只有手动“切换到预发布版本”的用户 |
+| 正式版（stable） | 打标签 `vscode-x.y.z` 或手动触发并勾选 publish | `package.json` 的版本，如 `0.2.0`、`0.4.0` | 所有用户 |
+
+发正式版的步骤：
+
+1. 把 `package.json` 的 `version` 改成目标正式版号（偶数 minor，例如 `0.4.0`）。
+2. 提交并推送，然后打标签：`git tag vscode-0.4.0 && git push origin vscode-0.4.0`。
+3. CI 校验标签与版本一致、且 minor 为偶数后发布正式版并创建 GitHub Release。
+
+beta 的补丁号取 `GITHUB_RUN_NUMBER`，天然单调递增，仓库里不需要保存任何状态。因为 beta（`0.3.x`）高于同周期正式版（`0.2.x`），把 beta 内容转正式版时要把 minor 跳到下一个偶数（`0.4.0`），预发布用户才会自动切到正式版。
+
+Marketplace 的 Trusted Publishing 策略已创建并处于 Active：Policy name `NewLife AI Provider release`、Repository owner `NewLifeX`、Repository `NewLife.AI`、Workflow `vscode.yml`、Environment 留空。
 
 集成测试会读取 `DEEPSEEK_API_KEY` 环境变量，或下列位置的密钥文件（第一条非空即用）：
 

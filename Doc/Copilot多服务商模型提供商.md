@@ -661,11 +661,11 @@ interface ResolvedModel {
 
 ## 19. 发布与本地验证（2026-12-06）
 
-- 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.5`。
+- 版本策略：`0.2.0` 起按 SemVer 递增，奇数 minor 与偶数 minor 分开用于预发布和正式版。当前版本 `0.2.0`。
 - 扩展标识：Marketplace 发布者 `NewLife`，扩展 ID `NewLife.newlife-ai-provider`；`package.json` 的 `publisher` 必须与 Marketplace 一致。
 - 0.1.1 → 0.1.5 迁移：旧 ID `NewLifeX.newlife-ai-provider` 与新 ID 被 VS Code 视为两个扩展，需手动卸载旧版；同 ID 后续版本可原地升级。
 - 构建输出：esbuild 产物为 `Bin/extension.js`，`main` 指向 `./Bin/extension.js`；`.vscodeignore` 只打包该文件，不包含源码与旧 `dist`。
-- 预发布通道：版本 `x.y.z-beta.N` + 标签 `vscode-x.y.z-beta.N` 自动加 `--pre-release` 并标记 GitHub Release 为 prerelease；正式版使用 `x.y.z` + `vscode-x.y.z`，两个通道共用同一 workflow。
+- 双通道发布：Marketplace 只接受 `major.minor.patch`，不支持 `-beta` 后缀，故约定偶数 minor 为正式版、奇数 minor 为预发布。`master` 每次推送由 CI 计算 `0.<下一个奇数 minor>.<GITHUB_RUN_NUMBER>`，以 `--pre-release` 自动发布；正式版由 `vscode-x.y.z` 标签或手动触发发布，CI 校验标签与版本一致且 minor 为偶数。beta 补丁号取运行号，仓库无需保存状态。
 - 图标：`NewLife.AI.VSCode/media/leaf.png`（四叶草），`package.json` 的 `icon` 指向它。
 - 许可证：仓库根与扩展目录统一 MIT；代码与注释不写同行或参考项目名称。
 - 发布渠道：VS Code Marketplace，publisher `NewLife`；发布前需在 Marketplace 管理页核对 publisher。
@@ -679,5 +679,5 @@ interface ResolvedModel {
   3. `pnpm run test:e2e`：本地模拟服务 10 个用例，覆盖 DeepSeek 工具请求强制关闭思考。
 - 模型发布链路：正式 Copilot 会话经 BYOK 桥读取 renderer 缓存；启动预热后已用隔离实例验证 `lm.onDidChangeChatModels` 会触发，桥可据此刷新。
   1. 用 VS Code 打开 `NewLife.AI.VSCode`，`pnpm install` 后按 F5，在“扩展开发宿主”里走查管理页、模型选择器、对话、状态栏与仪表盘。
-  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.1.5.vsix --force` 安装后走查。
+  2. 或执行 `pnpm run package:vsix`，用 `code --install-extension newlife-ai-provider-0.2.0.vsix --force` 安装后走查。
 - Marketplace 上架前必须完成：图形界面人工走查、正式会话分组确认、README 隐私声明复核；Trusted Publishing 策略已就绪。
