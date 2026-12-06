@@ -42,7 +42,7 @@ async function main() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'newlife-ai-real-'));
   const userData = path.join(temp, 'user-data');
   const extensions = path.join(temp, 'extensions');
-  const storage = path.join(userData, 'User', 'globalStorage', 'newlifex.newlife-ai-provider');
+  const storage = path.join(userData, 'User', 'globalStorage', 'newlife.newlife-ai-provider');
   fs.mkdirSync(storage, { recursive: true });
   fs.mkdirSync(extensions, { recursive: true });
   fs.writeFileSync(

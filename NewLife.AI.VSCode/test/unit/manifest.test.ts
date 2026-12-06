@@ -47,7 +47,7 @@ describe('扩展清单', () => {
 
   it('不声明提案 API，入口指向打包产物', () => {
     expect(manifest.enabledApiProposals).toBeUndefined();
-    expect(manifest.main).toBe('./dist/extension.js');
+    expect(manifest.main).toBe('./Bin/extension.js');
     expect(manifest.activationEvents).toContain('onStartupFinished');
   });
 });

@@ -40,7 +40,7 @@ async function pickModel() {
 }
 
 test('扩展可激活并注册全部命令', async () => {
-  const ext = vscode.extensions.getExtension('NewLifeX.newlife-ai-provider');
+  const ext = vscode.extensions.getExtension('NewLife.newlife-ai-provider');
   assert.ok(ext, '找不到扩展');
   await ext.activate();
   assert.ok(ext.isActive);

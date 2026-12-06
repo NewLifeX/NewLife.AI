@@ -1,5 +1,5 @@
 node_modules/
-dist/
+Bin/
 out/
 *.vsix
 .vscode-test/

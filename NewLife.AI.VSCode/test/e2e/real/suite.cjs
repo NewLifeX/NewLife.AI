@@ -41,7 +41,7 @@ function readLedger() {
 }
 
 test('开发宿主暴露密钥接口并写入真实密钥', async () => {
-  const ext = vscode.extensions.getExtension('NewLifeX.newlife-ai-provider');
+  const ext = vscode.extensions.getExtension('NewLife.newlife-ai-provider');
   api = await ext.activate();
   assert.ok(api && typeof api.setApiKey === 'function', '开发模式应返回 setApiKey');
   await api.setApiKey('deepseek', key);

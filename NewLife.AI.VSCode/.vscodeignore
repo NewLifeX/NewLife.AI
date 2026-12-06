@@ -12,3 +12,7 @@ esbuild.js
 pnpm-lock.yaml
 **/*.map
 .tmp/**
+dist/**
+Bin/**
+!Bin/extension.js
+out/**
