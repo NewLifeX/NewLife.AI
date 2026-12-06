@@ -1,0 +1,478 @@
+import * as vscode from 'vscode';
+import { escapeHtml, createNonce, renderHtml, BASE_STYLE } from './html';
+import { t } from '../shared/i18n';
+import { formatCosts, formatMoney } from '../usage/cost';
+import { aggregateDashboard, rangeStartMs, type DayBucket, type GroupTotals, type PeriodSummary, type UsageAggregate, type UsageRange, type UsageRecord } from '../usage/store';
+import type { UsageStore } from '../usage/store';
+import type { ConfigStore } from '../shared/config';
+import type { Logger } from '../shared/logger';
+import { formatTime } from '../usage/csv';
+import { exportUsageCsv } from './export';
+import { promptAndSaveBudget } from './budgetUi';
+import { CATALOG_VERSION } from '../providers/catalog';
+import { evaluateBudgets } from '../usage/budget';
+import type { BudgetStatus } from '../usage/budget';
+
+export interface DashboardDeps {
+  store: UsageStore;
+  config: ConfigStore;
+  logger: Logger;
+  openManageModels: () => void;
+  onDataChanged?: () => void;
+}
+
+/** 仪表盘 Webview，单例 */
+export class DashboardPanel {
+  private static current: DashboardPanel | undefined;
+  private readonly panel: vscode.WebviewPanel;
+  private disposables: vscode.Disposable[] = [];
+  private range: UsageRange = 'month';
+
+  /** 打开或聚焦仪表盘 */
+  static show(deps: DashboardDeps): void {
+    if (DashboardPanel.current) {
+      DashboardPanel.current.panel.reveal();
+      void DashboardPanel.current.update();
+      return;
+    }
+    const panel = vscode.window.createWebviewPanel(
+      'newlife-ai-provider.dashboard',
+      t('NewLife AI 用量仪表盘', 'NewLife AI Usage Dashboard'),
+      vscode.ViewColumn.Active,
+      { enableScripts: true, retainContextWhenHidden: true }
+    );
+    DashboardPanel.current = new DashboardPanel(panel, deps);
+  }
+
+  /** 让已打开的仪表盘重新渲染 */
+  static refresh(): void {
+    const current = DashboardPanel.current;
+    if (!current || !current.panel.visible) return;
+    if (current.refreshTimer) clearTimeout(current.refreshTimer);
+    current.refreshTimer = setTimeout(() => {
+      current.refreshTimer = undefined;
+      void current.update();
+    }, 1_500);
+  }
+
+  private refreshTimer: NodeJS.Timeout | undefined;
+  private disposed = false;
+
+  private constructor(
+    panel: vscode.WebviewPanel,
+    private readonly deps: DashboardDeps
+  ) {
+    this.panel = panel;
+    const saved = deps.config.getState().dashboard?.range;
+    if (saved === 'today' || saved === 'week' || saved === 'month' || saved === 'all') this.range = saved;
+
+    this.panel.webview.html = this.loadingHtml();
+    this.panel.webview.onDidReceiveMessage(
+      (message) => void this.onMessage(message),
+      undefined,
+      this.disposables
+    );
+    this.panel.onDidChangeViewState(() => {
+      if (this.panel.visible) void this.update();
+    }, undefined, this.disposables);
+    this.panel.onDidDispose(() => this.dispose(), undefined, this.disposables);
+    void this.update();
+  }
+
+  /** 重新渲染 */
+  async update(): Promise<void> {
+    if (this.disposed) return;
+    try {
+      const all = await this.deps.store.readRange('all');
+      const now = new Date();
+      const dashboard = aggregateDashboard(all.records, this.range, now);
+      const records = all.records.filter((record) => record.ts >= rangeStartMs(this.range, now));
+      const budgets = evaluateBudgets(this.deps.config.getState().budget, dashboard.selected, now);
+      const html = this.render(
+        records,
+        dashboard.summaries,
+        dashboard.selected,
+        budgets,
+        all.corruptLines.length,
+        all.truncatedFiles.length,
+        now
+      );
+      this.panel.webview.html = html;
+    } catch (error) {
+      this.deps.logger.error(`渲染仪表盘失败：${(error as Error).message}`);
+      this.panel.webview.html = this.errorHtml((error as Error).message);
+    }
+  }
+
+  private async onMessage(message: unknown): Promise<void> {
+    if (!message || typeof message !== 'object') return;
+    const record = message as { type?: unknown; value?: unknown };
+    if (typeof record.type !== 'string') return;
+    switch (record.type) {
+      case 'refresh':
+        await this.update();
+        break;
+      case 'range': {
+        const value = record.value;
+        if (value === 'today' || value === 'week' || value === 'month' || value === 'all') {
+          this.range = value;
+          await this.deps.config.updateState({ dashboard: { range: value } });
+          await this.update();
+        }
+        break;
+      }
+      case 'export':
+        await this.exportCsv();
+        break;
+      case 'clearMonth':
+        await this.clearMonth();
+        break;
+      case 'setBudget':
+        await this.setBudget();
+        break;
+      case 'manage':
+        this.deps.openManageModels();
+        break;
+      case 'priceIssue':
+        await vscode.env.openExternal(
+          vscode.Uri.parse(
+            'https://github.com/NewLifeX/NewLife.AI/issues/new?title=' +
+              encodeURIComponent(t('计价数据异常：', 'Pricing data issue: '))
+          )
+        );
+        break;
+      default:
+        break;
+    }
+  }
+
+  private async exportCsv(): Promise<void> {
+    try {
+      const count = await exportUsageCsv(this.deps.store, this.range);
+      if (count === undefined) return;
+      void vscode.window.showInformationMessage(t('已导出 {0} 条记录', 'Exported {0} records', count));
+    } catch (error) {
+      void vscode.window.showErrorMessage(t('导出失败：{0}', 'Export failed: {0}', (error as Error).message));
+    }
+  }
+
+  private async clearMonth(): Promise<void> {
+    const month = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+    const answer = await vscode.window.showWarningMessage(
+      t(
+        '确定清空 {0} 的用量记录？其它窗口正在写入的记录可能被一并清理，操作不可撤销。',
+        'Clear usage records for {0}? Records being written by other windows may also be removed. This cannot be undone.',
+        month
+      ),
+      { modal: true },
+      t('清空', 'Clear')
+    );
+    if (answer !== t('清空', 'Clear')) return;
+    const cleared = await this.deps.store.clearMonth(month);
+    this.deps.onDataChanged?.();
+    await this.update();
+    void vscode.window.showInformationMessage(t('已清理 {0} 个记录文件', 'Cleared {0} record files', cleared));
+  }
+
+  private async setBudget(): Promise<void> {
+    if (await promptAndSaveBudget(this.deps.config)) await this.update();
+  }
+
+  private dispose(): void {
+    this.disposed = true;
+    DashboardPanel.current = undefined;
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    for (const disposable of this.disposables) disposable.dispose();
+    this.disposables = [];
+  }
+
+  private loadingHtml(): string {
+    const nonce = createNonce();
+    return renderHtml({
+      title: 'NewLife AI',
+      cspSource: this.panel.webview.cspSource,
+      nonce,
+      style: BASE_STYLE,
+      body: `<p class="muted">${escapeHtml(t('正在统计…', 'Loading…'))}</p>`,
+      script: '',
+    });
+  }
+
+  private errorHtml(message: string): string {
+    const nonce = createNonce();
+    return renderHtml({
+      title: 'NewLife AI',
+      cspSource: this.panel.webview.cspSource,
+      nonce,
+      style: BASE_STYLE,
+      body: `<p>${escapeHtml(t('无法加载用量数据：{0}', 'Failed to load usage data: {0}', message))}</p>
+<button data-action="refresh">${escapeHtml(t('重试', 'Retry'))}</button>`,
+      script: `const vscode = acquireVsCodeApi();
+document.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-action]');
+  if (target) vscode.postMessage({ type: target.dataset.action });
+});`,
+    });
+  }
+
+  private render(
+    rangeRecords: readonly UsageRecord[],
+    summary: Record<UsageRange, PeriodSummary>,
+    aggregate: UsageAggregate,
+    budgets: BudgetStatus[],
+    corruptLines: number,
+    truncatedFiles: number,
+    now: Date
+  ): string {
+    const nonce = createNonce();
+    const chartDays = lastDays(aggregate.byDay, now, 30);
+    const summaryHtml = this.renderSummary(summary);
+    const chartHtml = this.renderChart(chartDays);
+    const vendorHtml = this.renderGroups(aggregate.byVendor, t('按服务商', 'By provider'));
+    const modelHtml = this.renderGroups(aggregate.byModel, t('按模型', 'By model'));
+    const detailHtml = this.renderDetails(rangeRecords.slice(-200).reverse());
+    const budgetHtml = this.renderBudgets(budgets);
+    const rangeButtons = (['today', 'week', 'month', 'all'] as const)
+      .map(
+        (range) =>
+          `<button class="${range === this.range ? '' : 'secondary'}" data-action="range" data-value="${range}">${escapeHtml(
+            rangeLabel(range)
+          )}</button>`
+      )
+      .join(' ');
+
+    const body = `
+<h1>${escapeHtml(t('用量仪表盘', 'Usage Dashboard'))}</h1>
+<p class="muted">${escapeHtml(
+      t(
+        '请求级统计，费用为估算值。计价表版本 {0}，生成时间 {1}',
+        'Request-level stats with estimated cost. Pricing table {0}, generated {1}',
+        CATALOG_VERSION,
+        now.toLocaleString()
+      )
+    )}</p>
+<div class="toolbar">
+  <button data-action="refresh">${escapeHtml(t('刷新', 'Refresh'))}</button>
+  <button class="secondary" data-action="export">${escapeHtml(t('导出 CSV', 'Export CSV'))}</button>
+  <button class="secondary" data-action="setBudget">${escapeHtml(t('设置预算', 'Set budget'))}</button>
+  <button class="secondary" data-action="manage">${escapeHtml(t('管理模型', 'Manage models'))}</button>
+  <button class="secondary" data-action="priceIssue">${escapeHtml(t('价格问题', 'Pricing issue'))}</button>
+  <button class="secondary" data-action="clearMonth">${escapeHtml(t('清空本月', 'Clear this month'))}</button>
+</div>
+${summaryHtml}
+${budgetHtml}
+<h2>${escapeHtml(t('最近 30 天趋势', 'Last 30 days'))}</h2>
+${chartHtml}
+<div class="toolbar">${rangeButtons}</div>
+${vendorHtml}
+${modelHtml}
+<h2>${escapeHtml(t('最近请求', 'Recent requests'))}</h2>
+${detailHtml}
+${corruptLines || truncatedFiles ? `<p class="muted">${escapeHtml(
+      t('账本中跳过 {0} 行损坏数据、{1} 个不完整文件。', 'Skipped {0} corrupt lines and {1} truncated files.', corruptLines, truncatedFiles)
+    )}</p>` : ''}
+`;
+    return renderHtml({
+      title: t('NewLife AI 用量仪表盘', 'NewLife AI Usage Dashboard'),
+      cspSource: this.panel.webview.cspSource,
+      nonce,
+      style: BASE_STYLE + DASHBOARD_STYLE,
+      body,
+      script: `const vscode = acquireVsCodeApi();
+document.addEventListener('click', (event) => {
+  const target = event.target.closest('[data-action]');
+  if (!target) return;
+  const type = target.dataset.action;
+  vscode.postMessage(type === 'range' ? { type, value: target.dataset.value } : { type });
+});`,
+    });
+  }
+
+  private renderSummary(summary: Record<UsageRange, PeriodSummary>): string {
+    const items = (['today', 'week', 'month', 'all'] as const).map((key) => {
+      const totals = summary[key];
+      const cost = totals.requests === 0 ? '0' : formatCosts(totals.costs);
+      const tokens = totals.tokens;
+      const ratio = totals.cacheHitRatio;
+      return `<div class="card">
+  <div class="muted">${escapeHtml(rangeLabel(key))}</div>
+  <div class="big">${escapeHtml(cost)}</div>
+  <div>${escapeHtml(t('{0} 次请求 · {1} tokens', '{0} requests · {1} tokens', totals.requests, tokens))}</div>
+  <div class="muted">${escapeHtml(
+    t(
+      '缓存命中率 {0} · 未知费用 {1} 次',
+      'cache hit {0} · {1} unknown-cost requests',
+      ratio === undefined ? t('未知', 'unknown') : `${Math.round(ratio * 100)}%`,
+      totals.unknownCostRequests
+    )
+  )}</div>
+</div>`;
+    });
+    return `<div class="cards">${items.join('\n')}</div>`;
+  }
+
+  private renderChart(days: DayBucket[]): string {
+    if (days.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    const width = 760;
+    const height = 180;
+    const padding = { left: 40, right: 20, top: 10, bottom: 24 };
+    const chartWidth = width - padding.left - padding.right;
+    const chartHeight = height - padding.top - padding.bottom;
+    const maxTokens = Math.max(1, ...days.map((day) => day.tokens));
+    const barWidth = chartWidth / Math.max(days.length, 1);
+    const bars = days
+      .map((day, index) => {
+        const barHeight = Math.round((day.tokens / maxTokens) * chartHeight);
+        const x = padding.left + index * barWidth + Math.max(1, barWidth * 0.15);
+        const y = padding.top + chartHeight - barHeight;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, barWidth * 0.7).toFixed(1)}" height="${barHeight}" fill="var(--vscode-charts-blue, #3b82f6)" opacity="0.75"><title>${escapeHtml(
+          `${day.date}: ${day.tokens} tokens, ${day.requests} requests`
+        )}</title></rect>`;
+      })
+      .join('');
+    const points: string[] = [];
+    days.forEach((day, index) => {
+      const known = day.cacheHit + day.cacheMiss;
+      if (known === 0) return;
+      const ratio = day.cacheHit / known;
+      const x = padding.left + index * barWidth + barWidth / 2;
+      const y = padding.top + chartHeight - ratio * chartHeight;
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    });
+    const line = points.length > 1 ? `<polyline points="${points.join(' ')}" fill="none" stroke="var(--vscode-charts-orange, #f59e0b)" stroke-width="2"/>` : '';
+    const labels = days
+      .map((day, index) => ({ day, index }))
+      .filter(({ index }) => index % Math.ceil(days.length / 8) === 0)
+      .map(({ day, index }) => {
+        const x = padding.left + index * barWidth + barWidth / 2;
+        return `<text x="${x.toFixed(1)}" y="${height - 6}" font-size="10" fill="var(--vscode-descriptionForeground)">${escapeHtml(
+          day.date.slice(5)
+        )}</text>`;
+      })
+      .join('');
+    const maxLabel = `<text x="4" y="${padding.top + 8}" font-size="10" fill="var(--vscode-descriptionForeground)">${maxTokens}</text>`;
+    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('每日 token 与缓存命中率', 'Daily tokens and cache hit rate'))}">
+${maxLabel}${bars}${line}${labels}
+</svg>`;
+  }
+
+  private renderGroups(groups: GroupTotals[], title: string): string {
+    if (groups.length === 0) return `<h2>${escapeHtml(title)}</h2><p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    const rows = groups
+      .slice(0, 20)
+      .map((group) => {
+        const cost = formatCosts(group.costs);
+        return `<tr>
+<td>${escapeHtml(displayGroupKey(group.key))}</td>
+<td class="num">${group.requests}</td>
+<td class="num">${group.prompt + group.completion}</td>
+<td class="num">${escapeHtml(cost)}</td>
+<td class="num">${group.unknownCostRequests}</td>
+</tr>`;
+      })
+      .join('');
+    return `<h2>${escapeHtml(title)}</h2>
+<table><thead><tr>
+<th>${escapeHtml(t('名称', 'Name'))}</th>
+<th class="num">${escapeHtml(t('请求', 'Requests'))}</th>
+<th class="num">${escapeHtml(t('Tokens', 'Tokens'))}</th>
+<th class="num">${escapeHtml(t('费用', 'Cost'))}</th>
+<th class="num">${escapeHtml(t('未知', 'Unknown'))}</th>
+</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+
+  private renderDetails(records: readonly UsageRecord[]): string {
+    if (records.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    const rows = records
+      .map((record) => {
+        const usage = record.usage;
+        const cost = record.cost === null || record.cost === undefined ? t('未知', 'unknown') : formatMoney(record.cost, record.cur);
+        return `<tr>
+<td>${escapeHtml(formatTime(record.ts))}</td>
+<td>${escapeHtml(record.vendor)}</td>
+<td>${escapeHtml(record.model)}</td>
+<td class="num">${usage?.prompt ?? '-'}</td>
+<td class="num">${usage?.cacheHit ?? '-'}</td>
+<td class="num">${usage?.cacheMiss ?? '-'}</td>
+<td class="num">${usage?.completion ?? '-'}</td>
+<td class="num">${usage?.reasoning ?? '-'}</td>
+<td class="num">${escapeHtml(cost)}</td>
+<td class="num">${record.ms ?? '-'}</td>
+<td class="num">${record.ttft ?? '-'}</td>
+<td>${escapeHtml(record.status)}</td>
+</tr>`;
+      })
+      .join('');
+    return `<div class="scroll"><table><thead><tr>
+<th>${escapeHtml(t('时间', 'Time'))}</th>
+<th>${escapeHtml(t('服务商', 'Provider'))}</th>
+<th>${escapeHtml(t('模型', 'Model'))}</th>
+<th class="num">${escapeHtml(t('输入', 'Input'))}</th>
+<th class="num">${escapeHtml(t('命中', 'Cached'))}</th>
+<th class="num">${escapeHtml(t('未命中', 'Uncached'))}</th>
+<th class="num">${escapeHtml(t('输出', 'Output'))}</th>
+<th class="num">${escapeHtml(t('思考', 'Reasoning'))}</th>
+<th class="num">${escapeHtml(t('费用', 'Cost'))}</th>
+<th class="num">${escapeHtml(t('耗时ms', 'ms'))}</th>
+<th class="num">${escapeHtml(t('首字ms', 'TTFT ms'))}</th>
+<th>${escapeHtml(t('状态', 'Status'))}</th>
+</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  private renderBudgets(budgets: BudgetStatus[]): string {
+    if (budgets.length === 0) {
+      return `<p class="muted">${escapeHtml(t('未设置预算。', 'No budget configured.'))} <button class="secondary" data-action="setBudget">${escapeHtml(
+        t('设置预算', 'Set budget')
+      )}</button></p>`;
+    }
+    const rows = budgets
+      .map(
+        (status) => `<tr>
+<td>${escapeHtml(status.rule.period === 'day' ? t('日预算', 'Daily') : t('月预算', 'Monthly'))}</td>
+<td class="num">${escapeHtml(formatMoney(status.spent, status.rule.currency))}</td>
+<td class="num">${escapeHtml(formatMoney(status.limit, status.rule.currency))}</td>
+<td class="num">${Math.round(status.ratio * 100)}%</td>
+</tr>`
+      )
+      .join('');
+    return `<h2>${escapeHtml(t('预算', 'Budget'))}</h2><table><thead><tr>
+<th>${escapeHtml(t('周期', 'Period'))}</th><th class="num">${escapeHtml(t('已花费', 'Spent'))}</th>
+<th class="num">${escapeHtml(t('上限', 'Limit'))}</th><th class="num">${escapeHtml(t('比例', 'Ratio'))}</th>
+</tr></thead><tbody>${rows}</tbody></table>`;
+  }
+}
+
+const DASHBOARD_STYLE = `
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 14px 0; }
+.big { font-size: 1.5em; font-weight: 600; margin: 4px 0; }
+.scroll { overflow-x: auto; }
+svg { width: 100%; height: auto; max-height: 220px; }
+`;
+
+function rangeLabel(range: 'today' | 'week' | 'month' | 'all'): string {
+  switch (range) {
+    case 'today':
+      return t('今日', 'Today');
+    case 'week':
+      return t('本周', 'This week');
+    case 'month':
+      return t('本月', 'This month');
+    default:
+      return t('累计', 'All time');
+  }
+}
+
+function displayGroupKey(key: string): string {
+  return key.includes('/') ? key.replace('/', ' / ') : key;
+}
+
+function lastDays(byDay: DayBucket[], now: Date, count: number): DayBucket[] {  const map = new Map(byDay.map((day) => [day.date, day]));
+  const result: DayBucket[] = [];
+  for (let index = count - 1; index >= 0; index--) {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - index);
+    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    result.push(map.get(key) ?? { date: key, tokens: 0, cacheHit: 0, cacheMiss: 0, costs: {}, requests: 0, unknownRequests: 0 });
+  }
+  return result;
+}
