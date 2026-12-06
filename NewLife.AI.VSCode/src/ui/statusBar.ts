@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { t } from '../shared/i18n';
 import { formatMoney, primaryCurrency } from '../usage/cost';
-import { formatCompact } from '../usage/format';
+import { formatCompact, formatPercent } from '../usage/format';
 import type { UsageRecord, UsageStore } from '../usage/store';
 import { aggregateRecords } from '../usage/store';
 
@@ -52,7 +52,7 @@ export class UsageStatusBar implements vscode.Disposable {
       const tokens = aggregate.totals.prompt + aggregate.totals.completion;
       const tokenText = tokens > 0 ? formatCompact(tokens) : '-';
       const ratio = aggregate.cacheHitRatio;
-      const cacheText = ratio === undefined ? t('缓存未知', 'cache n/a') : t('缓存 {0}%', 'cache {0}%', Math.round(ratio * 100));
+      const cacheText = ratio === undefined ? t('缓存未知', 'cache n/a') : t('缓存 {0}', 'cache {0}', formatPercent(ratio));
       const costText = !this.configured
         ? t('配置模型服务商', 'Configure providers')
         : aggregate.totals.requests === 0

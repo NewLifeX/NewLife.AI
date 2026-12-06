@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatCompact, rangeWindowLabel } from '../../src/usage/format';
+import { formatCompact, formatPercent, rangeWindowLabel } from '../../src/usage/format';
 
 describe('formatCompact', () => {
   it('千位与百万位使用紧凑单位', () => {
@@ -8,6 +8,18 @@ describe('formatCompact', () => {
     expect(formatCompact(12_800)).toBe('12.8k');
     expect(formatCompact(1_048_576)).toBe('1M');
     expect(formatCompact(1_400_000)).toBe('1.4M');
+  });
+});
+
+describe('formatPercent', () => {
+  it('保留一位小数，且未命中时不会显示成 100%', () => {
+    expect(formatPercent(0.997)).toBe('99.7%');
+    expect(formatPercent(0.9993)).toBe('99.9%');
+    expect(formatPercent(0.9997)).toBe('99.9%');
+    expect(formatPercent(1)).toBe('100%');
+    expect(formatPercent(0.5)).toBe('50%');
+    expect(formatPercent(0.1234)).toBe('12.3%');
+    expect(formatPercent(0)).toBe('0%');
   });
 });
 

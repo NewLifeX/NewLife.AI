@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { t } from '../shared/i18n';
 import { formatCosts } from '../usage/cost';
+import { formatPercent } from '../usage/format';
 import { aggregateRecords, rangeStartMs, type UsageRange, type UsageStore } from '../usage/store';
 import { exportUsageCsv } from './export';
 
@@ -70,7 +71,7 @@ async function buildSummary(store: UsageStore, range: UsageRange): Promise<strin
   lines.push(`| Tokens | ${tokens} |`);
   lines.push(`| ${t('已知花费', 'Known cost')} | ${cost} |`);
   lines.push(`| ${t('未知费用请求', 'Unknown-cost requests')} | ${totals.unknownCostRequests} |`);
-  lines.push(`| ${t('缓存命中率', 'Cache hit rate')} | ${ratio === undefined ? t('未知', 'unknown') : `${Math.round(ratio * 100)}%`} |`);
+  lines.push(`| ${t('缓存命中率', 'Cache hit rate')} | ${ratio === undefined ? t('未知', 'unknown') : formatPercent(ratio)} |`);
   lines.push('');
   if (aggregate.byModel.length > 0) {
     lines.push(`| ${t('模型', 'Model')} | ${t('请求', 'Requests')} | Tokens | ${t('费用', 'Cost')} |`);

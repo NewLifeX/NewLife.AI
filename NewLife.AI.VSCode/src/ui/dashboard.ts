@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { escapeHtml, createNonce, renderHtml, BASE_STYLE } from './html';
 import { t } from '../shared/i18n';
 import { formatCosts, formatMoney } from '../usage/cost';
-import { formatCompact, rangeWindowLabel } from '../usage/format';
+import { formatCompact, formatPercent, rangeWindowLabel } from '../usage/format';
 import { aggregateDashboard, rangeStartMs, type DayBucket, type GroupTotals, type PeriodSummary, type UsageAggregate, type UsageRange, type UsageRecord } from '../usage/store';
 import type { UsageStore } from '../usage/store';
 import type { ConfigStore } from '../shared/config';
@@ -311,7 +311,7 @@ document.addEventListener('click', (event) => {
       : t(
           '缓存命中率 {0} · 未知费用 {1} 次',
           'cache hit {0} · {1} unknown-cost requests',
-          ratio === undefined ? t('未知', 'unknown') : `${Math.round(ratio * 100)}%`,
+          ratio === undefined ? t('未知', 'unknown') : formatPercent(ratio),
           totals.unknownCostRequests
         )
   )}</div>
