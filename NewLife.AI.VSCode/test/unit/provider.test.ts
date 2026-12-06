@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { OpenAICompatibleProvider } from '../../src/providers/openai-compatible/provider';
-import { LanguageModelTextPart } from '../mocks/vscode';
+import { LanguageModelTextPart, mockState } from '../mocks/vscode';
 
 const servers: http.Server[] = [];
 const bodies: Array<Record<string, unknown>> = [];
@@ -32,6 +32,7 @@ afterEach(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   bodies.length = 0;
+  mockState.configurations = {};
 });
 
 const resolved = {
@@ -60,7 +61,7 @@ const resolved = {
 
 const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
 
-async function setup() {
+async function setup(model: typeof resolved = resolved) {
   const baseUrl = await startServer();
   const registry = {
     runtime: async () => ({
@@ -72,8 +73,8 @@ async function setup() {
       allowInsecureHttp: false,
       configured: true,
     }),
-    resolveSelected: () => [resolved],
-    resolve: () => resolved,
+    resolveSelected: () => [model],
+    resolve: () => model,
   };
   const logger = { getLevel: () => 0, debug() {}, info() {}, warn() {}, error() {} };
   const recorder = {
@@ -119,6 +120,61 @@ describe('DeepSeek 推理档位映射', () => {
     );
     expect(bodies.at(-1)?.thinking).toEqual({ type: 'disabled' });
     expect(bodies.at(-1)?.reasoning_effort).toBeUndefined();
+    provider.dispose();
+  });
+});
+
+describe('DeepSeek 联网工具', () => {
+  it('开启网页搜索时声明服务端工具、强制 auto 并关闭思考', async () => {
+    mockState.configurations.deepseekWebSearch = true;
+    const { provider, info } = await setup();
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      { modelConfiguration: { reasoningEffort: 'high' } } as never,
+      { report() {} } as never,
+      token as never
+    );
+    const body = bodies.at(-1)!;
+    expect(body.tools).toEqual([{ type: 'deepseek_web_search', name: 'deepseek_web_search' }]);
+    expect(body.tool_choice).toBe('auto');
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    provider.dispose();
+  });
+
+  it('同时开启搜索与抓取时保留宿主工具，且必选工具模式被改为 auto', async () => {
+    mockState.configurations.deepseekWebSearch = true;
+    mockState.configurations.deepseekWebFetch = true;
+    const { provider, info } = await setup();
+    const tools = [{ name: 'get_weather', description: 'weather', inputSchema: { type: 'object', properties: {} } }];
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      { toolMode: 1, tools } as never,
+      { report() {} } as never,
+      token as never
+    );
+    const body = bodies.at(-1)!;
+    expect((body.tools as Array<{ type: string }>).map((tool) => tool.type)).toEqual([
+      'deepseek_web_search',
+      'deepseek_read_url',
+      'function',
+    ]);
+    expect(body.tool_choice).toBe('auto');
+    provider.dispose();
+  });
+
+  it('非 deepseek-flash 模型即使开关打开也不声明联网工具', async () => {
+    mockState.configurations.deepseekWebSearch = true;
+    const { provider, info } = await setup({ ...resolved, id: 'deepseek-reasoner' });
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      {} as never,
+      { report() {} } as never,
+      token as never
+    );
+    expect(bodies.at(-1)?.tools).toBeUndefined();
     provider.dispose();
   });
 });

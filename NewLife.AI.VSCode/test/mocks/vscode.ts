@@ -24,6 +24,7 @@ export class EventEmitter<T> {
 }
 
 export const StatusBarAlignment = { Left: 1, Right: 2 };
+export const ViewColumn = { Active: -1, Beside: -2, One: 1 };
 
 export class ThemeColor {
   constructor(readonly id: string) {}
@@ -152,6 +153,7 @@ export const window = {
   createWebviewPanel(_viewType: string, title: string) {
     const panel = {
       title,
+      visible: true,
       webview: {
         html: '',
         cspSource: 'vscode-resource:',
@@ -161,6 +163,9 @@ export const window = {
         postMessage: async () => true,
       },
       onDidDispose() {
+        return { dispose() {} };
+      },
+      onDidChangeViewState() {
         return { dispose() {} };
       },
       reveal() {

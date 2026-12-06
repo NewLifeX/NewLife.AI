@@ -128,6 +128,25 @@ describe.skipIf(!enabled)('DeepSeek 官方集成', () => {
   );
 
   it(
+    '联网工具声明后由服务端搜索并返回正文',
+    async () => {
+      const result = await runChat({
+        model: MODEL,
+        messages: [{ role: 'user', content: '用一句话说明当前有什么值得关注的科技新闻，并给出引用。' }],
+        tools: [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }],
+        tool_choice: 'auto',
+        stream: true,
+        stream_options: { include_usage: true },
+        thinking: { type: 'disabled' },
+        max_tokens: 256,
+      });
+      expect(result.text.trim().length).toBeGreaterThan(0);
+      expect(result.usage?.prompt).toBeGreaterThan(0);
+    },
+    120_000
+  );
+
+  it(
     '工具调用参数可被完整解析',
     async () => {
       const result = await runChat({
