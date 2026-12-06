@@ -2,7 +2,8 @@ name: publish
 
 on:
   push:
-    tags: [ v* ]
+    # 只匹配 v1.2.3 这类版本标签；vscode-1.0.0 由 vscode.yml 负责，避免重复触发 NuGet 发布
+    tags: [ 'v[0-9]*' ]
   workflow_dispatch:
 
 # 必须同时声明：缺 packages: write 会让 GitHub Packages 推送 403，缺 contents: write 无法创建 Release

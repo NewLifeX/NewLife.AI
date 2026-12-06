@@ -1,0 +1,119 @@
+name: vscode
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'NewLife.AI.VSCode/**'
+      - '.github/workflows/vscode.yml'
+    tags:
+      - 'vscode-[0-9]*'
+  pull_request:
+    paths:
+      - 'NewLife.AI.VSCode/**'
+      - '.github/workflows/vscode.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布到 VS Code Marketplace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: NewLife.AI.VSCode
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.17.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: NewLife.AI.VSCode/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm run check
+
+      - name: Test
+        run: pnpm test
+        env:
+          NEWLIFE_AI_INTEGRATION: '0'
+
+      - name: Build
+        run: pnpm run package
+
+      - name: Package VSIX
+        run: npx --yes @vscode/vsce@4 package --no-dependencies --out out/newlife-ai-provider.vsix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: NewLife.AI.VSCode/out/*.vsix
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vscode-') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+          path: NewLife.AI.VSCode/out
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/vscode-')
+        shell: bash
+        working-directory: NewLife.AI.VSCode
+        run: |
+          TAG="${GITHUB_REF_NAME#vscode-}"
+          VER="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$VER" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $VER"
+            exit 1
+          fi
+
+      - name: Publish to Marketplace
+        shell: bash
+        working-directory: NewLife.AI.VSCode
+        run: |
+          EXTRA=()
+          if [[ "${GITHUB_REF}" == refs/tags/vscode-* && "${GITHUB_REF_NAME#vscode-}" == *-* ]]; then
+            EXTRA+=(--pre-release)
+          fi
+          npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc "${EXTRA[@]}"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/vscode-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" NewLife.AI.VSCode/out/newlife-ai-provider.vsix \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi
