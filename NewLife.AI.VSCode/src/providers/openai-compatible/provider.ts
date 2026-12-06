@@ -110,11 +110,18 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       body.tools = useTools;
       body.tool_choice = options.toolMode === vscode.LanguageModelChatToolMode.Required ? 'required' : 'auto';
     }
+    const webTools = this.applyDeepSeekWebTools(body, resolved.id);
+    if (webTools.length > 0 && options.toolMode === vscode.LanguageModelChatToolMode.Required) {
+      this.logger.info(
+        t('DeepSeek 联网工具要求 tool_choice=auto，已忽略本次必选工具模式', 'DeepSeek web tools require tool_choice=auto; required mode ignored')
+      );
+    }
     if (runtime.includeUsage && !this.usageOptionDisabled.has(this.vendor)) {
       body.stream_options = { include_usage: true };
     }
-    configureThinking(body, this.vendor, resolved.id, readReasoningEffort(options), !!useTools);
-    if (this.vendor === 'deepseek' && useTools) {
+    const toolsPresent = !!useTools || webTools.length > 0;
+    configureThinking(body, this.vendor, resolved.id, readReasoningEffort(options), toolsPresent);
+    if (this.vendor === 'deepseek' && (useTools || webTools.length > 0)) {
       const effort = readReasoningEffort(options);
       if (effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
         this.reasoningToolWarned.add(this.vendor);
@@ -130,6 +137,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       this.logger.debug(`请求 ${this.vendor}/${resolved.id}`, {
         messages: body.messages,
         tools: useTools?.map((tool) => tool.function.name),
+        webTools,
       });
     } else {
       this.logger.info(
@@ -139,7 +147,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
           this.vendor,
           resolved.id,
           (body.messages as unknown[]).length,
-          useTools?.length ?? 0
+          (useTools?.length ?? 0) + webTools.length
         )
       );
     }
@@ -295,6 +303,33 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     return lines.join('\n');
   }
 
+  /**
+   * DeepSeek 服务端联网工具：仅 deepseek-flash 支持。
+   * 声明后必须 tool_choice=auto 并去掉采样类参数，否则官方接口会拒绝请求。
+   * 返回已声明的工具名，供日志与“是否存在工具”判断。
+   */
+  private applyDeepSeekWebTools(body: Record<string, unknown>, modelId: string): string[] {
+    if (this.vendor !== 'deepseek' || !/deepseek-flash/i.test(modelId)) return [];
+    const config = vscode.workspace.getConfiguration('newlife-ai-provider');
+    const names: string[] = [];
+    if (config.get<boolean>('deepseekWebSearch', false)) names.push('deepseek_web_search');
+    if (config.get<boolean>('deepseekWebFetch', false)) names.push('deepseek_read_url');
+    if (names.length === 0) return [];
+
+    const existing = Array.isArray(body.tools) ? (body.tools as unknown[]) : [];
+    const kept = existing.filter((item) => {
+      const type = (item as { type?: unknown } | null)?.type;
+      return typeof type !== 'string' || !WEB_TOOL_TYPES.has(type);
+    });
+    body.tools = [...names.map((name) => ({ type: name, name })), ...kept];
+    body.tool_choice = 'auto';
+    for (const key of ['temperature', 'top_p', 'presence_penalty', 'frequency_penalty', 'stop', 'seed', 'n', 'parallel_tool_calls']) {
+      delete body[key];
+    }
+    this.logger.info(t('DeepSeek 联网工具已声明：{0}', 'DeepSeek web tools declared: {0}', names.join(', ')));
+    return names;
+  }
+
   /** 429 且未收到任何输出时按 Retry-After 有限重试一次；stream_options 不被支持时自动降级 */
   private async openWithRetry(
     baseUrl: string,
@@ -442,6 +477,9 @@ function reasoningConfiguration(model: ResolvedModel): unknown {
     },
   };
 }
+
+/** DeepSeek 服务端联网工具的类型名，用于去重 */
+const WEB_TOOL_TYPES = new Set(['deepseek_web_search', 'deepseek_read_url']);
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {

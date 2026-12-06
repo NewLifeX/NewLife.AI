@@ -2,7 +2,7 @@
   "name": "newlife-ai-provider",
   "displayName": "NewLife AI Provider",
   "description": "新生命AI多模型：在 VS Code Chat 中接入多家 OpenAI 兼容模型服务商，并查看请求级用量与成本。",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "NewLifeX",
   "license": "MIT",
   "icon": "media/leaf.png",
@@ -182,6 +182,16 @@
           "type": "boolean",
           "default": false,
           "description": "实验性：向模型选择器附带价格提示（使用非公开字段）。VS Code 升级后可能失效，不影响对话。"
+        },
+        "newlife-ai-provider.deepseekWebSearch": {
+          "type": "boolean",
+          "default": false,
+          "description": "DeepSeek 联网搜索（仅 deepseek-flash）：由 DeepSeek 服务端搜索网页并在回答中给出引用。会关闭思考，额外计费按官方规则。"
+        },
+        "newlife-ai-provider.deepseekWebFetch": {
+          "type": "boolean",
+          "default": false,
+          "description": "DeepSeek 网页抓取（仅 deepseek-flash）：模型可读取回答中引用的网页正文。与联网搜索可分别开启。"
         }
       }
     }
