@@ -1,277 +1,262 @@
 # NewLife AI Provider
 
-> 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、NewLife AI 网关和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
+[简体中文](README.zh-CN.md) | **English**
 
-扩展 ID：`NewLife.newlife-ai-provider`。
+> Multi-provider AI for VS Code Chat: bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a NewLife AI Gateway and 3 custom OpenAI-compatible endpoints into VS Code Chat, and review request-level usage and estimated cost on your machine.
 
-> 从 0.1.1 升级：旧版发布者是 `NewLifeX`，扩展 ID 为 `NewLifeX.newlife-ai-provider`；0.1.5 起改为 `NewLife.newlife-ai-provider`。VS Code 会把两者当成不同扩展，请先卸载旧版再安装新版。后续同一 ID 的版本会原地升级，不会再次并排出现。
+Extension ID: `NewLife.newlife-ai-provider`.
 
-## 快速开始
+> Upgrading from 0.1.1: the old publisher was `NewLifeX` (`NewLifeX.newlife-ai-provider`); since 0.1.5 it is `NewLife.newlife-ai-provider`. VS Code treats them as two extensions — uninstall the old one first. Later versions under the same ID upgrade in place.
 
-1. 安装扩展（VSIX 或 Marketplace）。
-2. 打开命令面板（`Ctrl+Shift+P`），执行 **NewLife AI: 管理模型服务商**。
-3. 左侧选服务商 → 填写 API Key → 点 **保存并拉取** → 在模型列表里勾选需要的模型。
-4. 打开 Copilot Chat，在模型选择器中选择刚勾选的模型，例如 “DeepSeek V4 Pro（DeepSeek 官方）”。
+## Screenshots
 
-要求：桌面版 VS Code 1.104 及以上；使用 Copilot Chat 的 BYOK（自带密钥）能力。远程 SSH、容器与浏览器版不在首版承诺范围内。
+![Usage dashboard](media/dashboard.en.png)
 
-## 主要功能
+![Model provider management](media/manage-models.en.png)
+
+## Quick start
+
+1. Install the extension (VSIX or Marketplace).
+2. Open the command palette (`Ctrl+Shift+P`) and run **NewLife AI: Manage Model Providers**.
+3. Pick a provider on the left, enter the API key, click **Save & fetch**, then tick the models you need.
+4. Open Copilot Chat and pick a model from the picker, e.g. "DeepSeek V4 Pro (DeepSeek Official)".
+
+Requirements: desktop VS Code 1.104+; uses Copilot Chat BYOK (bring your own key). Remote SSH, containers and the browser build are out of scope for this version.
+
+## Features
 
 <details>
-<summary><b>多服务商接入</b>（6 项）</summary>
+<summary><b>Multi-provider</b> (6)</summary>
 
-| 功能点 | 一句话特点 |
-| ------ | ---------- |
-| 八个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用（含 NewLife.ChatAI 自建网关） |
-| 三个自定义端点 | 任意兼容端点，可改显示名与 Base URL |
-| 服务商内模型分组 | 选择器里直接看出模型来自哪家 |
-| 服务商热更新 | 改配置或换密钥后无需重启 VS Code |
-| DeepSeek 联网工具 | 设置里勾选后由 DeepSeek 服务端搜索网页、读取引用页面 |
-| 一键恢复默认 | 清空配置与密钥，回到出厂状态 |
+| Feature | In one line |
+| ------- | ----------- |
+| Eight built-in providers | One OpenAI-compatible protocol; configure a key once (includes the NewLife.ChatAI gateway) |
+| Three custom endpoints | Any compatible endpoint with editable name and base URL |
+| Grouped by provider | The picker shows which provider a model comes from |
+| Hot reload | Change config or key without restarting VS Code |
+| DeepSeek web tools | Optional server-side web search and URL reading for DeepSeek |
+| One-click reset | Clear config and keys back to factory defaults |
 
 </details>
 
 <details>
-<summary><b>模型发现与元数据</b>（6 项）</summary>
+<summary><b>Discovery & metadata</b> (6)</summary>
 
-| 功能点 | 一句话特点 |
-| ------ | ---------- |
-| 自动拉取模型列表 | `GET /models`，支持 OpenAI / 裸数组 / Ollama 三种形状 |
-| 勾选即生效 | 勾上就出现在 Copilot 模型选择器 |
-| 三源元数据合并 | 用户覆盖 > 服务商返回 > 内置目录 > 未知 |
-| 未知不猜测 | 上下文或输出上限未知时标记待补全，补全后才启用 |
-| 参数与价格覆盖 | 每个模型可单独改显示名、上下文、输出、能力与价格 |
-| DeepSeek 推理档位 | 关闭 / 低 / 高 / 最高，普通对话生效 |
-
-</details>
-
-<details>
-<summary><b>用量与成本</b>（5 项）</summary>
-
-| 功能点 | 一句话特点 |
-| ------ | ---------- |
-| 请求级账本 | 每次上游请求一行 JSONL，按月、按窗口分文件 |
-| 真实用量优先 | 服务商返回多少就记多少，缺失显示未知而不是 0 |
-| 缓存计价 | 命中 / 未命中 / 输出分别计价，支持 DeepSeek 缓存字段 |
-| 多币种分开汇总 | 不会把 CNY 和 USD 加在一起 |
-| 预算提醒 | 日 / 月预算到 80% 和 100% 各提醒一次，不拦截请求 |
+| Feature | In one line |
+| ------- | ----------- |
+| Auto model discovery | `GET /models`; supports OpenAI, bare-array and Ollama shapes |
+| Tick to enable | Ticked models appear in the Copilot model picker |
+| Three-source merge | User override > provider response > built-in catalog > unknown |
+| No guessing | Models with unknown context/output are flagged "needs params" until filled in |
+| Param & price override | Edit display name, context, output, capabilities and price per model |
+| DeepSeek reasoning levels | Off / low / high / max, applied to normal chat |
 
 </details>
 
 <details>
-<summary><b>界面</b>（5 项）</summary>
+<summary><b>Usage & cost</b> (5)</summary>
 
-| 功能点 | 一句话特点 |
-| ------ | ---------- |
-| 状态栏摘要 | 今日花费、token、缓存命中率，请求结束闪本次用量 |
-| 用量仪表盘 | 汇总卡片、30 天趋势图、按服务商 / 模型分组、请求明细 |
-| `@usage` 对话查询 | 在 Chat 里输入 `@usage /today` 直接看账本 |
-| CSV 导出 | UTF-8 BOM，Excel 打开不乱码，并防护公式注入 |
-| 反馈与官网入口 | 仪表盘和模型管理页底部可跳 GitHub 新建 issue、访问新生命团队官网；`@usage` 回答的反馈按钮同样打开预填 issue |
+| Feature | In one line |
+| ------- | ----------- |
+| Request-level ledger | One JSONL row per upstream request, split by month and window |
+| Real usage first | Record what the provider returns; show *unknown* instead of 0 |
+| Cache pricing | Hit / miss / output priced separately; supports DeepSeek cache fields |
+| Per-currency totals | CNY and USD are never summed together |
+| Budget alerts | Daily/monthly budgets warn at 80% and 100% without blocking requests |
 
 </details>
 
 <details>
-<summary><b>可靠性</b>（6 项）</summary>
+<summary><b>UI</b> (5)</summary>
 
-| 功能点 | 一句话特点 |
-| ------ | ---------- |
-| SSE 严格解析 | 分片、CRLF、多行 data、心跳、`[DONE]` 都有测试覆盖 |
-| 工具调用校验 | 参数不是合法 JSON 时中止请求，不静默替换成 `{}` |
-| 错误分类 | 401/403/429/5xx/超时分别给出可读说明 |
-| 有限重试 | 只在 429 且未产生输出时按 Retry-After 重试一次 |
-| 主动超时 | 连接 30 秒、空闲 60 秒中断并说明原因 |
-| 特性降级 | 非公开能力全部运行时探测，失效不影响基础对话 |
+| Feature | In one line |
+| ------- | ----------- |
+| Status bar summary | Today's cost, tokens and cache hit rate; flashes the latest request |
+| Usage dashboard | Summary cards, 30-day trend, per-provider / per-model groups, session cards, request detail |
+| `@usage` in chat | Type `@usage /today` in Chat to read the ledger |
+| CSV export | UTF-8 BOM so Excel opens it cleanly, with formula-injection protection |
+| Feedback & website | Footer links to GitHub new-issue and newlifex.com; the `@usage` feedback button opens a prefilled issue |
 
 </details>
 
-## 支持的端点
+<details>
+<summary><b>Reliability</b> (6)</summary>
 
-| 服务商 | 默认 Base URL | 备注 |
-| ------ | ------------- | ---- |
-| DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价；推理档位可选 |
-| 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 托管 Qwen、DeepSeek、GLM、Kimi 等 |
-| 腾讯混元 | `https://api.hunyuan.cloud.tencent.com/v1` | 混元 Hy4 / Hy3 系列 |
-| 火山引擎方舟 | `https://ark.cn-beijing.volces.com/api/v3` | 部分模型使用 `ep-` 开头的接入点 ID |
-| 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
-| 月之暗面 | `https://api.moonshot.cn/v1` | Kimi 系列 |
-| 智谱 | `https://open.bigmodel.cn/api/paas/v4` | GLM 系列 |
-| NewLife AI 网关 | `http://localhost:5080` | NewLife.ChatAI 自建网关，OpenAI 兼容；AppKey 可选；模型列表带上下文与视觉/工具能力 |
-| 自定义 1/2/3 | 留空，由用户填写 | 任意 OpenAI 兼容端点，密钥可留空（本机服务） |
+| Feature | In one line |
+| ------- | ----------- |
+| Strict SSE parsing | Chunking, CRLF, multi-line data, heartbeat and `[DONE]` all covered by tests |
+| Tool-call validation | Aborts the request when tool args are not valid JSON, never silently replaces with `{}` |
+| Error classification | Readable messages for 401/403/429/5xx/timeout |
+| Bounded retry | Retries once on 429 only, honoring Retry-After, and only before any output |
+| Active timeouts | 30s connect, 60s idle, with a clear reason |
+| Feature degradation | Non-public capabilities are probed at runtime; failure never breaks basic chat |
 
-预置不等于已验证支持：Base URL、鉴权、发现和计价以服务商实际返回为准；未收录的模型会按“未知”处理。
+</details>
 
-选择器里显示的上下文按“输入上限 + 输出上限”计算。DeepSeek Flash、V4 Pro 等按总上下文 1,048,576 注册，因此显示 **1M**，不是 1.4M。
+## Supported endpoints
 
-## 使用说明
+| Provider | Default base URL | Notes |
+| -------- | ---------------- | ----- |
+| DeepSeek Official | `https://api.deepseek.com` | Cache-hit pricing; selectable reasoning levels |
+| Alibaba Cloud Bailian | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Hosts Qwen, DeepSeek, GLM, Kimi, etc. |
+| Tencent Hunyuan | `https://api.hunyuan.cloud.tencent.com/v1` | Hunyuan Hy4 / Hy3 series |
+| Volcengine Ark | `https://ark.cn-beijing.volces.com/api/v3` | Some models use `ep-` endpoint IDs |
+| SiliconFlow | `https://api.siliconflow.cn/v1` | Aggregates many open models |
+| Moonshot | `https://api.moonshot.cn/v1` | Kimi series |
+| Zhipu | `https://open.bigmodel.cn/api/paas/v4` | GLM series |
+| NewLife AI Gateway | `http://localhost:5080` | Self-hosted NewLife.ChatAI gateway, OpenAI-compatible; AppKey optional; model list carries context and vision/tool capabilities |
+| Custom 1/2/3 | empty, filled by user | Any OpenAI-compatible endpoint; key optional for local services |
 
-### 管理模型服务商
+Presets are not a support guarantee: base URL, auth, discovery and pricing follow what the provider actually returns; unlisted models are treated as unknown.
 
-- 左侧是服务商列表：实心圆表示已配置，右侧数字是已勾选模型数。
-- **保存并拉取**：保存 Base URL、密钥、显示名，并立即请求模型列表。
-- **重新拉取**：只刷新模型列表；失败时保留已勾选模型并显示原因。
-- **测试推理**：真实调用一次模型，可能产生费用，执行前会二次确认。
-- **删除密钥**：只清空 SecretStorage 中的密钥；**恢复默认**会清空该服务商全部配置。
-- 勾选立即持久化，不需要“应用”按钮；搜索框只过滤当前列表。
-- 手动添加模型：填入模型 id 后回车；火山引擎的 `ep-xxx` 也走这里。
-- 模型缺少上下文或输出上限时会显示“参数待补全”，在“参数与价格覆盖”里补全后才会注册到选择器。
+The picker's context length is "max input + max output". DeepSeek Flash, V4 Pro and others register at 1,048,576 total context, so they show **1M**, not 1.4M.
 
-### 参数与价格覆盖
+## Usage
 
-每个模型可覆盖：显示名、上下文、输出上限、图片输入、工具调用、价格币种与三个单价。价格单位是“元/百万 token”，仅在需要修正内置表时填写。覆盖保存在 `globalStorage/state.json`，不会写进 `settings.json`。
+### Manage model providers
 
-### 推理强度
+- The left list shows providers: a solid dot means configured; the number is how many models are ticked.
+- **Save & fetch**: saves base URL, key and display name, then fetches the model list immediately.
+- **Refetch**: refreshes only the model list; on failure it keeps your ticked models and shows why.
+- **Test inference**: makes one real call that may incur cost, with a confirmation first.
+- **Delete key**: clears only the SecretStorage key; **Restore defaults** clears everything for that provider.
+- Ticking persists immediately; there is no "Apply" button. The search box filters the current list only.
+- Add a model manually: type the model id and press Enter; Volcengine `ep-xxx` also goes here.
+- Models missing context/output show "needs params" and are registered only after you fill them in under "Metadata and price override".
 
-DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求（含下面开启的联网工具）会强制关闭思考（DeepSeek 要求回传历史 `reasoning_content`，VS Code 不提供）。
+### Metadata and price override
 
-### DeepSeek 联网搜索与抓取
+Per model you can override display name, context, max output, image input, tool calling, currency and three unit prices. Price is "per million tokens", only when you need to correct the built-in table. Overrides live in `globalStorage/state.json`, not `settings.json`.
 
-DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSeek 执行，扩展只负责声明：
+### Reasoning effort
 
-| 设置 | 工具 | 作用 |
-| ---- | ---- | ---- |
-| `newlife-ai-provider.deepseekWebSearch` | `deepseek_web_search` | 联网搜索并在回答中给出引用 |
-| `newlife-ai-provider.deepseekWebFetch` | `deepseek_read_url` | 读取回答中引用的网页正文 |
+DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick reasoning effort in the model config: off, low, high, max. Normal chat requests use the chosen level; tool requests (including the web tools below) force thinking off (DeepSeek requires replaying historical `reasoning_content`, which VS Code does not provide).
 
-两个开关默认关闭，可单独或同时打开。开启后扩展会让该请求使用 `tool_choice=auto` 并去掉采样类参数（DeepSeek 官方要求），同时关闭思考。搜索与抓取按 DeepSeek 官方规则计费；只有 `deepseek-flash` 生效，其它模型即使开关打开也不会声明工具。
+### DeepSeek web search & fetch
 
-### 状态栏、仪表盘与 `@usage`
+`deepseek-flash` offers two **server-side** tools executed by DeepSeek; the extension only declares them:
 
-- 状态栏显示今日花费、今日 token、今日缓存命中率，每分钟自动刷新；点击打开仪表盘。
-- 仪表盘包含今日/本周/本月/累计汇总（标注真实日期范围）、按服务商/模型分组、最近 30 天趋势（可折叠，含刻度与首尾日期）、最近会话卡片和最近请求明细。
-- **最近会话**：读取本机 Copilot 的会话库（`agent-host.db`，只读），显示真实会话标题、代码变更统计（+/-/文件数）与思考档位。请求按“会话时间窗 + 会话 id（能取到时精确匹配）”归属到会话，并发重叠时标注“近似”。读不到 Copilot 库时自动退回“窗口 + 模型 + 时间窗”分段，不影响使用。
-- 最近请求明细含模型、输入/输出、缓存命中/未命中、**缓存命中率（一位小数）**、费用、耗时与 TTFT。
-- 对话里输入 `@usage /today` 看今日汇总，`@usage /export` 导出 CSV，`@usage /help` 看帮助。
+| Setting | Tool | Purpose |
+| ------- | ---- | ------- |
+| `newlife-ai-provider.deepseekWebSearch` | `deepseek_web_search` | Web search with citations in the answer |
+| `newlife-ai-provider.deepseekWebFetch` | `deepseek_read_url` | Reads the body of cited pages |
 
-### 预算
+Both default off and can be enabled alone or together. When on, the request uses `tool_choice=auto` and drops sampling params (DeepSeek's requirement) and turns thinking off. Search and fetch are billed by DeepSeek's rules; only `deepseek-flash` is affected.
 
-日预算与月预算各可设多条，需指定币种。达到 80% 和 100% 时各提醒一次，**不会拦截请求**。币种不一致的规则不参与判断。
+### Status bar, dashboard and `@usage`
 
-### 命令
+- The status bar shows today's cost, today's tokens and today's cache hit rate, refreshing every minute; click to open the dashboard.
+- The dashboard has today/week/month/all summaries (with real date ranges), per-provider/model groups, a 30-day trend, **recent sessions** and **recent requests**.
+- **Recent sessions** read the local Copilot session store (`agent-host.db`, read-only) to show real session titles, code changes (+/-/files) and thinking level. Requests are attributed by session id when available, otherwise by time window (overlaps are labeled "approx"). If the store is unavailable it falls back to window+model segments, without breaking the dashboard.
+- Recent requests include model, input/output, cache hit/miss, **cache hit rate (one decimal)**, cost, latency and TTFT.
+- In chat, `@usage /today` shows today's summary, `@usage /export` exports CSV, `@usage /help` shows help.
 
-| 命令 | 说明 |
-| ---- | ---- |
-| `NewLife AI: 管理模型服务商` | 打开管理页面 |
-| `NewLife AI: 打开用量仪表盘` | 打开仪表盘 |
-| `NewLife AI: 显示服务商状态` | 快速查看各服务商配置状态 |
-| `NewLife AI: 导出用量 CSV` | 导出全部记录 |
-| `NewLife AI: 清空本月用量记录` | 二次确认后清空本月账本 |
-| `NewLife AI: 设置用量预算` | 设置日/月预算 |
-| `NewLife AI: 设置服务商请求头` | 为服务商设置自定义请求头（只存 SecretStorage） |
+### Budget
 
-### 设置
+Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% and **never block requests**. Rules with a different currency are ignored.
 
-| 设置 | 默认值 | 说明 |
-| ---- | ------ | ---- |
-| `newlife-ai-provider.showStatusBar` | `true` | 是否显示状态栏摘要 |
-| `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`；`debug` 会记录请求快照，可能含提示词 |
-| `newlife-ai-provider.language` | `auto` | `auto` 跟随 VS Code 显示语言，也可固定 `zh-cn` / `en` |
-| `newlife-ai-provider.allowInsecureHttp` | `false` | 是否允许非本机的明文 HTTP 端点；本机地址始终允许 |
-| `newlife-ai-provider.experimentalPriceHints` | `false` | 实验性：向模型选择器附带价格提示（非公开字段） |
-| `newlife-ai-provider.deepseekWebSearch` | `false` | DeepSeek 联网搜索（仅 `deepseek-flash`，服务端执行，按官方规则计费） |
-| `newlife-ai-provider.deepseekWebFetch` | `false` | DeepSeek 网页抓取（仅 `deepseek-flash`，读取引用页面正文） |
+### Commands
 
-## 隐私与安全
+| Command | Description |
+| ------- | ----------- |
+| `NewLife AI: Manage Model Providers` | Open the management page |
+| `NewLife AI: Open Usage Dashboard` | Open the dashboard |
+| `NewLife AI: Show Provider Status` | Quick view of each provider's status |
+| `NewLife AI: Export Usage CSV` | Export all records |
+| `NewLife AI: Clear This Month` | Clear the current month's ledger after confirmation |
+| `NewLife AI: Set Usage Budget` | Set daily/monthly budgets |
+| `NewLife AI: Set Provider Headers` | Set custom request headers (stored in SecretStorage only) |
 
-- 提示词与代码上下文**只发送到你自己配置的服务商**；扩展不做中转、不上报、不内置任何 API Key。
-- 密钥只保存在 VS Code `SecretStorage`，不写入 `settings.json`、日志或导出文件；日志统一脱敏。
-- 默认不落盘任何请求内容；只有把日志级别调到 `debug` 才会记录请求快照（设置项已明确提示风险）。
-- 默认只允许 HTTPS；本机 `localhost`/`127.0.0.1` 可用 HTTP；其它明文地址需要显式开启 `allowInsecureHttp`。
-- CSV 导出不含提示词内容，并对以 `=`、`+`、`-`、`@` 开头的文本做公式注入防护。
-- **English:** This extension sends your prompts and code context directly to the third-party API endpoints you configure. It does not proxy, relay, or report any data anywhere else. API keys are stored only in VS Code SecretStorage.
+### Settings
 
-## 计价说明
+| Setting | Default | Description |
+| ------- | ------- | ----------- |
+| `newlife-ai-provider.showStatusBar` | `true` | Show the status-bar summary |
+| `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`; `debug` logs request snapshots that may include prompts |
+| `newlife-ai-provider.language` | `auto` | `auto` follows VS Code; or fix `zh-cn` / `en` |
+| `newlife-ai-provider.allowInsecureHttp` | `false` | Allow plain HTTP to non-local endpoints; localhost is always allowed |
+| `newlife-ai-provider.experimentalPriceHints` | `false` | Experimental: attach price hints to the model picker (non-public field) |
+| `newlife-ai-provider.deepseekWebSearch` | `false` | DeepSeek web search (only `deepseek-flash`, server-side) |
+| `newlife-ai-provider.deepseekWebFetch` | `false` | DeepSeek web fetch (only `deepseek-flash`, reads cited pages) |
 
-- 费用是**估算值**，不是服务商账单。内置价格单位：人民币元 / 每百万 token，计价表版本显示在仪表盘上。
-- 公式：`cacheHit × 命中价 + cacheMiss × 未命中价 + completion × 输出价`。
-- **DeepSeek 闲忙分时段计价**：北京时间工作日（周一至周五，不含法定节假日）09:00–12:00、14:00–18:00 为高峰，其余时段含周末/节假日全天为空闲，空闲价为高峰价的一半。扩展在新记录落账时按**请求发生的时刻**判断并选用对应价格；历史记录的价格快照不回溯重算。
-- 缓存明细缺失时默认按未命中价估算并标注 `estimated`；价格或用量缺失时显示未知，不伪装成 0。
-- 不同币种分开汇总；不做自动汇率折算。
-- 价格可通过“参数与价格覆盖”或 `globalStorage/state.json` 的 `pricingOverrides` 修正。
+## Privacy & security
 
-## 已知限制
+- Prompts and code context are sent **only to the providers you configure**; the extension does not proxy, relay or report anywhere and ships no keys.
+- Keys live only in VS Code `SecretStorage`, never in `settings.json`, logs or exports; logs are redacted.
+- No request content is written to disk by default; only `debug` logs request snapshots (the setting warns about this).
+- HTTPS only by default; local `localhost`/`127.0.0.1` may use HTTP; other plaintext endpoints require `allowInsecureHttp`.
+- CSV export contains no prompts and guards against spreadsheet formula injection.
 
-- **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；**工具请求会强制关闭思考**，因为 VS Code 不提供历史思考内容，无法满足 DeepSeek 对 `reasoning_content` 回传的要求。
-- **联网工具**：`deepseek_web_search` / `deepseek_read_url` 只对 `deepseek-flash` 生效，由 DeepSeek 服务端执行并单独计费；开启后该请求不能使用“必选工具”模式（`tool_choice` 由扩展改为 `auto`）。
-- **远程 / 浏览器版**：未验证，不承诺可用。
-- **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。
-- **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
-- **非公开字段**：价格提示等能力默认关闭；VS Code 升级后可能失效，失效不影响基础对话。
-- **正式 Copilot 会话（agent-host）**：模型经 VS Code 的 BYOK 桥进入选择器，桥只读取已解析的模型缓存；扩展启动时会预热全部服务商（含原 DeepSeek 扩展），首次安装或升级后请重载一次窗口。
+## Pricing
 
-## 开发
+- Cost is an **estimate**, not the provider invoice. Built-in prices are CNY per million tokens; the pricing table version shows on the dashboard.
+- Formula: `cacheHit × hitPrice + cacheMiss × missPrice + completion × outputPrice`.
+- **DeepSeek busy/off-peak pricing**: Beijing-time weekdays (Mon–Fri, excluding Chinese public holidays) 09:00–12:00 and 14:00–18:00 are peak; all other times, including weekends/holidays, are off-peak at half price. The extension picks the price at each request's start time on new records; historical price snapshots are not recalculated.
+- Missing cache detail is estimated at the miss price and marked `estimated`; missing price or usage shows *unknown*, never 0.
+- Currencies are summarized separately; no automatic FX.
+
+## Known limitations
+
+- **Reasoning**: DeepSeek official models offer selectable reasoning effort. Tool requests force thinking off because VS Code cannot replay `reasoning_content` as DeepSeek requires.
+- **Web tools**: `deepseek_web_search` / `deepseek_read_url` only affect `deepseek-flash`, run server-side and are billed separately; enabling them disables "required" tool mode for that request.
+- **Remote / browser build**: unverified, not promised.
+- **Multi-window**: each window writes its own JSONL file, de-duplicated by request id on read; clearing a month may remove records other windows are writing.
+- **Proxy**: uses Node's built-in `fetch`; proxy behavior follows the host.
+- **Non-public fields**: price hints and similar are off by default and may break after VS Code upgrades without affecting basic chat.
+- **Formal Copilot sessions (agent-host)**: models reach the picker via VS Code's BYOK bridge, which reads the resolved model cache; the extension warms all providers on startup. Reload the window once after install/upgrade.
+
+## Development
 
 ```bash
 pnpm install
-pnpm run check      # 类型检查（源码 + 测试）
-pnpm test           # 单元测试 + 集成测试
-pnpm run test:e2e   # 真实 VS Code 扩展宿主端到端测试（需先 pnpm run compile；本机已安装 VS Code）
-pnpm run test:e2e:real # 隔离实例 + 真实 DeepSeek 密钥的全链路测试（不打印密钥）
-pnpm run compile    # 开发构建
-pnpm run package    # 生产构建（esbuild，压缩）
+pnpm run check         # type check (src + tests)
+pnpm test              # unit + integration tests
+pnpm run test:e2e      # real VS Code extension-host E2E (run pnpm run compile first)
+pnpm run test:e2e:real # isolated instance + real DeepSeek key full-loop test
+pnpm run compile       # dev build
+pnpm run package       # production build (esbuild, minified)
 ```
 
-### 本地调试（F5）
+### Debug locally (F5)
 
-1. 用 VS Code 打开 `NewLife.AI.VSCode` 文件夹。
-2. 执行 `pnpm install`，修改源码后执行一次 `pnpm run compile`。
-3. 按 `F5`，会打开“扩展开发宿主”窗口。
-4. 在宿主窗口里按 `Ctrl+Shift+P` 执行 **NewLife AI: 管理模型服务商**，填入服务商密钥后“保存并拉取”。
-5. 在 Copilot Chat 的模型选择器里选择刚勾选的模型并对话；状态栏和仪表盘会显示本次用量。
+1. Open the `NewLife.AI.VSCode` folder in VS Code.
+2. Run `pnpm install`, then `pnpm run compile` after changes.
+3. Press `F5` to launch the Extension Development Host.
+4. In the host, run **NewLife AI: Manage Model Providers**, enter a key and Save & fetch.
+5. Pick a model in Copilot Chat and chat; the status bar and dashboard show usage.
 
-宿主窗口需要 GitHub Copilot Chat 已登录；不需要把扩展安装到日常使用的 VS Code。
+The host needs a signed-in GitHub Copilot Chat; you do not need to install the extension into your daily VS Code.
 
-### 打包并在本机安装 VSIX
+### Packaging and installing the VSIX
 
 ```bash
 pnpm run package:vsix
 code --install-extension newlife-ai-provider-0.2.0.vsix --force
 ```
 
-安装后重启 VS Code，在命令面板执行 **NewLife AI: 管理模型服务商** 做人工走查。
+Restart VS Code and run **NewLife AI: Manage Model Providers** for a manual walkthrough.
 
-### 发布到 Marketplace
+### Publishing to the Marketplace
 
-扩展 ID：`NewLife.newlife-ai-provider`，发布者 `NewLife`。CI 在 `.github/workflows/vscode.yml`，使用 GitHub Actions OIDC，不需要保存 PAT。
+Extension ID: `NewLife.newlife-ai-provider`, publisher `NewLife`. CI lives in `.github/workflows/vscode.yml` and uses GitHub OIDC (no PAT). The Marketplace only accepts `major.minor.patch`; pre-release and stable must use different versions. Convention: **even minor = stable, odd minor = pre-release**.
 
-Marketplace 只接受 `major.minor.patch`（不支持 `-beta` 这类后缀），预发布与正式版必须是不同版本号。因此约定：**偶数 minor 是正式版，奇数 minor 是预发布**。
+| Channel | Trigger | Version | Visibility |
+| ------- | ------- | ------- | ---------- |
+| Pre-release | push to master, auto-published | `0.3.<run>`, `--pre-release` | Only users who switch to pre-release |
+| Stable | tag `vscode-x.y.z` or manual dispatch with publish | `package.json` version, e.g. `0.2.0` | All users |
 
-| 通道 | 触发方式 | 版本号 | 用户可见性 |
-| ---- | ---- | ---- | ---- |
-| 预发布（beta） | 推送到 master 自动发布 | `0.3.<运行号>`，`--pre-release` | 只有手动“切换到预发布版本”的用户 |
-| 正式版（stable） | 打标签 `vscode-x.y.z` 或手动触发并勾选 publish | `package.json` 的版本，如 `0.2.0`、`0.4.0` | 所有用户 |
+## Troubleshooting
 
-发正式版的步骤：
+| Symptom | Fix |
+| ------- | --- |
+| Auth failed (401) | Check the key is correct and not expired; Save & fetch again |
+| Forbidden (403) | Check the account has access to the model |
+| Too many requests (429) | The extension retries once before output; otherwise retry later |
+| Endpoint/model not found (404) | Check the base URL has the right version segment and the model id is correct |
+| Model missing | Confirm it is ticked and params filled in; check the NewLife AI Provider output log |
+| No group in formal Copilot sessions | Reload the window to re-warm; check the extension is enabled and hidden ticks |
+| Tool call reports "args are not valid JSON" | The model returned bad args; the request is aborted and logged |
 
-1. 把 `package.json` 的 `version` 改成目标正式版号（偶数 minor，例如 `0.4.0`）。
-2. 提交并推送，然后打标签：`git tag vscode-0.4.0 && git push origin vscode-0.4.0`。
-3. CI 校验标签与版本一致、且 minor 为偶数后发布正式版并创建 GitHub Release。
+## License
 
-beta 的补丁号取 `GITHUB_RUN_NUMBER`，天然单调递增，仓库里不需要保存任何状态。因为 beta（`0.3.x`）高于同周期正式版（`0.2.x`），把 beta 内容转正式版时要把 minor 跳到下一个偶数（`0.4.0`），预发布用户才会自动切到正式版。
-
-Marketplace 的 Trusted Publishing 策略已创建并处于 Active：Policy name `NewLife AI Provider release`、Repository owner `NewLifeX`、Repository `NewLife.AI`、Workflow `vscode.yml`、Environment 留空。
-
-集成测试会读取 `DEEPSEEK_API_KEY` 环境变量，或下列位置的密钥文件（第一条非空即用）：
-
-- `test/config/DeepSeek.key`
-- `Bin/UnitTest/Config/DeepSeek.key`
-- `../Bin/UnitTest/Config/DeepSeek.key`
-
-设置 `NEWLIFE_AI_INTEGRATION=0` 可完全跳过联网测试。密钥文件不会随扩展打包。
-
-## 故障排查
-
-| 现象 | 处理 |
-| ---- | ---- |
-| 认证失败（401） | 检查密钥是否正确、是否过期；重新“保存并拉取” |
-| 权限不足（403） | 检查账号是否开通该模型 |
-| 请求过于频繁（429） | 扩展仅在未产生输出时重试一次；其余需要稍后手动重试 |
-| 端点或模型不存在（404） | 检查 Base URL 是否包含正确的版本段，模型 id 是否正确 |
-| 模型不出现 | 确认已勾选且参数已补全；打开输出面板查看 NewLife AI Provider 日志 |
-| 正式 Copilot 会话没有分组 | 重载窗口让扩展重新预热；确认扩展已启用，并在模型管理里检查隐藏勾选 |
-| 工具调用报“参数不是合法 JSON” | 模型返回了坏参数，扩展会中止本次请求并记录原因 |
-
-## 许可证
-
-MIT。
-
+MIT.
