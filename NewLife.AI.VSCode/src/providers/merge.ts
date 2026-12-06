@@ -1,0 +1,141 @@
+import type { DiscoveredModelCacheEntry, ModelOverride, ModelPricing } from '../shared/types';
+import { t } from '../shared/i18n';
+import type { CatalogModel } from './catalog';
+import { CATALOG_VERSION } from './catalog';
+
+/** 元数据来源 */
+export type MetaSource = 'user' | 'provider' | 'catalog' | 'unknown';
+
+/** 合并后的模型信息，用于注册到 VS Code */
+export interface ResolvedModel {
+  vendor: string;
+  id: string;
+  /** 显示名 */
+  name: string;
+  /** 来源说明，如“阿里云百炼” */
+  detail: string;
+  family: string;
+  version: string;
+  maxInputTokens: number;
+  maxOutputTokens: number;
+  capabilities: { imageInput: boolean; toolCalling: boolean };
+  thinking: boolean;
+  pricing?: ModelPricing;
+  metaSources: Record<'name' | 'maxInputTokens' | 'maxOutputTokens' | 'imageInput' | 'toolCalling' | 'pricing', MetaSource>;
+  /** 缺少必要参数，需要用户确认后才能启用 */
+  needsConfiguration: boolean;
+  notes?: string;
+}
+
+export interface ResolveInput {
+  vendor: string;
+  modelId: string;
+  providerName: string;
+  override?: ModelOverride;
+  pricingOverride?: ModelPricing;
+  discovered?: DiscoveredModelCacheEntry;
+  catalog?: CatalogModel;
+}
+
+/**
+ * 三源合并：用户覆盖 > 服务商返回 > 内置目录 > 未知。
+ * 每个字段单独记录来源，避免混合来源被一个标签掩盖。
+ */
+export function resolveModel(input: ResolveInput): ResolvedModel {
+  const { vendor, modelId, providerName, override, pricingOverride, discovered, catalog } = input;
+
+  const maxInputTokens = firstPositive(override?.maxInputTokens, discovered?.contextWindow, catalog?.maxInputTokens);
+  const maxOutputTokens = firstPositive(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens);
+
+  const imageInput = firstBoolean(override?.imageInput, discovered?.imageInput, catalog?.imageInput) ?? false;
+  const toolCalling = firstBoolean(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling) ?? false;
+  const thinking = firstBoolean(override?.thinking, catalog?.thinking) ?? false;
+
+  const name = firstText(override?.name, catalog?.displayName, discovered?.name) ?? modelId;
+  const pricing = override?.pricing ?? pricingOverride ?? discovered?.pricing ?? catalog?.pricing;
+
+  const metaSources: ResolvedModel['metaSources'] = {
+    name: sourceOf(override?.name, catalog?.displayName, discovered?.name),
+    maxInputTokens: sourceOf(override?.maxInputTokens, discovered?.contextWindow, catalog?.maxInputTokens),
+    maxOutputTokens: sourceOf(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens),
+    imageInput: sourceOf(override?.imageInput, discovered?.imageInput, catalog?.imageInput),
+    toolCalling: sourceOf(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling),
+    pricing: override?.pricing
+      ? 'user'
+      : pricingOverride
+        ? 'user'
+        : discovered?.pricing
+          ? 'provider'
+          : catalog?.pricing
+            ? 'catalog'
+            : 'unknown',
+  };
+
+  return {
+    vendor,
+    id: modelId,
+    name,
+    detail: providerName,
+    family: catalog?.family ?? guessedFamily(modelId),
+    version: catalog ? CATALOG_VERSION : '1',
+    maxInputTokens: maxInputTokens ?? 0,
+    maxOutputTokens: maxOutputTokens ?? 0,
+    capabilities: { imageInput, toolCalling },
+    thinking,
+    pricing,
+    metaSources,
+    needsConfiguration: (maxInputTokens ?? 0) <= 0 || (maxOutputTokens ?? 0) <= 0,
+    notes: catalog?.notes,
+  };
+}
+
+/** 生成给用户看的合并说明 */
+export function describeSources(model: ResolvedModel): string {
+  const labels: Record<MetaSource, string> = {
+    user: t('用户设置', 'user'),
+    provider: t('服务商返回', 'provider'),
+    catalog: t('内置目录', 'catalog'),
+    unknown: t('未知', 'unknown'),
+  };
+  const parts: string[] = [];
+  for (const key of ['maxInputTokens', 'maxOutputTokens', 'imageInput', 'toolCalling', 'pricing'] as const) {
+    const source = model.metaSources[key];
+    if (source !== 'unknown') parts.push(`${key}=${labels[source]}`);
+  }
+  return parts.join(', ');
+}
+
+function firstPositive(...values: Array<number | undefined>): number | undefined {
+  for (const value of values) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  }
+  return undefined;
+}
+
+function firstBoolean(...values: Array<boolean | undefined>): boolean | undefined {
+  for (const value of values) {
+    if (typeof value === 'boolean') return value;
+  }
+  return undefined;
+}
+
+function firstText(...values: Array<string | undefined>): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+function sourceOf(...values: Array<string | number | boolean | undefined>): MetaSource {
+  const [user, provider, catalog] = values;
+  if (user !== undefined) return 'user';
+  if (provider !== undefined) return 'provider';
+  if (catalog !== undefined) return 'catalog';
+  return 'unknown';
+}
+
+/** 仅用于选择器分组名的兜底，不参与能力推断 */
+function guessedFamily(modelId: string): string {
+  const match = modelId.match(/^[A-Za-z0-9]+/);
+  return match ? match[0].toLowerCase() : modelId;
+}

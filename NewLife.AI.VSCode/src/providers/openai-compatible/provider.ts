@@ -1,0 +1,396 @@
+import * as vscode from 'vscode';
+import { HttpError, validateBaseUrl } from '../../shared/http';
+import { t } from '../../shared/i18n';
+import { LogLevel, type Logger } from '../../shared/logger';
+import type { UsageRecorder } from '../../usage/recorder';
+import type { ProviderRegistry } from '../registry';
+import type { ResolvedModel } from '../merge';
+import { estimateMessageTokens, estimateTokens } from '../tokenCount';
+import { openChatStream, type ChatStreamHandle } from './client';
+import { classifyError, type ErrorInfo } from './errors';
+import { convertMessages, convertTools } from './messages';
+import { StreamAccumulator } from './stream';
+
+/** 带上合并元数据的模型信息，供提供方内部使用 */
+export interface ResolvedModelInformation extends vscode.LanguageModelChatInformation {
+  resolved: ResolvedModel;
+}
+
+/**
+ * OpenAI 兼容服务商实现。
+ * 一次请求的完整生命周期都在这里：转换消息、拉流、上报正文与工具调用、记账。
+ */
+export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvider<ResolvedModelInformation> {
+  private readonly changeEmitter = new vscode.EventEmitter<void>();
+  private readonly resolvedModels = new Map<string, ResolvedModel>();
+  private readonly unableModelsLogged = new Set<string>();
+  /** 服务商拒绝 stream_options 时记住，避免每次请求都失败一次 */
+  private readonly usageOptionDisabled = new Set<string>();
+
+  /** 模型列表变化事件 */
+  readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
+
+  constructor(
+    private readonly vendor: string,
+    private readonly registry: ProviderRegistry,
+    private readonly logger: Logger,
+    private readonly recorder: UsageRecorder
+  ) {}
+
+  /** 通知宿主重新拉取模型列表 */
+  fireChange(): void {
+    this.changeEmitter.fire();
+  }
+
+  /** 返回已勾选且参数完整的模型 */
+  async provideLanguageModelChatInformation(
+    options: vscode.PrepareLanguageModelChatModelOptions,
+    token: vscode.CancellationToken
+  ): Promise<ResolvedModelInformation[]> {
+    void token;
+    const runtime = await this.registry.runtime(this.vendor);
+    if (!runtime || !runtime.configured) return [];
+
+    const models = this.registry.resolveSelected(this.vendor);
+    const result: ResolvedModelInformation[] = [];
+    this.resolvedModels.clear();
+    for (const model of models) {
+      if (model.needsConfiguration) {
+        if (!this.unableModelsLogged.has(model.id)) {
+          this.unableModelsLogged.add(model.id);
+          this.logger.warn(
+            t(
+              '模型 {0} 缺少上下文或输出上限，暂不注册；请在“管理模型服务商”中补全参数',
+              'Model {0} lacks context/output limits and is not registered; fill them in Manage Model Providers',
+              model.id
+            )
+          );
+        }
+        continue;
+      }
+      this.resolvedModels.set(model.id, model);
+      result.push(this.toInformation(model, options.silent));
+    }
+    return result;
+  }
+
+  /** 发起一次对话请求 */
+  async provideLanguageModelChatResponse(
+    model: ResolvedModelInformation,
+    messages: readonly vscode.LanguageModelChatRequestMessage[],
+    options: vscode.ProvideLanguageModelChatResponseOptions,
+    progress: vscode.Progress<vscode.LanguageModelResponsePart>,
+    token: vscode.CancellationToken
+  ): Promise<void> {
+    const runtime = await this.registry.runtime(this.vendor);
+    if (!runtime) throw new Error(t('未知的服务商', 'Unknown provider'));
+    if (!runtime.configured) {
+      throw new Error(
+        t('服务商尚未配置，请先填写 Base URL 和 API Key', 'Provider is not configured; set the Base URL and API key first')
+      );
+    }
+    const validation = validateBaseUrl(runtime.baseUrl, runtime.allowInsecureHttp);
+    if (!validation.ok) throw new Error(validation.message ?? 'Base URL 无效');
+
+    const resolved = this.resolvedModels.get(model.id) ?? this.registry.resolve(this.vendor, model.id);
+    if (resolved.needsConfiguration) {
+      throw new Error(t('模型 {0} 缺少上下文或输出上限', 'Model {0} lacks context/output limits', resolved.id));
+    }
+
+    const tools = convertTools(options.tools);
+    const useTools = tools && resolved.capabilities.toolCalling ? tools : undefined;
+    const body: Record<string, unknown> = {
+      model: resolved.id,
+      messages: convertMessages(messages),
+      stream: true,
+    };
+    if (useTools) {
+      body.tools = useTools;
+      body.tool_choice = options.toolMode === vscode.LanguageModelChatToolMode.Required ? 'required' : 'auto';
+    }
+    if (runtime.includeUsage && !this.usageOptionDisabled.has(this.vendor)) {
+      body.stream_options = { include_usage: true };
+    }
+    // DeepSeek 官方：首版只承诺非思考模式，显式关闭可避免工具回传 reasoning_content 的协议要求
+    if (this.vendor === 'deepseek' && !isReasoningOnlyModel(resolved.id)) {
+      body.thinking = { type: 'disabled' };
+    }
+    if (this.logger.getLevel() >= LogLevel.Debug) {
+      this.logger.debug(`请求 ${this.vendor}/${resolved.id}`, {
+        messages: body.messages,
+        tools: useTools?.map((tool) => tool.function.name),
+      });
+    } else {
+      this.logger.info(
+        t(
+          '请求 {0}/{1}：{2} 条消息，{3} 个工具',
+          'Request {0}/{1}: {2} messages, {3} tools',
+          this.vendor,
+          resolved.id,
+          (body.messages as unknown[]).length,
+          useTools?.length ?? 0
+        )
+      );
+    }
+
+    const controller = new AbortController();
+    const cancelSubscription = token.onCancellationRequested(() => controller.abort(new Error('cancelled')));
+    const recorderContext = this.recorder.begin(this.vendor, resolved.id, resolved.pricing);
+    const startedAt = Date.now();
+    let ttft: number | undefined;
+    const accumulator = new StreamAccumulator();
+
+    try {
+      const handle = await this.openWithRetry(
+        runtime.baseUrl,
+        runtime.preset.chatPath,
+        runtime.apiKey,
+        runtime.headers,
+        body,
+        controller.signal
+      );
+
+      for await (const data of handle.events) {
+        if (data === '[DONE]') break;
+        const delta = accumulator.handleData(data);
+        if (delta?.text) {
+          if (ttft === undefined) ttft = Date.now() - startedAt;
+          progress.report(new vscode.LanguageModelTextPart(delta.text));
+        }
+      }
+
+      const result = accumulator.finish();
+      for (const call of result.toolCalls) {
+        if (ttft === undefined) ttft = Date.now() - startedAt;
+        progress.report(new vscode.LanguageModelToolCallPart(call.id, call.name, call.input));
+      }
+      this.logger.debug(
+        t(
+          '请求完成：正文 {0} 字，工具 {1} 个，用时 {2}ms',
+          'Request done: {0} chars, {1} tool calls, {2}ms',
+          result.text.length,
+          result.toolCalls.length,
+          Date.now() - startedAt
+        )
+      );
+      await this.recorder.finish(recorderContext, { status: 'complete', usage: result.usage, ttft });
+    } catch (error) {
+      if (token.isCancellationRequested || isAbortError(error)) {
+        this.logger.info(t('请求已取消', 'Request cancelled'));
+        await this.recorder.finish(recorderContext, { status: 'cancelled', usage: accumulator.getUsage(), ttft });
+        return;
+      }
+      const info = classifyError(error);
+      this.logger.error(
+        t('请求失败（{0}）：{1}', 'Request failed ({0}): {1}', info.kind, info.userMessage),
+        error instanceof Error ? error.stack : undefined
+      );
+      await this.recorder.finish(recorderContext, {
+        status: 'error',
+        usage: accumulator.getUsage(),
+        ttft,
+        error: info.providerMessage ?? info.userMessage,
+      });
+      throw toVscodeError(info);
+    } finally {
+      cancelSubscription.dispose();
+    }
+  }
+
+  /** 粗略 token 计数，覆盖文本、工具与图片 */
+  async provideTokenCount(
+    model: ResolvedModelInformation,
+    text: string | vscode.LanguageModelChatRequestMessage,
+    token: vscode.CancellationToken
+  ): Promise<number> {
+    void model;
+    void token;
+    return typeof text === 'string' ? estimateTokens(text) : estimateMessageTokens(text);
+  }
+
+  dispose(): void {
+    this.changeEmitter.dispose();
+  }
+
+  private toInformation(model: ResolvedModel, silent: boolean): ResolvedModelInformation {
+    void silent;
+    const capabilities: vscode.LanguageModelChatCapabilities = {
+      imageInput: model.capabilities.imageInput,
+      toolCalling: model.capabilities.toolCalling,
+    };
+    const tooltip = this.buildTooltip(model);
+    const info: ResolvedModelInformation = {
+      id: model.id,
+      name: model.name,
+      family: model.family,
+      version: model.version,
+      detail: model.detail,
+      tooltip,
+      maxInputTokens: model.maxInputTokens,
+      maxOutputTokens: model.maxOutputTokens,
+      capabilities,
+      resolved: model,
+    };
+
+    if (vscode.workspace.getConfiguration('newlife-ai-provider').get<boolean>('experimentalPriceHints', false)) {
+      // 非公开字段：仅在用户显式开启实验开关时附加，失效不影响对话
+      const extended = info as unknown as Record<string, unknown>;
+      extended.priceCategory = model.pricing ? 'medium' : 'unknown';
+      if (model.pricing) {
+        extended.infoText = `${model.pricing.currency}/${model.pricing.perTokens}`;
+      }
+    }
+    return info;
+  }
+
+  private buildTooltip(model: ResolvedModel): string {
+    const lines = [
+      `${model.name} (${model.id})`,
+      t('来源：{0}', 'Provider: {0}', model.detail),
+      t(
+        '上下文 {0} · 输出上限 {1}',
+        'Context {0} · Max output {1}',
+        model.maxInputTokens,
+        model.maxOutputTokens
+      ),
+    ];
+    const caps: string[] = [];
+    if (model.capabilities.imageInput) caps.push(t('图片输入', 'image input'));
+    if (model.capabilities.toolCalling) caps.push(t('工具调用', 'tool calling'));
+    if (model.thinking) caps.push(t('支持思考', 'thinking capable'));
+    if (caps.length > 0) lines.push(t('能力：{0}', 'Capabilities: {0}', caps.join('、')));
+    if (model.pricing) {
+      lines.push(
+        t(
+          '估算价格：命中 {0} / 未命中 {1} / 输出 {2}（每 {3} token，{4}）',
+          'Estimated price: cached {0} / input {1} / output {2} per {3} tokens ({4})',
+          model.pricing.cacheHitInput ?? '-',
+          model.pricing.cacheMissInput ?? '-',
+          model.pricing.output ?? '-',
+          model.pricing.perTokens,
+          model.pricing.currency
+        )
+      );
+    } else {
+      lines.push(t('无计价数据：只统计 token', 'No pricing data: tokens only'));
+    }
+    if (model.notes) lines.push(model.notes);
+    return lines.join('\n');
+  }
+
+  /** 429 且未收到任何输出时按 Retry-After 有限重试一次；stream_options 不被支持时自动降级 */
+  private async openWithRetry(
+    baseUrl: string,
+    chatPath: string,
+    apiKey: string | undefined,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<ChatStreamHandle> {
+    const open = () =>
+      openChatStream({
+        baseUrl,
+        chatPath,
+        apiKey,
+        headers,
+        body,
+        signal,
+      });
+    let rateLimitRetried = false;
+    let usageOptionRetried = false;
+    let thinkingRetried = false;
+    while (true) {
+      try {
+        return await open();
+      } catch (error) {
+        if (!rateLimitRetried) {
+          const info = classifyError(error);
+          const wait = info.retryAfterMs ?? 0;
+          if (info.kind === 'rate_limit' && wait > 0 && wait <= 5_000) {
+            rateLimitRetried = true;
+            this.logger.warn(t('被限流，{0} 秒后重试一次', 'Rate limited; retrying once in {0}s', Math.ceil(wait / 1000)));
+            await delay(wait, signal);
+            continue;
+          }
+        }
+        if (
+          !usageOptionRetried &&
+          body.stream_options &&
+          error instanceof HttpError &&
+          error.status === 400 &&
+          /stream_options|include_usage/i.test(error.bodyText)
+        ) {
+          // 端点不支持 stream_options：去掉参数重试，并在本次会话内记住
+          usageOptionRetried = true;
+          this.usageOptionDisabled.add(this.vendor);
+          delete body.stream_options;
+          this.logger.warn(
+            t(
+              '{0} 不支持 stream_options，已改为不请求用量统计',
+              '{0} does not support stream_options; usage will be recorded only when returned',
+              this.vendor
+            )
+          );
+          continue;
+        }
+        if (
+          !thinkingRetried &&
+          body.thinking &&
+          error instanceof HttpError &&
+          error.status === 400 &&
+          /thinking/i.test(error.bodyText)
+        ) {
+          // 端点不认识 thinking 参数：去掉后重试，避免影响基础对话
+          thinkingRetried = true;
+          delete body.thinking;
+          this.logger.warn(
+            t('{0} 不支持 thinking 参数，已自动去掉', '{0} does not support the thinking parameter; it was removed', this.vendor)
+          );
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+}
+
+function isReasoningOnlyModel(modelId: string): boolean {
+  const id = modelId.toLowerCase();
+  return id.includes('reasoner') || /(^|[-_/])r1($|[-_/])/.test(id);
+}
+
+function isAbortError(error: unknown): boolean {
+  if (!error) return false;
+  const record = error as { name?: string; code?: string; message?: string };
+  return (
+    record.name === 'AbortError' ||
+    record.code === 'ABORT_ERR' ||
+    record.message === 'cancelled' ||
+    (typeof record.message === 'string' && record.message.includes('请求已取消'))
+  );
+}
+
+function toVscodeError(info: ErrorInfo): Error {
+  if (info.kind === 'auth' || info.kind === 'permission') return vscode.LanguageModelError.NoPermissions(info.userMessage);
+  if (info.kind === 'not_found') return vscode.LanguageModelError.NotFound(info.userMessage);
+  if (info.kind === 'rate_limit') return vscode.LanguageModelError.Blocked(info.userMessage);
+  return new Error(info.userMessage);
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('cancelled'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('cancelled'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
