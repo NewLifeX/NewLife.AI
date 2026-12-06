@@ -4,10 +4,12 @@ import { formatCosts } from '../usage/cost';
 import { formatPercent } from '../usage/format';
 import { aggregateRecords, rangeStartMs, type UsageRange, type UsageStore } from '../usage/store';
 import { exportUsageCsv } from './export';
+import { ChatFeedbackKind, reportChatFeedback } from './chatFeedback';
 
 export interface ChatParticipantDeps {
   store: UsageStore;
   logger: { warn(message: string, ...args: unknown[]): void };
+  subscriptions: vscode.Disposable[];
 }
 
 /**
@@ -45,6 +47,21 @@ export function registerUsageParticipant(deps: ChatParticipantDeps): vscode.Disp
   try {
     const participant = chat.createChatParticipant('newlife-ai-provider.usage', handler);
     participant.iconPath = new vscode.ThemeIcon('graph');
+    // chatParticipantAdditions 尚未进入公开类型；宿主不支持时忽略，不影响对话
+    const extended = participant as unknown as {
+      onDidReceiveFeedback?: (handler: (feedback: { kind: ChatFeedbackKind }) => void) => vscode.Disposable;
+    };
+    if (typeof extended.onDidReceiveFeedback === 'function') {
+      deps.subscriptions.push(
+        extended.onDidReceiveFeedback((feedback) => {
+          void reportChatFeedback({
+            kind: feedback.kind,
+            request: {},
+            result: {},
+          }).catch((error: Error) => deps.logger.warn(`反馈上报失败：${error.message}`));
+        })
+      );
+    }
     return participant;
   } catch (error) {
     deps.logger.warn(`注册 @usage 失败：${(error as Error).message}`);

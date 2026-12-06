@@ -283,6 +283,7 @@ $(chip) ¥1.23 · 128k · 缓存 76%
 | `@usage /today` | 今日汇总表 + 各模型占比 |
 | `@usage /session` | 暂缓：没有可靠的跨 provider 与 participant 会话关联前不提供 |
 | `@usage /export` | 用户选择保存位置后导出 CSV |
+| 回答反馈 | 宿主提供 `onDidReceiveFeedback` 时，把“好用/不好用/内容有问题”变成预填模板的 GitHub 新建 issue；不自动提交，未提供该能力时静默跳过 |
 
 > 对话内查询先提供总账，不声称可以稳定识别当前会话；回复气泡内的非公开展示能力不作为首版依赖。
 
@@ -629,6 +630,7 @@ interface ResolvedModel {
 | DeepSeek 联网工具以设置开关声明服务端工具，并强制 `tool_choice=auto`、去掉采样参数 | 官方服务端工具规则；关闭思考避免 `reasoning_content` 回传冲突；仅 `deepseek-flash` 支持 |
 | 仪表盘趋势图用 4 档刻度并标注首尾日期，汇总卡显示真实日期范围 | 原单柱无刻度、卡片只写“今日/本周”容易与状态栏或实际数据误读 |
 | 仪表盘与模型管理页共用页脚链接 | 统一 GitHub 新建 issue 与官网入口，避免各页面分别维护 URL |
+| `@usage` 反馈按钮直接打开预填 issue，不搭建自家反馈服务 | 没有后端也不收集用户数据；反馈类型和 VS Code 版本写进正文，用户可先检查再提交 |
 | 选择器 `isUserSelectable` 显式 true | 各版本判定为 `!== false`，显式声明避免语义漂移 |
 | `stream_options.include_usage` 默认发送，收到 400 且错误文本包含 `stream_options`/`include_usage` 时自动去掉并在本会话记住 | 不同兼容端点支持程度不一；避免每次请求都失败一次 |
 | 参数未知的模型不注册到选择器，Manage Models 标记“参数待补全” | 遵守“不猜测上下文与输出上限”；用户补全后才启用 |
@@ -642,7 +644,7 @@ interface ResolvedModel {
 | 项目 | 命令/方式 | 结果 |
 |---|---|---|
 | 类型检查 | `pnpm run check` | 通过（源码 + 测试） |
-| 单元 + 集成测试 | `pnpm test` | 24 个文件、140 个通过、0 跳过（含真实 DeepSeek 联网工具与推理档位） |
+| 单元 + 集成测试 | `pnpm test` | 25 个文件、142 个通过、0 跳过（含真实 DeepSeek 联网工具与推理档位） |
 | 真实服务商 | DeepSeek 官方 `/models`、流式对话、工具调用、联网搜索、推理档位、401 分类 | 通过；usage 含真实 prompt/completion |
 | 激活冒烟 | mock `vscode` 运行 `activate` | 10 个 vendor、7 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
 | 10 万条性能 | 22.7MB JSONL | 读取约 300–520ms；仪表盘单遍聚合 60–130ms；满足“打开 < 1 秒” |

@@ -35,7 +35,19 @@ export class ThemeIcon {
 }
 
 export class Uri {
-  private constructor(readonly fsPath: string) {}
+  private constructor(readonly raw: string) {}
+
+  get fsPath(): string {
+    return this.raw;
+  }
+
+  toString(): string {
+    return this.raw;
+  }
+
+  static parse(value: string): Uri {
+    return new Uri(value);
+  }
 
   static file(fsPath: string): Uri {
     return new Uri(fsPath);
@@ -47,7 +59,14 @@ export class Uri {
   }
 }
 
-export const env = { language: 'zh-cn', appName: 'Visual Studio Code' };
+export const env = {
+  language: 'zh-cn',
+  appName: 'Visual Studio Code',
+  async openExternal(uri: Uri): Promise<boolean> {
+    mockState.openedExternally.push(uri.toString());
+    return true;
+  },
+};
 
 export interface MockStatusBarItem {
   text: string;
@@ -83,6 +102,8 @@ export const mockState = {
   createChatParticipantAvailable: true,
   languageModelSelections: [] as Record<string, unknown>[],
   webviewPanels: [] as any[],
+  openedExternally: [] as string[],
+  executedCommands: [] as Array<{ command: string; args: any[] }>,
   reset(): void {
     this.commands = [];
     this.modelProviders = [];
@@ -95,6 +116,8 @@ export const mockState = {
     this.createChatParticipantAvailable = true;
     this.languageModelSelections = [];
     this.webviewPanels = [];
+    this.openedExternally = [];
+    this.executedCommands = [];
   },
 };
 
@@ -199,7 +222,10 @@ export const commands = {
     mockState.commands.push({ id, handler });
     return { dispose() {} };
   },
-  executeCommand: async () => undefined,
+  executeCommand: async (command: string, ...args: any[]) => {
+    mockState.executedCommands.push({ command, args });
+    return undefined;
+  },
 };
 
 export const lm = {

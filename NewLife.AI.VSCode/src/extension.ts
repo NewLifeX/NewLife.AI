@@ -242,7 +242,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
     })
   );
 
-  const participant = features.chatParticipant ? registerUsageParticipant({ store, logger }) : undefined;
+  const participant = features.chatParticipant
+    ? registerUsageParticipant({ store, logger, subscriptions: context.subscriptions })
+    : undefined;
   if (participant) context.subscriptions.push(participant);
 
   context.subscriptions.push(
