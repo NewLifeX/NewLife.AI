@@ -554,7 +554,7 @@ interface ResolvedModel {
 | `LanguageModelTextPart`（user） | `{ role:'user', content:'...' }` |
 | `LanguageModelTextPart`（assistant） | `{ role:'assistant', content:'...' }` |
 | `LanguageModelToolCallPart` | assistant 的 `tool_calls[]`，`arguments` 序列化成字符串 |
-| `LanguageModelToolResultPart` | `{ role:'tool', tool_call_id, content }` |
+| `LanguageModelToolResultPart` | `{ role:'tool', tool_call_id, content }`；结果里的图片另起一条 user 消息补发 |
 | `LanguageModelDataPart(image/*)` | `content: [{ type:'image_url', image_url:{ url:'data:image/png;base64,...' } }]` |
 | 思考内容（历史回灌时） | 按服务商和请求模式处理；DeepSeek 工具请求需要完整回传 |
 
@@ -581,7 +581,7 @@ interface ResolvedModel {
 - 参考实现的来源与链接保留在 `.tmp/VSC-多模型提供商-原稿.md`，不随仓库发布。
 - [VS Code 模型提供商 API](https://code.visualstudio.com/api/extension-guides/ai/language-model-chat-provider)及 [BYOK 使用说明](https://code.visualstudio.com/docs/agent-customization/model-providers)：注册、能力声明和组织策略。
 - [DeepSeek 思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)及 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)：工具回传和流式用量。
-- 上述资料于 2026-12-06 查阅；本文是设计，不代表已完成真实服务商、VS Code 版本或 Marketplace 上架验证。当前仓库只有项目骨架，模型提供商、用量账本和界面尚未实现。
+- 上述资料于 2026-12-06 查阅。首版代码已落地，验证范围与未验证项见 §18；预置服务商不等于全部实测通过，也不代表已完成 Marketplace 上架。
 
 ---
 
@@ -594,4 +594,53 @@ interface ResolvedModel {
 | 原稿（含参考实现来源） | `.tmp/VSC-多模型提供商-原稿.md` |
 | 首版服务商 | DeepSeek 官方、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱 + 3 个自定义位 |
 
-当前状态：项目骨架；模型提供商注册、用量账本和界面尚未实现。下一步为 S1 可行性原型。
+当前状态：S1–S8 代码已实现（模型提供商、用量账本、Manage Models、状态栏、仪表盘、`@usage`、预算与中英文案），VSIX 可打包并在干净扩展目录安装；真实服务商仅 DeepSeek 官方完成联调；图形界面人工走查与 Marketplace 上架待完成。详见 §18。
+
+---
+
+## 18. 实现与验证记录（2026-12-06）
+
+### 18.1 切片状态
+
+| 切片 | 状态 | 说明 |
+|---|---|---|
+| S1 可行性原型 | 🟡 协议完成 | 真实 DeepSeek 流式对话、工具往返、usage 抽取已通过；VS Code 选择器与企业策略需人工实机复核 |
+| S2 配置与密钥 | ✅ | `providers.json` + SecretStorage + registry 热重建；改配置不重启 |
+| S3 Manage Models | ✅ | Webview 页面：保存并拉取、勾选、搜索、全选、手动添加、参数与价格覆盖、测试推理 |
+| S4 用量与成本 | ✅ | 请求级 JSONL（按月光窗口分文件）、去重、损坏行/半行处理、分币种汇总、缓存计价 |
+| S5 状态栏/仪表盘/`@usage` | ✅ | 状态栏摘要与请求后闪示、仪表盘（卡片/SVG 趋势/分组/明细/导出/预算）、`@usage /today`、`/export`、`/help` |
+| S6 多服务商预设与合并 | 🟡 代码完成 | 6 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调 |
+| S7 非公开字段与降级 | ✅ | 非公开字段默认关闭；`LanguageModelThinkingPart` 仅探测不依赖；失效不影响文本与工具 |
+| S8 可靠性/预算/i18n/上架 | 🟡 部分完成 | 错误分类、有限重试、超时、取消、预算提醒、中英文案、VSIX 打包与安装已完成；Marketplace 上架未执行 |
+
+### 18.2 与设计的实现差异
+
+| 决策 | 原因 |
+|---|---|
+| DeepSeek 官方非 reasoner 模型显式发送 `thinking: {type:'disabled'}` | 首版不承诺思考回传；关闭后可安全携带工具历史，避免 `reasoning_content` 协议要求导致 400 |
+| `stream_options.include_usage` 默认发送，收到 400 且错误文本包含 `stream_options`/`include_usage` 时自动去掉并在本会话记住 | 不同兼容端点支持程度不一；避免每次请求都失败一次 |
+| 参数未知的模型不注册到选择器，Manage Models 标记“参数待补全” | 遵守“不猜测上下文与输出上限”；用户补全后才启用 |
+| 内置价格取仓库已核对的 `AiClientModel` 注册（元/百万 token），并显示计价表版本 | 避免编造价格；用户可在页面或 `state.json` 覆盖 |
+| token 计数使用字符估算（中文≈1 字 1 token、ASCII≈4 字符 1 token、图片 1024） | 不引入分词器依赖；估算值不当作真实用量 |
+| 界面文案内置中英文，默认跟随 VS Code 语言 | 轻量 i18n，不引入 l10n 打包流程 |
+| 不写 `totals.json` 聚合缓存，按需单遍聚合 | 10 万条单遍聚合约 60–130ms，缓存收益低且会与明细不一致 |
+
+### 18.3 验证证据（本机 2026-12-06）
+
+| 项目 | 命令/方式 | 结果 |
+|---|---|---|
+| 类型检查 | `pnpm run check` | 通过（源码 + 测试） |
+| 单元 + 集成测试 | `pnpm test` | 19 个文件、118 个用例全部通过 |
+| 真实服务商 | DeepSeek 官方 `/models`、流式对话、工具调用、401 分类 | 通过；usage 含真实 prompt/completion |
+| 激活冒烟 | mock `vscode` 运行 `activate` | 9 个 vendor、6 个命令、状态栏与 `@usage` 注册成功；未配置密钥返回空模型列表 |
+| 10 万条性能 | 22.7MB JSONL | 读取约 300–520ms；仪表盘单遍聚合 60–130ms；满足“打开 < 1 秒” |
+| 打包安装 | `vsce package` + 干净扩展目录安装 | 6 个文件、41.8KB；安装成功；产物无密钥、无 `enabledApiProposals` |
+
+### 18.4 未验证与已知缺口
+
+- 图形界面人工走查（管理页、仪表盘、模型选择器、状态栏）未在本环境执行；界面与注册逻辑由 mock 激活冒烟覆盖。
+- 阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱未使用真实账号联调；若协议或鉴权有差异，需要新增适配器。
+- 思考模式不承诺；`@usage /session` 按设计不提供。
+- 代理、多窗口并发写入压测、Marketplace 上架未完成。
+- 账本保留期限与自动清理未实现，当前只提供“清空本月”和手动导出。
+- 仓库根 `LICENSE` 文件为 Apache 2.0，与 `NewLife.AI.csproj` 和 README 的 MIT 声明不一致，属既有问题，本次未改动。

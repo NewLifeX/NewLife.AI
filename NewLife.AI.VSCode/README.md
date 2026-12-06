@@ -1,51 +1,204 @@
 # NewLife AI Provider
 
-> 新生命AI多模型 — 在 VS Code Chat 中接入多家 OpenAI 兼容模型服务商，并查看请求级用量与成本。
+> 新生命AI多模型：把 DeepSeek、阿里云百炼、火山引擎方舟、硅基流动、月之暗面、智谱和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
 
-## 当前状态
+扩展 ID：`NewLifeX.newlife-ai-provider`。设计文档见 [Doc/Copilot多服务商模型提供商.md](../Doc/Copilot多服务商模型提供商.md)。
 
-项目骨架，尚未实现模型提供商注册、用量账本和界面。正式设计见 [Doc/Copilot多服务商模型提供商.md](../Doc/Copilot多服务商模型提供商.md)。
+## 快速开始
 
-## 首版范围
+1. 安装扩展（VSIX 或 Marketplace）。
+2. 打开命令面板（`Ctrl+Shift+P`），执行 **NewLife AI: 管理模型服务商**。
+3. 左侧选服务商 → 填写 API Key → 点 **保存并拉取** → 在模型列表里勾选需要的模型。
+4. 打开 Copilot Chat，在模型选择器中选择刚勾选的模型，例如 “DeepSeek V4 Pro（DeepSeek 官方）”。
 
-- DeepSeek 官方
-- 阿里云百炼
-- 火山引擎方舟
-- 硅基流动
-- 月之暗面
-- 智谱
-- 3 个自定义 OpenAI 兼容端点位
+要求：桌面版 VS Code 1.104 及以上；使用 Copilot Chat 的 BYOK（自带密钥）能力。远程 SSH、容器与浏览器版不在首版承诺范围内。
 
-## 目录结构
+## 主要功能
 
-```text
-NewLife.AI.VSCode/
-├─ src/
-│  ├─ extension.ts          激活入口
-│  ├─ providers/            服务商注册、发现、元数据合并
-│  │  └─ openai-compatible/ OpenAI 兼容协议实现
-│  ├─ usage/                请求级账本、成本、预算
-│  ├─ ui/                   Manage Models、状态栏、仪表盘、@usage
-│  └─ shared/               特性探测、SecretStorage、JSON 文件、日志
-├─ test/
-│  ├─ unit/
-│  └─ integration/
-└─ media/                   Webview 静态资源
-```
+<details>
+<summary><b>多服务商接入</b>（5 项）</summary>
+
+| 功能点 | 一句话特点 |
+| ------ | ---------- |
+| 六个预置服务商 | 同一套 OpenAI 兼容协议，密钥填一次就能用 |
+| 三个自定义端点 | 任意兼容端点，可改显示名与 Base URL |
+| 服务商内模型分组 | 选择器里直接看出模型来自哪家 |
+| 服务商热更新 | 改配置或换密钥后无需重启 VS Code |
+| 一键恢复默认 | 清空配置与密钥，回到出厂状态 |
+
+</details>
+
+<details>
+<summary><b>模型发现与元数据</b>（5 项）</summary>
+
+| 功能点 | 一句话特点 |
+| ------ | ---------- |
+| 自动拉取模型列表 | `GET /models`，支持 OpenAI / 裸数组 / Ollama 三种形状 |
+| 勾选即生效 | 勾上就出现在 Copilot 模型选择器 |
+| 三源元数据合并 | 用户覆盖 > 服务商返回 > 内置目录 > 未知 |
+| 未知不猜测 | 上下文或输出上限未知时标记待补全，补全后才启用 |
+| 参数与价格覆盖 | 每个模型可单独改显示名、上下文、输出、能力与价格 |
+
+</details>
+
+<details>
+<summary><b>用量与成本</b>（5 项）</summary>
+
+| 功能点 | 一句话特点 |
+| ------ | ---------- |
+| 请求级账本 | 每次上游请求一行 JSONL，按月、按窗口分文件 |
+| 真实用量优先 | 服务商返回多少就记多少，缺失显示未知而不是 0 |
+| 缓存计价 | 命中 / 未命中 / 输出分别计价，支持 DeepSeek 缓存字段 |
+| 多币种分开汇总 | 不会把 CNY 和 USD 加在一起 |
+| 预算提醒 | 日 / 月预算到 80% 和 100% 各提醒一次，不拦截请求 |
+
+</details>
+
+<details>
+<summary><b>界面</b>（4 项）</summary>
+
+| 功能点 | 一句话特点 |
+| ------ | ---------- |
+| 状态栏摘要 | 今日花费、token、缓存命中率，请求结束闪本次用量 |
+| 用量仪表盘 | 汇总卡片、30 天趋势图、按服务商 / 模型分组、请求明细 |
+| `@usage` 对话查询 | 在 Chat 里输入 `@usage /today` 直接看账本 |
+| CSV 导出 | UTF-8 BOM，Excel 打开不乱码，并防护公式注入 |
+
+</details>
+
+<details>
+<summary><b>可靠性</b>（6 项）</summary>
+
+| 功能点 | 一句话特点 |
+| ------ | ---------- |
+| SSE 严格解析 | 分片、CRLF、多行 data、心跳、`[DONE]` 都有测试覆盖 |
+| 工具调用校验 | 参数不是合法 JSON 时中止请求，不静默替换成 `{}` |
+| 错误分类 | 401/403/429/5xx/超时分别给出可读说明 |
+| 有限重试 | 只在 429 且未产生输出时按 Retry-After 重试一次 |
+| 主动超时 | 连接 30 秒、空闲 60 秒中断并说明原因 |
+| 特性降级 | 非公开能力全部运行时探测，失效不影响基础对话 |
+
+</details>
+
+## 支持的端点
+
+| 服务商 | 默认 Base URL | 备注 |
+| ------ | ------------- | ---- |
+| DeepSeek 官方 | `https://api.deepseek.com` | 支持缓存命中计价；首版显式关闭思考模式 |
+| 阿里云百炼 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 托管 Qwen、DeepSeek、GLM、Kimi 等 |
+| 火山引擎方舟 | `https://ark.cn-beijing.volces.com/api/v3` | 部分模型使用 `ep-` 开头的接入点 ID |
+| 硅基流动 | `https://api.siliconflow.cn/v1` | 聚合多家开源模型 |
+| 月之暗面 | `https://api.moonshot.cn/v1` | Kimi 系列 |
+| 智谱 | `https://open.bigmodel.cn/api/paas/v4` | GLM 系列 |
+| 自定义 1/2/3 | 留空，由用户填写 | 任意 OpenAI 兼容端点，密钥可留空（本机服务） |
+
+预置不等于已验证支持：Base URL、鉴权、发现和计价以服务商实际返回为准；未收录的模型会按“未知”处理。
+
+## 使用说明
+
+### 管理模型服务商
+
+- 左侧是服务商列表：实心圆表示已配置，右侧数字是已勾选模型数。
+- **保存并拉取**：保存 Base URL、密钥、显示名，并立即请求模型列表。
+- **重新拉取**：只刷新模型列表；失败时保留已勾选模型并显示原因。
+- **测试推理**：真实调用一次模型，可能产生费用，执行前会二次确认。
+- **删除密钥**：只清空 SecretStorage 中的密钥；**恢复默认**会清空该服务商全部配置。
+- 勾选立即持久化，不需要“应用”按钮；搜索框只过滤当前列表。
+- 手动添加模型：填入模型 id 后回车；火山引擎的 `ep-xxx` 也走这里。
+- 模型缺少上下文或输出上限时会显示“参数待补全”，在“参数与价格覆盖”里补全后才会注册到选择器。
+
+### 参数与价格覆盖
+
+每个模型可覆盖：显示名、上下文、输出上限、图片输入、工具调用、价格币种与三个单价。价格单位是“元/百万 token”，仅在需要修正内置表时填写。覆盖保存在 `globalStorage/state.json`，不会写进 `settings.json`。
+
+### 状态栏、仪表盘与 `@usage`
+
+- 状态栏显示今日花费、今日 token、今日缓存命中率；点击打开仪表盘。
+- 仪表盘包含今日/本周/本月/累计汇总、最近 30 天趋势、按服务商/模型分组和最近请求明细。
+- 对话里输入 `@usage /today` 看今日汇总，`@usage /export` 导出 CSV，`@usage /help` 看帮助。
+- 会话级统计暂不提供：provider 接口没有可靠的会话 id，无法稳定关联同一对话。
+
+### 预算
+
+日预算与月预算各可设多条，需指定币种。达到 80% 和 100% 时各提醒一次，**不会拦截请求**。币种不一致的规则不参与判断。
+
+### 命令
+
+| 命令 | 说明 |
+| ---- | ---- |
+| `NewLife AI: 管理模型服务商` | 打开管理页面 |
+| `NewLife AI: 打开用量仪表盘` | 打开仪表盘 |
+| `NewLife AI: 显示服务商状态` | 快速查看各服务商配置状态 |
+| `NewLife AI: 导出用量 CSV` | 导出全部记录 |
+| `NewLife AI: 清空本月用量记录` | 二次确认后清空本月账本 |
+| `NewLife AI: 设置用量预算` | 设置日/月预算 |
+| `NewLife AI: 设置服务商请求头` | 为服务商设置自定义请求头（只存 SecretStorage） |
+
+### 设置
+
+| 设置 | 默认值 | 说明 |
+| ---- | ------ | ---- |
+| `newlife-ai-provider.showStatusBar` | `true` | 是否显示状态栏摘要 |
+| `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`；`debug` 会记录请求快照，可能含提示词 |
+| `newlife-ai-provider.language` | `auto` | `auto` 跟随 VS Code 显示语言，也可固定 `zh-cn` / `en` |
+| `newlife-ai-provider.allowInsecureHttp` | `false` | 是否允许非本机的明文 HTTP 端点；本机地址始终允许 |
+| `newlife-ai-provider.experimentalPriceHints` | `false` | 实验性：向模型选择器附带价格提示（非公开字段） |
+
+## 隐私与安全
+
+- 提示词与代码上下文**只发送到你自己配置的服务商**；扩展不做中转、不上报、不内置任何 API Key。
+- 密钥只保存在 VS Code `SecretStorage`，不写入 `settings.json`、日志或导出文件；日志统一脱敏。
+- 默认不落盘任何请求内容；只有把日志级别调到 `debug` 才会记录请求快照（设置项已明确提示风险）。
+- 默认只允许 HTTPS；本机 `localhost`/`127.0.0.1` 可用 HTTP；其它明文地址需要显式开启 `allowInsecureHttp`。
+- CSV 导出不含提示词内容，并对以 `=`、`+`、`-`、`@` 开头的文本做公式注入防护。
+- **English:** This extension sends your prompts and code context directly to the third-party API endpoints you configure. It does not proxy, relay, or report any data anywhere else. API keys are stored only in VS Code SecretStorage.
+
+## 计价说明
+
+- 费用是**估算值**，不是服务商账单。内置价格单位：人民币元 / 每百万 token，计价表版本显示在仪表盘上。
+- 公式：`cacheHit × 命中价 + cacheMiss × 未命中价 + completion × 输出价`。
+- 缓存明细缺失时默认按未命中价估算并标注 `estimated`；价格或用量缺失时显示未知，不伪装成 0。
+- 不同币种分开汇总；不做自动汇率折算。
+- 价格可通过“参数与价格覆盖”或 `globalStorage/state.json` 的 `pricingOverrides` 修正。
+
+## 已知限制
+
+- **思考模式**：首版只承诺非思考模式的文本与工具调用。DeepSeek 官方请求会显式关闭思考；其它服务商若默认返回思考内容，扩展会忽略，但不保证工具回传的思考历史完整。
+- **远程 / 浏览器版**：未验证，不承诺可用。
+- **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。
+- **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
+- **非公开字段**：价格提示等能力默认关闭；VS Code 升级后可能失效，失效不影响基础对话。
 
 ## 开发
 
 ```bash
 pnpm install
-pnpm run check
-pnpm run compile
-pnpm test
+pnpm run check      # 类型检查（源码 + 测试）
+pnpm test           # 单元测试 + 集成测试
+pnpm run compile    # 开发构建
+pnpm run package    # 生产构建（esbuild，压缩）
 ```
 
-## 隐私
+集成测试会读取 `DEEPSEEK_API_KEY` 环境变量，或下列位置的密钥文件（第一条非空即用）：
 
-扩展实现后，提示词和代码上下文只会发送到用户自己配置的第三方 API；扩展不做中转、不上报。密钥只存 VS Code SecretStorage，不写入 `settings.json` 或日志。
+- `test/config/DeepSeek.key`
+- `Bin/UnitTest/Config/DeepSeek.key`
+- `../Bin/UnitTest/Config/DeepSeek.key`
 
-## 许可
+设置 `NEWLIFE_AI_INTEGRATION=0` 可完全跳过联网测试。密钥文件不会随扩展打包。
 
-MIT。
+## 故障排查
+
+| 现象 | 处理 |
+| ---- | ---- |
+| 认证失败（401） | 检查密钥是否正确、是否过期；重新“保存并拉取” |
+| 权限不足（403） | 检查账号是否开通该模型 |
+| 请求过于频繁（429） | 扩展仅在未产生输出时重试一次；其余需要稍后手动重试 |
+| 端点或模型不存在（404） | 检查 Base URL 是否包含正确的版本段，模型 id 是否正确 |
+| 模型不出现 | 确认已勾选且参数已补全；打开输出面板查看 NewLife AI Provider 日志 |
+| 工具调用报“参数不是合法 JSON” | 模型返回了坏参数，扩展会中止本次请求并记录原因 |
+
+## 许可证
+
+MIT。参考实现为 MIT 许可；本实现独立编写，未复制其代码。第三方参考资料仅用于协议与 API 行为核对。
+
