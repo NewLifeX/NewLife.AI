@@ -22,6 +22,11 @@ on:
 permissions:
   contents: read
 
+# 双通道发布会连续写入同一个 Marketplace 条目，串行执行避免版本互相覆盖
+concurrency:
+  group: vscode-marketplace
+  cancel-in-progress: false
+
 env:
   PNPM_VERSION: '10.17.1'
   NODE_VERSION: '22'
@@ -63,7 +68,7 @@ jobs:
       - name: Package VSIX
         run: npx --yes @vscode/vsce@4 package --no-dependencies --out out/newlife-ai-provider.vsix
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vsix
           path: NewLife.AI.VSCode/out/*.vsix
@@ -131,7 +136,7 @@ jobs:
       - name: Publish pre-release
         run: npx --yes @vscode/vsce@4 publish --packagePath out/newlife-ai-provider.vsix --oidc --pre-release
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vsix-beta
           path: NewLife.AI.VSCode/out/*.vsix
@@ -152,7 +157,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: vsix
           path: NewLife.AI.VSCode/out
