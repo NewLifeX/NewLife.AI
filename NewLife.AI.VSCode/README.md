@@ -4,6 +4,8 @@
 
 扩展 ID：`NewLife.newlife-ai-provider`。
 
+> 从 0.1.1 升级：旧版发布者是 `NewLifeX`，扩展 ID 为 `NewLifeX.newlife-ai-provider`；0.1.5 起改为 `NewLife.newlife-ai-provider`。VS Code 会把两者当成不同扩展，请先卸载旧版再安装新版。后续同一 ID 的版本会原地升级，不会再次并排出现。
+
 ## 快速开始
 
 1. 安装扩展（VSIX 或 Marketplace）。

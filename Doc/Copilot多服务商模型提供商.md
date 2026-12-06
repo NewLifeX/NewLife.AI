@@ -663,6 +663,7 @@ interface ResolvedModel {
 
 - 版本策略：先发 `0.1.x` 在真实环境验证，通过后再升 `1.0.0`；不使用 preview 标记，按 SemVer 递增。当前验证版本 `0.1.5`。
 - 扩展标识：Marketplace 发布者 `NewLife`，扩展 ID `NewLife.newlife-ai-provider`；`package.json` 的 `publisher` 必须与 Marketplace 一致。
+- 0.1.1 → 0.1.5 迁移：旧 ID `NewLifeX.newlife-ai-provider` 与新 ID 被 VS Code 视为两个扩展，需手动卸载旧版；同 ID 后续版本可原地升级。
 - 构建输出：esbuild 产物为 `Bin/extension.js`，`main` 指向 `./Bin/extension.js`；`.vscodeignore` 只打包该文件，不包含源码与旧 `dist`。
 - 预发布通道：版本 `x.y.z-beta.N` + 标签 `vscode-x.y.z-beta.N` 自动加 `--pre-release` 并标记 GitHub Release 为 prerelease；正式版使用 `x.y.z` + `vscode-x.y.z`，两个通道共用同一 workflow。
 - 图标：`NewLife.AI.VSCode/media/leaf.png`（四叶草），`package.json` 的 `icon` 指向它。
