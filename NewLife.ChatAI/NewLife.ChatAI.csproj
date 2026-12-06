@@ -77,7 +77,7 @@
   <ItemGroup>
     <!-- 直接引用 NewLife.Core：PackageReference 默认不传递 analyzers/build，源生成器与 Locales 自动挂载需要直接引用 -->
     <PackageReference Include="NewLife.Core" Version="12.1.2026.1201" />
-    <PackageReference Include="NewLife.Cube.Core" Version="6.16.2026.1202-beta0426" />
+    <PackageReference Include="NewLife.Cube.Core" Version="6.17.2026.1202" />
     <PackageReference Include="NewLife.Holiday" Version="1.6.2026.1201" />
     <PackageReference Include="NewLife.MySql" Version="1.7.2026.1201" />
     <PackageReference Include="NewLife.Office" Version="1.6.2026.1201" />

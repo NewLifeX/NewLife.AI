@@ -468,10 +468,13 @@ public class SkillService(IChatSetting chatSetting, ILog log, ICustomToolSource?
     public Skill? MatchSkillByContent(String? content) => MatchSkillsByContent(content).FirstOrDefault();
 
     /// <summary>获取所有启用的主技能列表（IsPrimary=true），按Sort降序</summary>
-    /// <returns></returns>
-    public IList<Skill> GetPrimarySkills()
+    /// <param name="userId">用户编号。大于 0 或 projectId 大于 0 时按可见范围过滤</param>
+    /// <param name="projectId">项目编号。0 表示不限制项目</param>
+    /// <returns>主技能列表</returns>
+    public IList<Skill> GetPrimarySkills(Int32 userId = 0, Int32 projectId = 0)
     {
-        return GetAllSkills()
+        var skills = userId > 0 || projectId > 0 ? GetVisibleSkills(userId, projectId) : GetAllSkills();
+        return skills
             .Where(e => e.IsPrimary)
             .OrderByDescending(e => e.Sort)
             .ThenByDescending(e => e.Id)

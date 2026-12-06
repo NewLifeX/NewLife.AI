@@ -32,8 +32,10 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
     /// <param name="keywords">搜索关键字，多个用逗号或空格分隔，不能为空</param>
     /// <param name="connName">限定连接名，为空则搜索所有连接</param>
     /// <param name="maxResults">最大返回条数，默认 10</param>
+    /// <param name="failures">连接扫描失败信息收集列表</param>
+    /// <param name="filter">结果过滤条件。在排序后、截取前执行，返回 false 的表被剔除（典型用于访问控制，避免被过滤的表挤占返回配额）</param>
     /// <returns>匹配的表字典（key=连接名, value=该连接下匹配的表列表）</returns>
-    public IDictionary<String, IList<IDataTable>> SearchTables(String keywords, String? connName = null, Int32 maxResults = 10, IList<String>? failures = null)
+    public IDictionary<String, IList<IDataTable>> SearchTables(String keywords, String? connName = null, Int32 maxResults = 10, IList<String>? failures = null, Func<IDataTable, Boolean>? filter = null)
     {
         if (keywords.IsNullOrEmpty()) throw new ArgumentNullException(nameof(keywords));
 
@@ -79,6 +81,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             .Where(x => x.Tier >= 0)
             .OrderByDescending(x => x.Tier)
             .ThenByDescending(x => x.Score)
+            .Where(x => filter == null || filter(x.Table))
             .Take(maxResults)
             .Select(x => x.Table)
             .GroupBy(t => t.ConnName ?? "")
