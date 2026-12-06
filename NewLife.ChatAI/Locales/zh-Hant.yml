@@ -25,7 +25,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "非查詢操作 [{0}] 被禁止（QuerySqlAllowedOperations 為空）。僅允許 SELECT/WITH 查詢"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "非查詢操作 [{0}] 不被允許。當前允許的操作: {1}；僅允許 SELECT/WITH 查詢"
 "SQL execution failed: {0}": "SQL執行失敗：{0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] 匹配 {0} 個表（過濾後 {1} 個）"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] 匹配 {0} 個表（允許 {1} 個，阻止 {2} 個）"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] 結果 {0} 行，截斷至 {1} 行"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] 返回 {0} 行 {1} 列"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] 執行完成，影響 {0} 行"

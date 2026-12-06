@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "פעולה שאינה שאילתה [{0}] אסורה (QuerySqlAllowedOperations ריק); רק שאילתות SELECT/WITH מותרות"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "פעולה שאינה שאילתה [{0}] אינה מורשית. פעולות מותרות: {1}; רק שאילתות SELECT/WITH מותרות"
 "SQL execution failed: {0}": "הרצת SQL נכשלה: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] נמצאו {0} טבלאות ({1} לאחר סינון)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] נמצאו {0} טבלאות ({1} מורשות, {2} חסומות)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] בתוצאה {0} שורות, קוצרה ל-{1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] הוחזרו {0} שורות ו-{1} עמודות"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] בוצע, {0} שורות הושפעו"

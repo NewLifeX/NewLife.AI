@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Nicht-Abfrageoperation [{0}] ist verboten (QuerySqlAllowedOperations ist leer); nur SELECT/WITH-Abfragen sind erlaubt"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Nicht-Abfrageoperation [{0}] ist nicht erlaubt. Erlaubte Operationen: {1}; nur SELECT/WITH-Abfragen sind erlaubt"
 "SQL execution failed: {0}": "SQL-Ausführung fehlgeschlagen: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} Tabellen gefunden ({1} nach Filterung)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} Tabellen gefunden ({1} erlaubt, {2} blockiert)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Ergebnis hat {0} Zeilen, auf {1} gekürzt"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0} Zeilen und {1} Spalten zurückgegeben"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Ausgeführt, {0} Zeilen betroffen"

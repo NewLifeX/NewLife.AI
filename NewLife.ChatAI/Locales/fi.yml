@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Ei-kyselytoiminto [{0}] on kielletty (QuerySqlAllowedOperations on tyhjä); vain SELECT/WITH-kyselyt ovat sallittuja"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Ei-kyselytoiminto [{0}] ei ole sallittu. Sallitut toiminnot: {1}; vain SELECT/WITH-kyselyt ovat sallittuja"
 "SQL execution failed: {0}": "SQL-suoritus epäonnistui: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Löytyi {0} taulua ({1} suodatuksen jälkeen)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Löytyi {0} taulua ({1} sallittua, {2} estettyä)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Tuloksessa on {0} riviä, katkaistu {1} riviin"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Palautti {0} riviä, {1} saraketta"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Suoritettu, {0} riviä muuttui"

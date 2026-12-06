@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Operace mimo dotazování [{0}] je zakázána (QuerySqlAllowedOperations je prázdné); povoleny jsou pouze dotazy SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Operace mimo dotazování [{0}] není povolena. Povolené operace: {1}; povoleny jsou pouze dotazy SELECT/WITH"
 "SQL execution failed: {0}": "Provedení SQL selhalo: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Nalezeno tabulek: {0} (po filtrování {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Nalezeno tabulek: {0} (povoleno {1}, zakázáno {2})"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Výsledek má {0} řádků, zkráceno na {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Vráceno řádků: {0}, sloupců: {1}"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Provedeno, ovlivněno řádků: {0}"

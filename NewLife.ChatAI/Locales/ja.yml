@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "非クエリ操作 [{0}] は禁止されています（QuerySqlAllowedOperations が空です）。SELECT/WITH クエリのみ許可されています"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "非クエリ操作 [{0}] は許可されていません。現在許可されている操作: {1}。SELECT/WITH クエリのみ許可されています"
 "SQL execution failed: {0}": "SQL の実行に失敗しました: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} 個のテーブルに一致しました（フィルタ後 {1} 個）"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} 個のテーブルに一致しました（許可 {1} 個、ブロック {2} 個）"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] 結果は {0} 行です。{1} 行に切り詰めました"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0} 行 {1} 列を返しました"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] 実行完了、{0} 行に影響"

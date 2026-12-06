@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Thao tác không phải truy vấn [{0}] bị cấm (QuerySqlAllowedOperations đang trống). Chỉ cho phép truy vấn SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Không được phép thực hiện thao tác không phải truy vấn [{0}]. Các thao tác được phép: {1}; chỉ cho phép truy vấn SELECT/WITH"
 "SQL execution failed: {0}": "Thực thi SQL thất bại: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Khớp {0} bảng ({1} sau khi lọc)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Khớp {0} bảng ({1} được phép, {2} bị chặn)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Kết quả có {0} dòng, đã cắt còn {1} dòng"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Trả về {0} dòng, {1} cột"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Đã thực thi, ảnh hưởng {0} dòng"

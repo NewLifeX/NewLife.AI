@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "A(z) [{0}] nem lekérdezési művelet tiltott (a QuerySqlAllowedOperations üres); csak SELECT/WITH lekérdezések engedélyezettek"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "A(z) [{0}] nem lekérdezési művelet nem engedélyezett. Engedélyezett műveletek: {1}; csak SELECT/WITH lekérdezések engedélyezettek"
 "SQL execution failed: {0}": "Az SQL végrehajtása sikertelen: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Talált táblák: {0} (szűrés után {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Talált táblák: {0} (engedélyezett {1}, tiltott {2})"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Az eredmény {0} sort tartalmaz, {1} sorra csonkolva"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Visszaadott sorok: {0}, oszlopok: {1}"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Végrehajtva, érintett sorok: {0}"
