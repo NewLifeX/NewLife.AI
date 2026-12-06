@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { escapeHtml, createNonce, renderHtml, BASE_STYLE } from './html';
 import { t } from '../shared/i18n';
 import { formatCosts, formatMoney } from '../usage/cost';
+import { formatCompact, rangeWindowLabel } from '../usage/format';
 import { aggregateDashboard, rangeStartMs, type DayBucket, type GroupTotals, type PeriodSummary, type UsageAggregate, type UsageRange, type UsageRecord } from '../usage/store';
 import type { UsageStore } from '../usage/store';
 import type { ConfigStore } from '../shared/config';
@@ -226,7 +227,7 @@ document.addEventListener('click', (event) => {
   ): string {
     const nonce = createNonce();
     const chartDays = lastDays(aggregate.byDay, now, 30);
-    const summaryHtml = this.renderSummary(summary);
+    const summaryHtml = this.renderSummary(summary, now);
     const chartHtml = this.renderChart(chartDays);
     const vendorHtml = this.renderGroups(aggregate.byVendor, t('按服务商', 'By provider'));
     const modelHtml = this.renderGroups(aggregate.byModel, t('按模型', 'By model'));
@@ -256,16 +257,22 @@ document.addEventListener('click', (event) => {
   <button class="secondary" data-action="export">${escapeHtml(t('导出 CSV', 'Export CSV'))}</button>
   <button class="secondary" data-action="setBudget">${escapeHtml(t('设置预算', 'Set budget'))}</button>
   <button class="secondary" data-action="manage">${escapeHtml(t('管理模型', 'Manage models'))}</button>
-  <button class="secondary" data-action="priceIssue">${escapeHtml(t('价格问题', 'Pricing issue'))}</button>
+  <button class="secondary" data-action="priceIssue" title="${escapeHtml(
+      t('计价与实际账单不符时，到 GitHub 提交计价异常', 'Report a pricing mismatch on GitHub')
+    )}">${escapeHtml(t('反馈价格', 'Report pricing'))}</button>
   <button class="secondary" data-action="clearMonth">${escapeHtml(t('清空本月', 'Clear this month'))}</button>
 </div>
 ${summaryHtml}
+<div class="toolbar" role="group" aria-label="${escapeHtml(t('统计范围', 'Range'))}">
+  <span class="muted">${escapeHtml(t('统计范围', 'Range'))}</span>${rangeButtons}
+</div>
 ${budgetHtml}
-<h2>${escapeHtml(t('最近 30 天趋势', 'Last 30 days'))}</h2>
-${chartHtml}
-<div class="toolbar">${rangeButtons}</div>
 ${vendorHtml}
 ${modelHtml}
+<details class="trend" open>
+  <summary>${escapeHtml(t('最近 30 天趋势', 'Last 30 days'))}</summary>
+  ${chartHtml}
+</details>
 <h2>${escapeHtml(t('最近请求', 'Recent requests'))}</h2>
 ${detailHtml}
 ${corruptLines || truncatedFiles ? `<p class="muted">${escapeHtml(
@@ -288,23 +295,25 @@ document.addEventListener('click', (event) => {
     });
   }
 
-  private renderSummary(summary: Record<UsageRange, PeriodSummary>): string {
+  private renderSummary(summary: Record<UsageRange, PeriodSummary>, now: Date): string {
     const items = (['today', 'week', 'month', 'all'] as const).map((key) => {
       const totals = summary[key];
       const cost = totals.requests === 0 ? '0' : formatCosts(totals.costs);
       const tokens = totals.tokens;
       const ratio = totals.cacheHitRatio;
       return `<div class="card">
-  <div class="muted">${escapeHtml(rangeLabel(key))}</div>
+  <div class="muted">${escapeHtml(rangeLabel(key))} <span class="window">${escapeHtml(rangeWindowLabel(key, now))}</span></div>
   <div class="big">${escapeHtml(cost)}</div>
-  <div>${escapeHtml(t('{0} 次请求 · {1} tokens', '{0} requests · {1} tokens', totals.requests, tokens))}</div>
+  <div>${escapeHtml(t('{0} 次请求 · {1} tokens', '{0} requests · {1} tokens', totals.requests, formatCompact(tokens)))}</div>
   <div class="muted">${escapeHtml(
-    t(
-      '缓存命中率 {0} · 未知费用 {1} 次',
-      'cache hit {0} · {1} unknown-cost requests',
-      ratio === undefined ? t('未知', 'unknown') : `${Math.round(ratio * 100)}%`,
-      totals.unknownCostRequests
-    )
+    totals.requests === 0
+      ? t('暂无数据', 'No data')
+      : t(
+          '缓存命中率 {0} · 未知费用 {1} 次',
+          'cache hit {0} · {1} unknown-cost requests',
+          ratio === undefined ? t('未知', 'unknown') : `${Math.round(ratio * 100)}%`,
+          totals.unknownCostRequests
+        )
   )}</div>
 </div>`;
     });
@@ -313,47 +322,73 @@ document.addEventListener('click', (event) => {
 
   private renderChart(days: DayBucket[]): string {
     if (days.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    const active = days.filter((day) => day.tokens > 0);
+    if (active.length === 0) return `<p class="muted">${escapeHtml(t('最近 30 天暂无调用记录', 'No usage in the last 30 days'))}</p>`;
     const width = 760;
-    const height = 180;
-    const padding = { left: 40, right: 20, top: 10, bottom: 24 };
+    const height = 200;
+    const padding = { left: 46, right: 16, top: 12, bottom: 26 };
     const chartWidth = width - padding.left - padding.right;
     const chartHeight = height - padding.top - padding.bottom;
     const maxTokens = Math.max(1, ...days.map((day) => day.tokens));
     const barWidth = chartWidth / Math.max(days.length, 1);
+    const baseline = padding.top + chartHeight;
+
+    const grid = [1, 2 / 3, 1 / 3, 0]
+      .map((level) => {
+        const y = baseline - level * chartHeight;
+        const label = formatCompact(Math.round(maxTokens * level));
+        return `<line x1="${padding.left}" y1="${y.toFixed(1)}" x2="${width - padding.right}" y2="${y.toFixed(1)}" stroke="var(--vscode-editorWidget-border, #444)" stroke-width="1" opacity="0.35"/><text x="4" y="${(y + 3).toFixed(1)}" font-size="10" fill="var(--vscode-descriptionForeground)">${label}</text>`;
+      })
+      .join('');
+
     const bars = days
       .map((day, index) => {
-        const barHeight = Math.round((day.tokens / maxTokens) * chartHeight);
+        const barHeight = day.tokens > 0 ? Math.max(2, Math.round((day.tokens / maxTokens) * chartHeight)) : 0;
         const x = padding.left + index * barWidth + Math.max(1, barWidth * 0.15);
-        const y = padding.top + chartHeight - barHeight;
+        const y = baseline - barHeight;
         return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, barWidth * 0.7).toFixed(1)}" height="${barHeight}" fill="var(--vscode-charts-blue, #3b82f6)" opacity="0.75"><title>${escapeHtml(
-          `${day.date}: ${day.tokens} tokens, ${day.requests} requests`
+          t('{0}：{1} tokens，{2} 次请求', '{0}: {1} tokens, {2} requests', day.date, day.tokens, day.requests)
         )}</title></rect>`;
       })
       .join('');
+
     const points: string[] = [];
     days.forEach((day, index) => {
       const known = day.cacheHit + day.cacheMiss;
       if (known === 0) return;
-      const ratio = day.cacheHit / known;
       const x = padding.left + index * barWidth + barWidth / 2;
-      const y = padding.top + chartHeight - ratio * chartHeight;
+      const y = baseline - (day.cacheHit / known) * chartHeight;
       points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     });
-    const line = points.length > 1 ? `<polyline points="${points.join(' ')}" fill="none" stroke="var(--vscode-charts-orange, #f59e0b)" stroke-width="2"/>` : '';
-    const labels = days
-      .map((day, index) => ({ day, index }))
-      .filter(({ index }) => index % Math.ceil(days.length / 8) === 0)
-      .map(({ day, index }) => {
+    const single = points.length === 1 ? points[0].split(',') : undefined;
+    const line =
+      points.length > 1
+        ? `<polyline points="${points.join(' ')}" fill="none" stroke="var(--vscode-charts-orange, #f59e0b)" stroke-width="2"/>`
+        : single
+          ? `<circle cx="${single[0]}" cy="${single[1]}" r="3" fill="var(--vscode-charts-orange, #f59e0b)"/>`
+          : '';
+
+    const marks = new Set([0, days.length - 1]);
+    for (let index = 1; index < 4; index++) marks.add(Math.round((days.length - 1) * (index / 4)));
+    const labels = [...marks]
+      .sort((a, b) => a - b)
+      .map((index) => {
+        const day = days[index];
         const x = padding.left + index * barWidth + barWidth / 2;
-        return `<text x="${x.toFixed(1)}" y="${height - 6}" font-size="10" fill="var(--vscode-descriptionForeground)">${escapeHtml(
+        return `<text x="${x.toFixed(1)}" y="${height - 8}" font-size="10" text-anchor="middle" fill="var(--vscode-descriptionForeground)">${escapeHtml(
           day.date.slice(5)
         )}</text>`;
       })
       .join('');
-    const maxLabel = `<text x="4" y="${padding.top + 8}" font-size="10" fill="var(--vscode-descriptionForeground)">${maxTokens}</text>`;
-    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(t('每日 token 与缓存命中率', 'Daily tokens and cache hit rate'))}">
-${maxLabel}${bars}${line}${labels}
-</svg>`;
+
+    const hint =
+      active.length === 1
+        ? `<p class="muted small">${escapeHtml(t('最近 30 天只有 1 天有记录（{0}）', 'Only one day of usage in the last 30 days ({0})', active[0].date))}</p>`
+        : '';
+    return `${hint}<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(
+      t('每日 token 与缓存命中率', 'Daily tokens and cache hit rate')
+    )}">${grid}${bars}${line}${labels}</svg>
+<p class="legend muted small"><span class="swatch bar"></span>${escapeHtml(t('每日 tokens', 'Daily tokens'))} <span class="swatch line"></span>${escapeHtml(t('缓存命中率', 'Cache hit rate'))}</p>`;
   }
 
   private renderGroups(groups: GroupTotals[], title: string): string {
@@ -365,7 +400,7 @@ ${maxLabel}${bars}${line}${labels}
         return `<tr>
 <td>${escapeHtml(displayGroupKey(group.key))}</td>
 <td class="num">${group.requests}</td>
-<td class="num">${group.prompt + group.completion}</td>
+<td class="num" title="${group.prompt + group.completion}">${formatCompact(group.prompt + group.completion)}</td>
 <td class="num">${escapeHtml(cost)}</td>
 <td class="num">${group.unknownCostRequests}</td>
 </tr>`;
@@ -443,11 +478,19 @@ ${maxLabel}${bars}${line}${labels}
 }
 
 const DASHBOARD_STYLE = `
-.toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 14px 0; }
 .big { font-size: 1.5em; font-weight: 600; margin: 4px 0; }
+.window { opacity: 0.75; margin-left: 4px; }
+.small { font-size: 0.9em; }
 .scroll { overflow-x: auto; }
+details.trend { margin: 12px 0; }
+details.trend > summary { cursor: pointer; font-weight: 600; font-size: 1.1em; margin: 6px 0; }
 svg { width: 100%; height: auto; max-height: 220px; }
+.legend { display: flex; align-items: center; gap: 6px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; }
+.swatch.bar { background: var(--vscode-charts-blue, #3b82f6); }
+.swatch.line { background: var(--vscode-charts-orange, #f59e0b); height: 3px; }
 `;
 
 function rangeLabel(range: 'today' | 'week' | 'month' | 'all'): string {
@@ -467,7 +510,8 @@ function displayGroupKey(key: string): string {
   return key.includes('/') ? key.replace('/', ' / ') : key;
 }
 
-function lastDays(byDay: DayBucket[], now: Date, count: number): DayBucket[] {  const map = new Map(byDay.map((day) => [day.date, day]));
+function lastDays(byDay: DayBucket[], now: Date, count: number): DayBucket[] {
+  const map = new Map(byDay.map((day) => [day.date, day]));
   const result: DayBucket[] = [];
   for (let index = count - 1; index >= 0; index--) {
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - index);
