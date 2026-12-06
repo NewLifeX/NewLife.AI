@@ -6,6 +6,9 @@ node_modules/**
 **/.gitkeep
 .gitignore
 tsconfig.json
+tsconfig.test.json
+vitest.config.*
 esbuild.js
 pnpm-lock.yaml
 **/*.map
+.tmp/**
