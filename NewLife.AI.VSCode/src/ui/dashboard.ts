@@ -17,6 +17,9 @@ import { newIssueUrl, renderHelpFooter } from './links';
 import { readCopilotSessions } from '../usage/copilotSessions';
 import { attributeRequests, type AttributionResult, type SessionGroup } from '../usage/attribution';
 
+/** 请求序列图最多绘制的请求数，避免数据过多时线条糊成一团 */
+const SERIES_LIMIT = 120;
+
 export interface DashboardDeps {
   store: UsageStore;
   config: ConfigStore;
@@ -233,7 +236,9 @@ document.addEventListener('click', (event) => {
     const nonce = createNonce();
     const chartDays = lastDays(aggregate.byDay, now, 30);
     const summaryHtml = this.renderSummary(summary, now);
-    const chartHtml = this.renderChart(chartDays);
+    const chartHtml = this.renderSeries(rangeRecords);
+    const dayChartHtml = this.renderChart(chartDays);
+    const kpiHtml = this.renderKpi(aggregate, rangeRecords);
     const vendorHtml = this.renderGroups(aggregate.byVendor, t('按服务商', 'By provider'));
     const modelHtml = this.renderGroups(aggregate.byModel, t('按模型', 'By model'));
     const sessionsHtml = this.renderSessions(rangeRecords, attribution, now);
@@ -273,15 +278,19 @@ ${summaryHtml}
   <span class="muted">${escapeHtml(t('统计范围', 'Range'))}</span>${rangeButtons}
 </div>
 ${budgetHtml}
-${vendorHtml}
-${modelHtml}
+<h2 class="section">${escapeHtml(t('概览', 'Overview'))}</h2>
+${kpiHtml}
+<h2 class="section">${escapeHtml(t('关键趋势', 'Key trends'))}</h2>
+${chartHtml}
 <details class="trend" open>
   <summary>${escapeHtml(t('最近 30 天趋势', 'Last 30 days'))}</summary>
-  ${chartHtml}
+  ${dayChartHtml}
 </details>
-<h2>${escapeHtml(t('最近会话', 'Recent sessions'))}</h2>
+${vendorHtml}
+${modelHtml}
+<h2 class="section">${escapeHtml(t('最近会话', 'Recent sessions'))}</h2>
 ${sessionsHtml}
-<h2>${escapeHtml(t('最近请求', 'Recent requests'))}</h2>
+<h2 class="section">${escapeHtml(t('最近请求', 'Recent requests'))}</h2>
 ${detailHtml}
 ${corruptLines || truncatedFiles ? `<p class="muted">${escapeHtml(
       t('账本中跳过 {0} 行损坏数据、{1} 个不完整文件。', 'Skipped {0} corrupt lines and {1} truncated files.', corruptLines, truncatedFiles)
@@ -327,6 +336,45 @@ document.addEventListener('click', (event) => {
 </div>`;
     });
     return `<div class="cards">${items.join('\n')}</div>`;
+  }
+
+  /** 概览 KPI：总费用、缓存命中率、总 Token、平均耗时 */
+  private renderKpi(aggregate: UsageAggregate, records: readonly UsageRecord[]): string {
+    const totals = aggregate.totals;
+    const errors = records.filter((record) => record.status === 'error').length;
+    const known = (totals.cacheHit ?? 0) + (totals.cacheMiss ?? 0);
+    const tokenTotal = (totals.prompt ?? 0) + (totals.completion ?? 0);
+    const peak = records.reduce((max, record) => Math.max(max, record.usage?.prompt ?? 0), 0);
+    const avgMs = records.length > 0 ? Math.round(records.reduce((sum, record) => sum + (record.ms ?? 0), 0) / records.length) : 0;
+    const items: [string, string, string][] = [
+      [
+        t('总费用（估算）', 'Estimated cost'),
+        totals.requests === 0 ? '0' : formatCosts(totals.costs),
+        t('{0} 次请求 · {1} 次失败', '{0} requests · {1} failed', totals.requests, errors),
+      ],
+      [
+        t('缓存命中率', 'Cache hit rate'),
+        known > 0 ? formatPercent(totals.cacheHit / known) : '-',
+        t('命中 {0} / 未命中 {1}', 'hit {0} / miss {1}', formatCompact(totals.cacheHit), formatCompact(totals.cacheMiss)),
+      ],
+      [
+        t('总 Token', 'Total tokens'),
+        formatCompact(tokenTotal),
+        t('峰值上下文 {0}', 'peak context {0}', formatCompact(peak)),
+      ],
+      [
+        t('平均耗时', 'Avg latency'),
+        `${avgMs}ms`,
+        t('含首字与生成', 'incl. TTFT and generation'),
+      ],
+    ];
+    return `<div class="kpis">${items
+      .map(
+        ([label, value, sub]) => `<div class="kpi"><div class="kpi-label">${escapeHtml(label)}</div><div class="kpi-big">${escapeHtml(
+          value
+        )}</div><div class="kpi-sub">${escapeHtml(sub)}</div></div>`
+      )
+      .join('')}</div>`;
   }
 
   private renderChart(days: DayBucket[]): string {
@@ -398,6 +446,78 @@ document.addEventListener('click', (event) => {
       t('每日 token 与缓存命中率', 'Daily tokens and cache hit rate')
     )}">${grid}${bars}${line}${labels}</svg>
 <p class="legend muted small"><span class="swatch bar"></span>${escapeHtml(t('每日 tokens', 'Daily tokens'))} <span class="swatch line"></span>${escapeHtml(t('缓存命中率', 'Cache hit rate'))}</p>`;
+  }
+
+  /**
+   * 请求序列图（设计稿第 2 节）：把选中范围的请求按时间顺序画成折线。
+   * 左轴为 token 数（输入/命中/未命中），右轴为单次费用，最多取最近 {@link SERIES_LIMIT} 条以保证可读性。
+   */
+  private renderSeries(records: readonly UsageRecord[]): string {
+    if (records.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    const series = [...records].sort((a, b) => a.ts - b.ts).slice(-SERIES_LIMIT);
+    const width = 760;
+    const height = 240;
+    const padding = { left: 48, right: 58, top: 12, bottom: 26 };
+    const innerWidth = width - padding.left - padding.right;
+    const innerHeight = height - padding.top - padding.bottom;
+    const baseline = padding.top + innerHeight;
+    const x = (index: number) => padding.left + (series.length <= 1 ? innerWidth / 2 : (index / (series.length - 1)) * innerWidth);
+
+    const prompt = series.map((record) => record.usage?.prompt ?? 0);
+    const hit = series.map((record) => record.usage?.cacheHit ?? 0);
+    const miss = series.map((record) => record.usage?.cacheMiss ?? 0);
+    const costs = series.map((record) => record.cost ?? 0);
+    const maxTokens = Math.max(1, ...prompt) * 1.08;
+    const maxCost = Math.max(0.0001, ...costs) * 1.15;
+    const yToken = (value: number) => baseline - (value / maxTokens) * innerHeight;
+    const yCost = (value: number) => baseline - (value / maxCost) * innerHeight;
+
+    const grid = [0, 0.25, 0.5, 0.75, 1]
+      .map((level) => {
+        const y = baseline - level * innerHeight;
+        return `<line x1="${padding.left}" y1="${y.toFixed(1)}" x2="${width - padding.right}" y2="${y.toFixed(1)}" stroke="var(--vscode-editorWidget-border, #444)" stroke-width="1" opacity="0.35"/><text x="${padding.left - 6}" y="${(y + 3).toFixed(1)}" font-size="10" text-anchor="end" fill="var(--vscode-descriptionForeground)">${formatCompact(Math.round(maxTokens * level))}</text><text x="${width - padding.right + 6}" y="${(y + 3).toFixed(1)}" font-size="10" fill="var(--vscode-descriptionForeground)">${escapeHtml(formatMoney(maxCost * level, 'CNY'))}</text>`;
+      })
+      .join('');
+
+    const polyline = (values: number[], toY: (value: number) => number, color: string, dash = '') =>
+      values.length > 1
+        ? `<polyline points="${values.map((value, index) => `${x(index).toFixed(1)},${toY(value).toFixed(1)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="1.6"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`
+        : values.length === 1
+          ? `<circle cx="${x(0).toFixed(1)}" cy="${toY(values[0]).toFixed(1)}" r="3" fill="${color}"/>`
+          : '';
+    const lines =
+      polyline(prompt, yToken, 'var(--vscode-charts-purple, #a855f7)') +
+      polyline(hit, yToken, 'var(--vscode-charts-green, #22c55e)') +
+      polyline(miss, yToken, 'var(--vscode-charts-orange, #f59e0b)', '3 2') +
+      polyline(costs, yCost, 'var(--vscode-charts-blue, #3b82f6)');
+
+    const marks = new Set([0, series.length - 1]);
+    for (let index = 1; index < 6; index++) marks.add(Math.round((series.length - 1) * (index / 6)));
+    const labels = [...marks]
+      .sort((a, b) => a - b)
+      .map(
+        (index) =>
+          `<text x="${x(index).toFixed(1)}" y="${height - 8}" font-size="10" text-anchor="middle" fill="var(--vscode-descriptionForeground)">${escapeHtml(
+            formatTime(series[index].ts).slice(11, 16)
+          )}</text>`
+      )
+      .join('');
+
+    const legend = [
+      ['var(--vscode-charts-purple, #a855f7)', t('输入上下文', 'Prompt context')],
+      ['var(--vscode-charts-green, #22c55e)', t('缓存命中', 'Cache hit')],
+      ['var(--vscode-charts-orange, #f59e0b)', t('缓存未命中', 'Cache miss')],
+      ['var(--vscode-charts-blue, #3b82f6)', t('单次费用', 'Cost per request')],
+    ]
+      .map(
+        ([color, label]) =>
+          `<span><i class="line-swatch" style="background:${color}"></i>${escapeHtml(label)}</span>`
+      )
+      .join('');
+    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(
+      t('请求级 token 与费用趋势', 'Per-request token and cost trend')
+    )}">${grid}${lines}${labels}</svg>
+<p class="legend-row muted small">${legend}</p>`;
   }
 
   private renderGroups(groups: GroupTotals[], title: string): string {
@@ -486,11 +606,11 @@ document.addEventListener('click', (event) => {
           : '';
         const think = session?.thinkingLevel ? `<span class="muted">${t('思考', 'Thinking')} <b>${escapeHtml(session.thinkingLevel)}</b></span>` : '';
         const approx = group.approx ? `<span class="muted" title="${escapeHtml(t('并发会话重叠，按时间窗近似归属', 'Overlapping sessions; approximate by time window'))}">${t('（近似）', '(approx)')}</span>` : '';
-        return `<details class="card session-card">
+        return `<details class="session-card">
 <summary><span class="session-title">${escapeHtml(title)}${approx}</span>
-<span class="muted">${window ? escapeHtml(window) + ' · ' : ''}${span} · ${reqs.length} ${t('请求', 'reqs')} · ${escapeHtml(formatCosts(cost))} · ${t('缓存', 'cache')} ${rate}</span></summary>
-<div class="session-meta">${changes} ${think}</div>
-${this.renderDetails(reqs.slice(-50).reverse())}
+<span class="muted">${window ? escapeHtml(window) + ' · ' : ''}${span} · ${reqs.length} ${t('请求', 'reqs')} · ${escapeHtml(formatCosts(cost))} · ${t('缓存', 'cache')} ${rate}</span>
+<span class="session-meta">${changes}${think}</span></summary>
+<div class="session-detail">${this.renderDetails(reqs.slice(-50).reverse())}</div>
 </details>`;
       })
       .join('');
@@ -533,17 +653,30 @@ const DASHBOARD_STYLE = `
 .big { font-size: 1.5em; font-weight: 600; margin: 4px 0; }
 .window { opacity: 0.75; margin-left: 4px; }
 .scroll { overflow-x: auto; }
+h2.section { margin-top: 26px; padding-bottom: 6px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.kpi { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); border-radius: 8px; padding: 10px 12px; background: var(--vscode-editorWidget-background); }
+.kpi-label { color: var(--vscode-descriptionForeground); font-size: 0.85em; }
+.kpi-big { font-size: 1.5em; font-weight: 700; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.kpi-sub { color: var(--vscode-descriptionForeground); font-size: 0.85em; }
 details.trend { margin: 12px 0; }
-details.trend > summary { cursor: pointer; font-weight: 600; font-size: 1.1em; margin: 6px 0; }
-svg { width: 100%; height: auto; max-height: 220px; }
+details.trend > summary { cursor: pointer; font-weight: 600; font-size: 1.05em; margin: 8px 0 4px; }
+svg { width: 100%; height: auto; max-height: 260px; }
 .legend { display: flex; align-items: center; gap: 6px; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 14px; margin: 4px 0 8px; }
+.line-swatch { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; border-radius: 1px; }
 .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 8px; }
 .swatch.bar { background: var(--vscode-charts-blue, #3b82f6); }
 .swatch.line { background: var(--vscode-charts-orange, #f59e0b); height: 3px; }
-details.session-card { background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); border-radius: 6px; margin: 8px 0; padding: 8px 12px; }
-details.session-card > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+details.session-card { background: var(--vscode-editorWidget-background, #252526); border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); border-radius: 8px; margin: 8px 0; }
+details.session-card > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; padding: 10px 14px; list-style: none; }
+details.session-card > summary::-webkit-details-marker { display: none; }
+details.session-card > summary:hover { background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.1)); }
+details.session-card > summary::before { content: '▶'; color: var(--vscode-descriptionForeground); font-size: 0.7em; transition: transform 0.15s; }
+details.session-card[open] > summary::before { transform: rotate(90deg); }
 details.session-card > summary .session-title { font-weight: 600; }
-.session-meta { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 2px; font-size: 0.9em; }
+details.session-card > summary .session-meta { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+details.session-card > .session-detail { padding: 4px 14px 12px; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25)); overflow-x: auto; }
 `;
 
 function rangeLabel(range: 'today' | 'week' | 'month' | 'all'): string {
