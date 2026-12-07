@@ -20,7 +20,7 @@ describe('html', () => {
     expect(html).toContain(`script-src 'nonce-${nonce}'`);
     expect(html).toContain(`style-src 'nonce-${nonce}'`);
     expect(html).toContain("default-src 'none'");
-    expect(html).toContain('img-src data:');
+    expect(html).toContain('img-src data: vscode-resource:');
     expect(html).not.toContain('unsafe-inline');
     expect(html).toContain('<p>hello</p>');
   });
