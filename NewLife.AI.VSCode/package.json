@@ -2,7 +2,7 @@
   "name": "newlife-ai-provider",
   "displayName": "NewLife AI Provider",
   "description": "新生命AI多模型：在 VS Code Chat 中接入多家 OpenAI 兼容模型服务商，并查看请求级用量与成本。",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "publisher": "NewLife",
   "license": "MIT",
   "icon": "media/leaf.png",
