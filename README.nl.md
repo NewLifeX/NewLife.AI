@@ -255,7 +255,7 @@ Breng DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconF
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Installeer via de Marketplace (**publisher `NewLife`, extensie `newlife-ai-provider`**) of een VSIX en voer `NewLife AI: Manage Model Providers` uit via het opdrachtenpalet. Vereist desktop VS Code 1.104+ met Copilot Chat. Zie [de README van de extensie](NewLife.AI.VSCode/README.md) voor meer informatie.
+Installeer via de Marketplace (**publisher `NewLife`, extensie `newlife-ai-provider`**) of een VSIX en voer `NewLife AI: Manage Model Providers` uit via het opdrachtenpalet. Vereist desktop VS Code 1.104+ met Copilot Chat. Zie [de README van de extensie](NewLife.AI.VSCode/README.en.md) voor meer informatie.
 
 ---
 

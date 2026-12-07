@@ -253,7 +253,7 @@ DeepSeek، Alibaba Cloud Bailian، Tencent Hunyuan، Volcengine Ark، SiliconFlo
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-از Marketplace نصب کنید (**ناشر `NewLife`، افزونه `newlife-ai-provider`**) یا از VSIX، سپس دستور `NewLife AI: Manage Model Providers` را از پالت فرمان اجرا کنید. به VS Code دسکتاپ 1.104+ به همراه Copilot Chat نیاز دارد. برای جزئیات، [راهنمای افزونه](NewLife.AI.VSCode/README.md) را ببینید.
+از Marketplace نصب کنید (**ناشر `NewLife`، افزونه `newlife-ai-provider`**) یا از VSIX، سپس دستور `NewLife AI: Manage Model Providers` را از پالت فرمان اجرا کنید. به VS Code دسکتاپ 1.104+ به همراه Copilot Chat نیاز دارد. برای جزئیات، [راهنمای افزونه](NewLife.AI.VSCode/README.en.md) را ببینید.
 
 ---
 

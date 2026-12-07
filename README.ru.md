@@ -250,7 +250,7 @@ NewLife.ChatAI включает встроенный мультипротоко�
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-校褋褌邪薪芯胁懈褌械 懈蟹 Marketplace (**懈蟹写邪褌械谢褜 `NewLife`, 褉邪褋褕懈褉械薪懈械 `newlife-ai-provider`**) 懈谢懈 褔械褉械蟹 VSIX, 蟹邪褌械屑 胁褘锌芯谢薪懈褌械 `NewLife AI: Manage Model Providers` 懈蟹 泻芯屑邪薪写薪芯泄 锌邪谢懈褌褉褘. 孝褉械斜褍械褌褋褟 薪邪褋褌芯谢褜薪褘泄 VS Code 1.104+ 褋 Copilot Chat. 袩芯写褉芯斜薪芯褋褌懈 鈥?胁 [README 褉邪褋褕懈褉械薪懈褟](NewLife.AI.VSCode/README.md).
+校褋褌邪薪芯胁懈褌械 懈蟹 Marketplace (**懈蟹写邪褌械谢褜 `NewLife`, 褉邪褋褕懈褉械薪懈械 `newlife-ai-provider`**) 懈谢懈 褔械褉械蟹 VSIX, 蟹邪褌械屑 胁褘锌芯谢薪懈褌械 `NewLife AI: Manage Model Providers` 懈蟹 泻芯屑邪薪写薪芯泄 锌邪谢懈褌褉褘. 孝褉械斜褍械褌褋褟 薪邪褋褌芯谢褜薪褘泄 VS Code 1.104+ 褋 Copilot Chat. 袩芯写褉芯斜薪芯褋褌懈 鈥?胁 [README 褉邪褋褕懈褉械薪懈褟](NewLife.AI.VSCode/README.en.md).
 
 ---
 

@@ -251,7 +251,7 @@ DeepSeek, 알리바바 클라우드 바이롄(百炼), 텐센트 훈위안, 볼�
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Marketplace(**publisher `NewLife`, extension `newlife-ai-provider`**)에서 설치하거나 VSIX로 설치한 뒤, 명령 팔레트에서 `NewLife AI: Manage Model Providers`를 실행합니다. 데스크톱 VS Code 1.104+와 Copilot Chat이 필요합니다. 자세한 내용은 [확장 README](NewLife.AI.VSCode/README.md)를 참고하십시오.
+Marketplace(**publisher `NewLife`, extension `newlife-ai-provider`**)에서 설치하거나 VSIX로 설치한 뒤, 명령 팔레트에서 `NewLife AI: Manage Model Providers`를 실행합니다. 데스크톱 VS Code 1.104+와 Copilot Chat이 필요합니다. 자세한 내용은 [확장 README](NewLife.AI.VSCode/README.en.md)를 참고하십시오.
 
 ---
 

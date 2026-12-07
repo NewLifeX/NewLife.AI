@@ -240,7 +240,7 @@ DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, M
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Marketplace'ten (**publisher `NewLife`, uzant谋 `newlife-ai-provider`**) veya bir VSIX dosyas谋ndan y眉kleyin, ard谋ndan komut paletinden `NewLife AI: Manage Model Providers` komutunu 莽al谋艧t谋r谋n. Masa眉st眉 VS Code 1.104+ ve Copilot Chat gerektirir. Ayr谋nt谋lar i莽in [uzant谋 README dosyas谋na](NewLife.AI.VSCode/README.md) bak谋n.
+Marketplace'ten (**publisher `NewLife`, uzant谋 `newlife-ai-provider`**) veya bir VSIX dosyas谋ndan y眉kleyin, ard谋ndan komut paletinden `NewLife AI: Manage Model Providers` komutunu 莽al谋艧t谋r谋n. Masa眉st眉 VS Code 1.104+ ve Copilot Chat gerektirir. Ayr谋nt谋lar i莽in [uzant谋 README dosyas谋na](NewLife.AI.VSCode/README.en.md) bak谋n.
 
 ---
 

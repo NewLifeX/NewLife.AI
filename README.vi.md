@@ -251,7 +251,7 @@ NewLife.ChatAI tích hợp sẵn cổng AI đa giao thức. Hệ thống bên th
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Cài đặt từ Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) hoặc từ tệp VSIX, sau đó chạy `NewLife AI: Manage Model Providers` trong bảng lệnh. Yêu cầu VS Code bản máy tính 1.104+ có Copilot Chat. Chi tiết xem tại [README của tiện ích](NewLife.AI.VSCode/README.md).
+Cài đặt từ Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) hoặc từ tệp VSIX, sau đó chạy `NewLife AI: Manage Model Providers` trong bảng lệnh. Yêu cầu VS Code bản máy tính 1.104+ có Copilot Chat. Chi tiết xem tại [README của tiện ích](NewLife.AI.VSCode/README.en.md).
 
 ---
 

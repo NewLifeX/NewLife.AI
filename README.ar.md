@@ -255,7 +255,7 @@ app.Run();
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-ثبّت من Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) أو من ملف VSIX، ثم نفّذ `NewLife AI: Manage Model Providers` من لوحة الأوامر. يتطلب VS Code سطح المكتب 1.104+ مع Copilot Chat. راجع [README الإضافة](NewLife.AI.VSCode/README.md) للتفاصيل.
+ثبّت من Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) أو من ملف VSIX، ثم نفّذ `NewLife AI: Manage Model Providers` من لوحة الأوامر. يتطلب VS Code سطح المكتب 1.104+ مع Copilot Chat. راجع [README الإضافة](NewLife.AI.VSCode/README.en.md) للتفاصيل.
 
 ---
 

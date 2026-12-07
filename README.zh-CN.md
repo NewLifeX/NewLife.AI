@@ -265,7 +265,7 @@ NewLife.ChatAI 内置多协议 AI 网关，第三方系统无需改造即可接�
 
 ![模型服务商管理](Doc/vscode-manage-models.zh.png)
 
-从 Marketplace 安装（**发布者 `NewLife`，扩展 `newlife-ai-provider`**）或用 VSIX，然后在命令面板执行 `NewLife AI: 管理模型服务商`。需要桌面版 VS Code 1.104+ 与 Copilot Chat。详见[扩展说明](NewLife.AI.VSCode/README.zh-CN.md)。
+从 Marketplace 安装（**发布者 `NewLife`，扩展 `newlife-ai-provider`**）或用 VSIX，然后在命令面板执行 `NewLife AI: 管理模型服务商`。需要桌面版 VS Code 1.104+ 与 Copilot Chat。详见[扩展说明](NewLife.AI.VSCode/README.md)。
 
 ---
 

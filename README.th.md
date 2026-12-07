@@ -249,7 +249,7 @@ NewLife.ChatAI มีเกตเวย์ AI แบบหลายโปรโ�
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-ติดตั้งจาก Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) หรือไฟล์ VSIX แล้วรัน `NewLife AI: Manage Model Providers` จาก Command Palette ต้องใช้ VS Code เดสก์ท็อป 1.104+ พร้อม Copilot Chat ดูรายละเอียดได้ที่ [README ของส่วนขยาย](NewLife.AI.VSCode/README.md)
+ติดตั้งจาก Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) หรือไฟล์ VSIX แล้วรัน `NewLife AI: Manage Model Providers` จาก Command Palette ต้องใช้ VS Code เดสก์ท็อป 1.104+ พร้อม Copilot Chat ดูรายละเอียดได้ที่ [README ของส่วนขยาย](NewLife.AI.VSCode/README.en.md)
 
 ---
 

@@ -255,7 +255,7 @@ Hadirkan DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, Silic
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Pasang dari Marketplace (**publisher `NewLife`, ekstensi `newlife-ai-provider`**) atau dari VSIX, lalu jalankan `NewLife AI: Manage Model Providers` dari command palette. Memerlukan VS Code desktop 1.104+ dengan Copilot Chat. Lihat [README ekstensi](NewLife.AI.VSCode/README.md) untuk detailnya.
+Pasang dari Marketplace (**publisher `NewLife`, ekstensi `newlife-ai-provider`**) atau dari VSIX, lalu jalankan `NewLife AI: Manage Model Providers` dari command palette. Memerlukan VS Code desktop 1.104+ dengan Copilot Chat. Lihat [README ekstensi](NewLife.AI.VSCode/README.en.md) untuk detailnya.
 
 ---
 

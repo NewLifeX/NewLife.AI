@@ -251,7 +251,7 @@ DeepSeek、Alibaba Cloud Bailian、Tencent Hunyuan、Volcengine Ark、SiliconFlo
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Marketplace（**発行元 `NewLife`、拡張機能 `newlife-ai-provider`**）または VSIX からインストールし、コマンドパレットで `NewLife AI: Manage Model Providers` を実行します。デスクトップ版 VS Code 1.104+ と Copilot Chat が必要です。詳細は[拡張機能の README](NewLife.AI.VSCode/README.md) を参照してください。
+Marketplace（**発行元 `NewLife`、拡張機能 `newlife-ai-provider`**）または VSIX からインストールし、コマンドパレットで `NewLife AI: Manage Model Providers` を実行します。デスクトップ版 VS Code 1.104+ と Copilot Chat が必要です。詳細は[拡張機能の README](NewLife.AI.VSCode/README.en.md) を参照してください。
 
 ---
 

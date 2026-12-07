@@ -250,7 +250,7 @@ Traga DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconF
 
 ![Manage model providers](Doc/vscode-manage-models.en.png)
 
-Instale pelo Marketplace (**editor `NewLife`, extens茫o `newlife-ai-provider`**) ou via VSIX, depois execute `NewLife AI: Manage Model Providers` na paleta de comandos. Requer VS Code desktop 1.104+ com Copilot Chat. Veja [o README da extens茫o](NewLife.AI.VSCode/README.md) para detalhes.
+Instale pelo Marketplace (**editor `NewLife`, extens茫o `newlife-ai-provider`**) ou via VSIX, depois execute `NewLife AI: Manage Model Providers` na paleta de comandos. Requer VS Code desktop 1.104+ com Copilot Chat. Veja [o README da extens茫o](NewLife.AI.VSCode/README.en.md) para detalhes.
 
 ---
 
