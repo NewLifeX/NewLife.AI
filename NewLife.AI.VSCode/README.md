@@ -1,6 +1,6 @@
 # NewLife AI Provider
 
-[简体中文](README.zh-CN.md) | **English**
+[简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/NewLife.AI.VSCode/README.zh-CN.md) | **English**
 
 > Multi-provider AI for VS Code Chat: bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a NewLife AI Gateway and 3 custom OpenAI-compatible endpoints into VS Code Chat, and review request-level usage and estimated cost on your machine.
 
@@ -10,9 +10,9 @@ Extension ID: `NewLife.newlife-ai-provider`.
 
 ## Screenshots
 
-![Usage dashboard](media/dashboard.en.png)
+![Usage dashboard](https://raw.githubusercontent.com/NewLifeX/NewLife.AI/master/NewLife.AI.VSCode/media/dashboard.en.png)
 
-![Model provider management](media/manage-models.en.png)
+![Model provider management](https://raw.githubusercontent.com/NewLifeX/NewLife.AI/master/NewLife.AI.VSCode/media/manage-models.en.png)
 
 ## Quick start
 

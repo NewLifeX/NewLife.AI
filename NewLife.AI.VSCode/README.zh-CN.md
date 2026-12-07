@@ -1,6 +1,6 @@
 # NewLife AI Provider
 
-**简体中文** | [English](README.md)
+**简体中文** | [English](https://github.com/NewLifeX/NewLife.AI/blob/master/NewLife.AI.VSCode/README.md)
 
 > 新生命AI多模型：把 DeepSeek、阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱、NewLife AI 网关和 3 个自定义 OpenAI 兼容端点接入 VS Code Chat，并在本机查看请求级用量与估算成本。
 
@@ -10,9 +10,9 @@
 
 ## 截图
 
-![用量仪表盘](media/dashboard.zh.png)
+![用量仪表盘](https://raw.githubusercontent.com/NewLifeX/NewLife.AI/master/NewLife.AI.VSCode/media/dashboard.zh.png)
 
-![模型服务商管理](media/manage-models.zh.png)
+![模型服务商管理](https://raw.githubusercontent.com/NewLifeX/NewLife.AI/master/NewLife.AI.VSCode/media/manage-models.zh.png)
 
 ## 快速开始
 
