@@ -41,4 +41,23 @@ describe('attributeRequests', () => {
     expect(groups).toHaveLength(0);
     expect(unattributed).toHaveLength(1);
   });
+
+  it('按工作目录缩小候选，避免其它项目会话串入', () => {
+    const mine = session('mine', 1000, 5000);
+    mine.workdir = 'c:/x/newlife.ai';
+    const other = session('other', 3000, 6000);
+    other.workdir = 'c:/x/other';
+    // 请求落在两者时间窗，只有工作目录匹配的会话参与匹配
+    const { groups } = attributeRequests([rec(4000)], [mine, other], 'C:\\X\\NewLife.AI');
+    expect(groups).toHaveLength(1);
+    expect(groups[0].session?.uri).toBe('mine');
+    expect(groups[0].approx).toBe(true);
+  });
+
+  it('工作目录无匹配时退回全部会话', () => {
+    const s = session('a', 1000, 2000);
+    s.workdir = 'c:/x/somewhere';
+    const { groups } = attributeRequests([rec(1500)], [s], 'c:/x/newlife.ai');
+    expect(groups[0].session?.uri).toBe('a');
+  });
 });

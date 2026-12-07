@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { csvCell, recordsToCsv, formatTime, UTF8_BOM } from '../../src/usage/csv';
+import { csvCell, recordsToCsv, formatClock, formatDate, formatTime, UTF8_BOM } from '../../src/usage/csv';
 import type { UsageRecord } from '../../src/usage/store';
 
 describe('csvCell', () => {
@@ -20,6 +20,15 @@ describe('csvCell', () => {
   it('空值输出空字符串', () => {
     expect(csvCell(null)).toBe('');
     expect(csvCell(undefined)).toBe('');
+  });
+});
+
+describe('formatTime 拆分', () => {
+  it('日期与时分秒可单独格式化', () => {
+    const ts = new Date(2026, 0, 2, 3, 4, 5).getTime();
+    expect(formatDate(ts)).toBe('2026-01-02');
+    expect(formatClock(ts)).toBe('03:04:05');
+    expect(formatTime(ts)).toBe(`${formatDate(ts)} ${formatClock(ts)}`);
   });
 });
 

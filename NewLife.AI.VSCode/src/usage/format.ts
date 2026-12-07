@@ -8,13 +8,13 @@ export function formatCompact(value: number): string {
   return String(value);
 }
 
-/** 0~1 比例转百分比：保留一位小数并向下取整，避免 99.97% 显示成 100% */
+/** 0~1 比例转百分比：固定一位小数并向下取整，避免 99.97% 显示成 100% */
 export function formatPercent(ratio: number): string {
   if (!Number.isFinite(ratio)) return '-';
   const percent = Math.min(100, Math.max(0, ratio * 100));
   if (percent >= 100) return '100%';
   const floored = Math.floor(percent * 10) / 10;
-  return `${floored.toFixed(1).replace(/\.0$/, '')}%`;
+  return `${floored.toFixed(1)}%`;
 }
 
 /** 区间的时间范围，例如 12-06 / 12-01~12-07 / 2026-12 / 全部时间 */

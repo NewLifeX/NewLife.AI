@@ -12,14 +12,14 @@ describe('formatCompact', () => {
 });
 
 describe('formatPercent', () => {
-  it('保留一位小数，且未命中时不会显示成 100%', () => {
+  it('固定保留一位小数，且未命中时不会显示成 100%', () => {
     expect(formatPercent(0.997)).toBe('99.7%');
     expect(formatPercent(0.9993)).toBe('99.9%');
     expect(formatPercent(0.9997)).toBe('99.9%');
     expect(formatPercent(1)).toBe('100%');
-    expect(formatPercent(0.5)).toBe('50%');
+    expect(formatPercent(0.5)).toBe('50.0%');
     expect(formatPercent(0.1234)).toBe('12.3%');
-    expect(formatPercent(0)).toBe('0%');
+    expect(formatPercent(0)).toBe('0.0%');
   });
 });
 

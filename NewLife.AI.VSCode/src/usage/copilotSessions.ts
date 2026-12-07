@@ -24,6 +24,8 @@ export interface CopilotSession {
   sdk?: string;
   /** 项目名 */
   project?: string;
+  /** 会话所属工作目录（本地路径，统一为正斜杠）；库中读不到时缺省 */
+  workdir?: string;
 }
 
 /** 读取结果；available=false 表示当前环境读不到 Copilot 库（应降级） */
@@ -88,14 +90,18 @@ export function readCopilotSessions(globalStorageUriFsPath: string, logger?: Log
       )
       .all();
 
+    const workdirs = readWorkdirs(db);
     const sessions: CopilotSession[] = [];
     for (const row of rows) {
       const start = Number(row.start);
       const end = Number(row.end) || start;
       if (!Number.isFinite(start)) continue;
-      const session: CopilotSession = { uri: String(row.uri), start, end };
+      const uri = String(row.uri);
+      const session: CopilotSession = { uri, start, end };
       applyMetadata(session, row.metadata);
       applyProviderData(session, row.providerData);
+      const workdir = workdirs.get(uri);
+      if (workdir) session.workdir = workdir;
       sessions.push(session);
     }
     return { available: true, sessions };
@@ -109,6 +115,42 @@ export function readCopilotSessions(globalStorageUriFsPath: string, logger?: Log
       // 忽略关闭异常
     }
   }
+}
+
+/**
+ * 读取每个会话的工作目录：`session_state_values` 里的 `copilot.project.uri`（file URI）。
+ * 表或字段缺失属于库结构变化，返回空表后由时间窗归属兜底。
+ */
+function readWorkdirs(db: any): Map<string, string> {
+  const result = new Map<string, string>();
+  let rows: Array<{ session_uri: string; value: string }>;
+  try {
+    rows = db
+      .prepare("SELECT session_uri, value FROM session_state_values WHERE key = 'copilot.project.uri'")
+      .all() as Array<{ session_uri: string; value: string }>;
+  } catch {
+    return result;
+  }
+  for (const row of rows) {
+    const dir = toWorkdir(String(row.value));
+    if (dir) result.set(String(row.session_uri), dir);
+  }
+  return result;
+}
+
+/** file URI 转工作目录：统一小写与正斜杠，去掉末尾斜杠；非 file URI 或空值返回 undefined */
+function toWorkdir(uri: string): string | undefined {
+  let value = uri.trim().replace(/^"+|"+$/g, '');
+  if (!value || !value.startsWith('file:')) return undefined;
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    // 编码异常时保持原样
+  }
+  value = value.replace(/^file:\/\/\/?/i, '/');
+  if (/^\/[a-zA-Z]:\//.test(value)) value = value.slice(1);
+  value = value.replace(/\\/g, '/').toLowerCase();
+  return value.replace(/\/+$/, '') || undefined;
 }
 
 function applyMetadata(session: CopilotSession, raw: unknown): void {

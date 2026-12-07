@@ -32,16 +32,19 @@ const START_TOLERANCE_MS = 60 * 1000;
  * 把账本请求归到 Copilot 会话。
  * 规则：
  * 1. 记录带 sdk 时，与同 sdk 的会话精确匹配；
- * 2. 否则请求时间落在 [start, end+容忍] 且 start 最近的会话，标记为近似；
- * 3. 无匹配则进 unattributed。
+ * 2. 传了工作目录时，只在该目录的会话中按时间窗匹配，避免同机其它项目的会话串入；
+ * 3. 否则请求时间落在 [start, end+容忍] 且 start 最近的会话，标记为近似；
+ * 4. 无匹配则进 unattributed。
  */
 export function attributeRequests(
   records: readonly UsageRecord[],
-  sessions: readonly CopilotSession[]
+  sessions: readonly CopilotSession[],
+  workspaceDir?: string
 ): AttributionResult {
   const bySdk = new Map<string, CopilotSession>();
   for (const s of sessions) if (s.sdk) bySdk.set(s.sdk, s);
 
+  const scoped = workspaceDir ? scopeSessions(sessions, workspaceDir) : sessions;
   const ordered = [...records].sort((a, b) => a.ts - b.ts);
   const map = new Map<CopilotSession | undefined, AttributedRequest[]>();
 
@@ -52,7 +55,7 @@ export function attributeRequests(
     if (record.sdk && bySdk.has(record.sdk)) {
       session = bySdk.get(record.sdk);
     } else {
-      session = findWindow(sessions, record.ts);
+      session = findWindow(scoped, record.ts);
       approx = !!session;
     }
 
@@ -88,4 +91,21 @@ function findWindow(sessions: readonly CopilotSession[], ts: number): CopilotSes
     }
   }
   return best;
+}
+
+/** 把工作目录归一为正斜杠小写，便于与会话工作目录比较 */
+function normalizeDir(dir: string): string {
+  return dir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 只保留工作目录等于当前目录（或位于其子目录）的会话；候选为空时退回全部会话 */
+function scopeSessions(sessions: readonly CopilotSession[], workspaceDir: string): readonly CopilotSession[] {
+  const dir = normalizeDir(workspaceDir);
+  if (!dir) return sessions;
+  const matched = sessions.filter((s) => {
+    if (!s.workdir) return false;
+    const workdir = normalizeDir(s.workdir);
+    return workdir === dir || workdir.startsWith(`${dir}/`);
+  });
+  return matched.length > 0 ? matched : sessions;
 }

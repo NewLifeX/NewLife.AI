@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { DashboardPanel } from '../../src/ui/dashboard';
 import type { ReadResult, UsageRecord } from '../../src/usage/store';
 import { mockState } from '../mocks/vscode';
@@ -99,5 +99,31 @@ describe('用量仪表盘', () => {
 
     expect(html).toContain('<details class="session-card">');
     expect(html).toContain('<div class="session-detail">');
+  });
+
+  it('请求明细合并耗时/首字列，错误记录直接显示错误摘要', async () => {
+    const base = record();
+    recordsSource = () => [
+      { ...base, req: 'req-ok', ms: 1676, ttft: 1676 },
+      { ...base, req: 'req-err', ts: base.ts + 1000, status: 'error', err: '401 Unauthorized: invalid api key' },
+    ];
+    const html = await render();
+
+    expect(html).toContain('耗时/首字ms');
+    expect(html).toContain('1676/1676');
+    expect(html).toContain('401 Unauthorized: invalid api key');
+  });
+
+  it('请求明细时间列同一基准日只写时分秒', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 0, 2, 12, 0, 0));
+    try {
+      const mine = { ...record(), req: 'req-time', ts: new Date(2026, 0, 2, 3, 4, 5).getTime() };
+      recordsSource = () => [mine];
+      const html = await render();
+      expect(html).toContain('<td>03:04:05</td>');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

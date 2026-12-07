@@ -7,7 +7,7 @@ import { aggregateDashboard, rangeStartMs, type DayBucket, type GroupTotals, typ
 import type { UsageStore } from '../usage/store';
 import type { ConfigStore } from '../shared/config';
 import type { Logger } from '../shared/logger';
-import { formatTime } from '../usage/csv';
+import { formatClock, formatDate, formatTime } from '../usage/csv';
 import { exportUsageCsv } from './export';
 import { promptAndSaveBudget } from './budgetUi';
 import { CATALOG_VERSION } from '../providers/catalog';
@@ -98,7 +98,11 @@ export class DashboardPanel {
       const records = all.records.filter((record) => record.ts >= rangeStartMs(this.range, now));
       const budgets = evaluateBudgets(this.deps.config.getState().budget, dashboard.selected, now);
       const attribution = this.deps.globalStoragePath
-        ? attributeRequests(records, readCopilotSessions(this.deps.globalStoragePath, this.deps.logger).sessions)
+        ? attributeRequests(
+            records,
+            readCopilotSessions(this.deps.globalStoragePath, this.deps.logger).sessions,
+            vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
+          )
         : undefined;
       const html = this.render(
         records,
@@ -547,13 +551,16 @@ document.addEventListener('click', (event) => {
 
   private renderDetails(records: readonly UsageRecord[]): string {
     if (records.length === 0) return `<p class="muted">${escapeHtml(t('暂无数据', 'No data'))}</p>`;
+    // 以最早一条所在日期为基准：同一基准日内只写时分秒，跨天补全日期
+    const baseDay = formatDate(records[records.length - 1].ts);
     const rows = records
       .map((record) => {
         const usage = record.usage;
         const cost = record.cost === null || record.cost === undefined ? t('未知', 'unknown') : formatMoney(record.cost, record.cur);
         const rate = hitRatePercent(usage?.cacheHit, usage?.cacheMiss);
+        const time = formatDate(record.ts) === baseDay ? formatClock(record.ts) : formatTime(record.ts);
         return `<tr>
-<td>${escapeHtml(formatTime(record.ts))}</td>
+<td>${escapeHtml(time)}</td>
 <td>${escapeHtml(record.model)}</td>
 <td class="num">${usage?.prompt ?? '-'}</td>
 <td class="num">${usage?.cacheHit ?? '-'}</td>
@@ -561,9 +568,10 @@ document.addEventListener('click', (event) => {
 <td class="num">${rate}</td>
 <td class="num">${usage?.completion ?? '-'}</td>
 <td class="num">${escapeHtml(cost)}</td>
-<td class="num">${record.ms ?? '-'}</td>
-<td class="num">${record.ttft ?? '-'}</td>
-<td>${escapeHtml(statusLabel(record.status))}</td>
+<td class="num" title="${escapeHtml(
+          t('总耗时 / 首字耗时（毫秒）；两值相同表示回复只有一次输出', 'Total / time-to-first-token in ms; equal means a single output')
+        )}">${record.ms ?? '-'}/${record.ttft ?? '-'}</td>
+<td>${statusCell(record)}</td>
 </tr>`;
       })
       .join('');
@@ -576,8 +584,7 @@ document.addEventListener('click', (event) => {
 <th class="num">${escapeHtml(t('命中率', 'Hit rate'))}</th>
 <th class="num">${escapeHtml(t('输出', 'Output'))}</th>
 <th class="num">${escapeHtml(t('费用', 'Cost'))}</th>
-<th class="num">${escapeHtml(t('耗时ms', 'ms'))}</th>
-<th class="num">${escapeHtml(t('首字ms', 'TTFT ms'))}</th>
+<th class="num">${escapeHtml(t('耗时/首字ms', 'ms/TTFT'))}</th>
 <th>${escapeHtml(t('状态', 'Status'))}</th>
 </tr></thead><tbody>${rows}</tbody></table></div>`;
   }
@@ -600,7 +607,7 @@ document.addEventListener('click', (event) => {
         const session = group.session;
         const title = session?.title || t('未命名会话', 'Untitled session');
         const window = reqs.find((r) => r.win)?.win;
-        const span = `${formatTime(reqs[0].ts)}–${formatTime(reqs[reqs.length - 1].ts)}`;
+        const span = formatSpan(reqs[0].ts, reqs[reqs.length - 1].ts);
         const changes = session && session.files
           ? `<span class="muted">${t('变更', 'Changes')} <b style="color:var(--vscode-charts-green)">+${session.additions ?? 0}</b>/<b style="color:var(--vscode-errorForeground)">-${session.deletions ?? 0}</b> · ${session.files} ${t('文件', 'files')}</span>`
           : '';
@@ -704,6 +711,21 @@ function hitRatePercent(hit: number | undefined, miss: number | undefined): stri
   const total = h + m;
   if (total <= 0) return '-';
   return `${((h / total) * 100).toFixed(1)}%`;
+}
+
+/** 会话时间跨度：`2026-12-07 18:28:54–18:33:13`；跨天时结束侧补日期 */
+function formatSpan(startTs: number, endTs: number): string {
+  const start = formatTime(startTs);
+  const end = formatDate(startTs) === formatDate(endTs) ? formatClock(endTs) : formatTime(endTs);
+  return `${start}–${end}`;
+}
+
+/** 状态列：失败/取消且有错误摘要时直接显示摘要，悬停看全文；摘要已脱敏 */
+function statusCell(record: UsageRecord): string {
+  if (record.status !== 'complete' && record.err) {
+    return `<span title="${escapeHtml(record.err)}">${escapeHtml(record.err)}</span>`;
+  }
+  return escapeHtml(statusLabel(record.status));
 }
 
 /** 状态文案 */

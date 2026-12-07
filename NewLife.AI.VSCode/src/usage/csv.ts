@@ -56,11 +56,21 @@ export function recordsToCsv(records: readonly UsageRecord[]): string {
 
 /** 本地时间文本 */
 export function formatTime(ts: number): string {
+  return `${formatDate(ts)} ${formatClock(ts)}`;
+}
+
+/** 本地日期文本，如 2026-12-07 */
+export function formatDate(ts: number): string {
   const date = new Date(ts);
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
-    date.getMinutes()
-  )}:${pad(date.getSeconds())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 本地时分秒文本，如 18:33:13 */
+export function formatClock(ts: number): string {
+  const date = new Date(ts);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
 /** UTF-8 BOM，Excel 打开中文不乱码 */
