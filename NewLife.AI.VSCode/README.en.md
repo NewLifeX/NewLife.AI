@@ -128,7 +128,7 @@ Per model you can override display name, context, max output, image input, tool 
 
 ### Reasoning effort
 
-DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick reasoning effort in the model config: off, low, high, max. Normal chat requests use the chosen level; tool requests (including the web tools below) force thinking off (DeepSeek requires replaying historical `reasoning_content`, which VS Code does not provide).
+DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick reasoning effort in the model config: off, low, high, max. Normal chat requests use the chosen level; tool requests default to thinking off (replaying all historical `reasoning_content` is costly). The extension backfills `reasoning_content` on assistant history: captured reasoning is replayed as-is, and unknown turns use an empty string. Exception: when web search and host tools are both declared, DeepSeek requires thinking, so the extension enables it automatically.
 
 ### DeepSeek web search & fetch
 
@@ -139,7 +139,7 @@ DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick re
 | `newlife-ai-provider.deepseekWebSearch` | `deepseek_web_search` | Web search with citations in the answer |
 | `newlife-ai-provider.deepseekWebFetch` | `deepseek_read_url` | Reads the body of cited pages |
 
-Both default off and can be enabled alone or together. When on, the request uses `tool_choice=auto` and drops sampling params (DeepSeek's requirement) and turns thinking off. Search and fetch are billed by DeepSeek's rules; only `deepseek-flash` is affected.
+Both default off and can be enabled alone or together. When on, the request uses `tool_choice=auto` and drops sampling params (DeepSeek's requirement) and turns thinking off; when web search is combined with host tools, thinking is enabled automatically as DeepSeek requires, with historical `reasoning_content` backfilled. Search and fetch are billed by DeepSeek's rules; only `deepseek-flash` is affected.
 
 ### Status bar, dashboard and `@usage`
 
@@ -195,7 +195,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 
 ## Known limitations
 
-- **Reasoning**: DeepSeek official models offer selectable reasoning effort. Tool requests force thinking off because VS Code cannot replay `reasoning_content` as DeepSeek requires.
+- **Reasoning**: DeepSeek official models offer selectable reasoning effort. Tool requests default to thinking off; the extension backfills `reasoning_content` on assistant history (captured reasoning when available, empty string otherwise) to satisfy DeepSeek's validation. Web search combined with host tools forces thinking on per DeepSeek's requirement.
 - **Web tools**: `deepseek_web_search` / `deepseek_read_url` only affect `deepseek-flash`, run server-side and are billed separately; enabling them disables "required" tool mode for that request.
 - **Remote / browser build**: unverified, not promised.
 - **Multi-window**: each window writes its own JSONL file, de-duplicated by request id on read; clearing a month may remove records other windows are writing.

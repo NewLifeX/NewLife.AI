@@ -128,7 +128,7 @@
 
 ### 推理强度
 
-DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求（含下面开启的联网工具）会强制关闭思考（DeepSeek 要求回传历史 `reasoning_content`，VS Code 不提供）。
+DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求默认关闭思考（开启思考需回传全部历史 `reasoning_content`，开销较大）。扩展会为历史助手消息回填 `reasoning_content`：能捕获到的真实思考原样回传，缺失时用空串占位。例外：联网搜索与宿主工具同时声明时，DeepSeek 官方要求必须开启思考，扩展会自动开启。
 
 ### DeepSeek 联网搜索与抓取
 
@@ -139,7 +139,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 | `newlife-ai-provider.deepseekWebSearch` | `deepseek_web_search` | 联网搜索并在回答中给出引用 |
 | `newlife-ai-provider.deepseekWebFetch` | `deepseek_read_url` | 读取回答中引用的网页正文 |
 
-两个开关默认关闭，可单独或同时打开。开启后扩展会让该请求使用 `tool_choice=auto` 并去掉采样类参数（DeepSeek 官方要求），同时关闭思考。搜索与抓取按 DeepSeek 官方规则计费；只有 `deepseek-flash` 生效，其它模型即使开关打开也不会声明工具。
+两个开关默认关闭，可单独或同时打开。开启后扩展会让该请求使用 `tool_choice=auto` 并去掉采样类参数（DeepSeek 官方要求），同时关闭思考；但联网搜索与宿主工具同时使用时，按官方要求自动开启思考并补齐历史 `reasoning_content`（只有网页抓取时仍关闭思考）。搜索与抓取按 DeepSeek 官方规则计费；只有 `deepseek-flash` 生效，其它模型即使开关打开也不会声明工具。
 
 ### 状态栏、仪表盘与 `@usage`
 
@@ -197,7 +197,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 
 ## 已知限制
 
-- **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；**工具请求会强制关闭思考**，因为 VS Code 不提供历史思考内容，无法满足 DeepSeek 对 `reasoning_content` 回传的要求。
+- **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；工具请求默认关闭思考。扩展会为历史助手消息回填 `reasoning_content`（捕获到的真实思考优先，缺失时用空串）以满足 DeepSeek 校验；联网搜索与宿主工具并用时，官方要求必须开启思考，扩展会自动开启。
 - **联网工具**：`deepseek_web_search` / `deepseek_read_url` 只对 `deepseek-flash` 生效，由 DeepSeek 服务端执行并单独计费；开启后该请求不能使用“必选工具”模式（`tool_choice` 由扩展改为 `auto`）。
 - **远程 / 浏览器版**：未验证，不承诺可用。
 - **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。

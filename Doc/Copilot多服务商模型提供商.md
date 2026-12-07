@@ -567,9 +567,9 @@ interface ResolvedModel {
 
 1. **成对顺序**：assistant 的 `tool_calls` 必须紧跟同 `id` 的 `tool` 消息，顺序错大多数服务商直接 400。
 2. **整轮转换**：转换 VS Code 本次提供的全部消息，不能只转最后一条；历史可能已被宿主裁剪或摘要，不假定它是完整原始对话。
-3. **思考按协议回传**：DeepSeek 官方要求携带 `tools` 的后续请求完整回传历史 `reasoning_content`，否则可能 400；无 tools 时不要求回传。回传可能增加上下文和费用，不向不支持该字段的端点发送。
+3. **思考按协议回传**：DeepSeek 官方要求携带 `tools` 的后续请求完整回传历史 `reasoning_content`，否则 400；无 tools 时不要求回传。实现按工具调用 id（稳定）优先、助手正文兜底，在本进程内缓存模型返回的思考；历史中缺失思考的 assistant 消息一律回填空串占位（官方接受），实际捕获到的思考原样回传。只对 deepseek 模型且请求携带工具时启用，不向其它端点发送。
 
-回传可行性是首版前置验证：检查 VS Code 能否可靠带回所需历史，包含连续工具调用、普通回答、历史截断、重启和多窗口。参考实现使用回传标记，但该机制并非稳定契约；不得依赖进程内按内容猜测会话归属。若不能无损恢复，明确关闭思考模式或拒绝该请求，不静默丢弃思考内容。若设计持久化或标记承载思考内容，须先确认数据位置、保留期和隐私提示。
+回传可行性是首版前置验证：检查 VS Code 能否可靠带回所需历史，包含连续工具调用、普通回答、历史截断、重启和多窗口。参考实现使用回传标记，但该机制并非稳定契约；不得依赖进程内按内容猜测会话归属。当前选择：工具请求默认关闭思考；客户端工具与 `deepseek_web_search` 同用时官方要求必须开启思考，此时按上述 id/正文匹配回传，匹配不到的历史用空串占位（不伪造内容）。若设计持久化或标记承载思考内容，须先确认数据位置、保留期和隐私提示。
 
 ### C.1 服务商差异清单
 
@@ -580,7 +580,7 @@ interface ResolvedModel {
 | OpenRouter | `/models` 自带 `pricing` | 直接采用，覆盖内置表 |
 | 智谱 / 混元 | 缓存字段及计费规则待验证 | 缺失标未知，不假定未命中 |
 | 思考字段 | `reasoning_content`（DeepSeek）/ `reasoning`（部分网关） | 适配器按 `quirks` 映射，两者都认 |
-| DeepSeek 联网工具 | 服务端工具 `deepseek_web_search` / `deepseek_read_url`，仅 `deepseek-flash`；声明后须 `tool_choice=auto` 且不能带采样参数 | 设置开关控制声明；注入时去重并删除 `temperature`/`top_p` 等参数；工具存在时关闭思考 |
+| DeepSeek 联网工具 | 服务端工具 `deepseek_web_search` / `deepseek_read_url`，仅 `deepseek-flash`；声明后须 `tool_choice=auto` 且不能带采样参数；客户端工具与 `deepseek_web_search` 同用时必须处于思考模式 | 设置开关控制声明；注入时去重并删除 `temperature`/`top_p` 等参数；默认关闭思考，同用 `deepseek_web_search` 时强制开启并回填历史 `reasoning_content` |
 
 ## 参考资料与验证范围
 
@@ -625,10 +625,10 @@ interface ResolvedModel {
 
 | 决策 | 原因 |
 |---|---|
-| DeepSeek 官方非 reasoner 模型默认 `thinking: {type:'disabled'}` | 未选推理档位时关闭思考；选档后仅在无工具请求中开启，工具请求仍关闭，避免 `reasoning_content` 协议要求导致 400 |
+| DeepSeek 官方非 reasoner 模型默认 `thinking: {type:'disabled'}` | 未选推理档位时关闭思考；选档后仅在无工具请求中开启，工具请求仍关闭以控制回传开销；历史 assistant 一律回填 `reasoning_content`（捕获到的真实思考优先，缺失用空串），避免协议校验 400 |
 | `configurationSchema` 提供推理档位（关闭/低/高/最高） | VS Code 通过非公开字段渲染档位，并在请求时以 `modelConfiguration.reasoningEffort` 回传；失效只影响档位，不影响对话 |
 | 知识库存“总上下文”，合并时扣除输出上限得到 `maxInputTokens` | VS Code 显示的上下文 = 输入上限 + 输出上限；避免 DeepSeek 1M 显示成 1.4M |
-| DeepSeek 联网工具以设置开关声明服务端工具，并强制 `tool_choice=auto`、去掉采样参数 | 官方服务端工具规则；关闭思考避免 `reasoning_content` 回传冲突；仅 `deepseek-flash` 支持 |
+| DeepSeek 联网工具以设置开关声明服务端工具，并强制 `tool_choice=auto`、去掉采样参数 | 官方服务端工具规则；客户端工具与 `deepseek_web_search` 同用时官方要求必须开启思考（否则 400），此时强制开启并回填/回传历史 `reasoning_content`；仅 `deepseek-flash` 支持 |
 | 仪表盘趋势图用 4 档刻度并标注首尾日期，汇总卡显示真实日期范围 | 原单柱无刻度、卡片只写“今日/本周”容易与状态栏或实际数据误读 |
 | 仪表盘与模型管理页共用页脚链接 | 统一 GitHub 新建 issue 与官网入口，避免各页面分别维护 URL |
 | `@usage` 反馈按钮直接打开预填 issue，不搭建自家反馈服务 | 没有后端也不收集用户数据；反馈类型和 VS Code 版本写进正文，用户可先检查再提交 |
