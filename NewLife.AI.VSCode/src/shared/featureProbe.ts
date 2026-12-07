@@ -6,6 +6,8 @@ export interface FeatureSupport {
   thinkingPart: boolean;
   /** `LanguageModelDataPart.json` 可用 */
   jsonDataPart: boolean;
+  /** `LanguageModelDataPart` 可携带任意 mimeType（用于回传 usage） */
+  dataPart: boolean;
   /** `chat.createChatParticipant` 可用 */
   chatParticipant: boolean;
   /** `lm.registerLanguageModelChatProvider` 可用 */
@@ -20,10 +22,11 @@ export function probeFeatures(api: typeof vscode = vscode): FeatureSupport {
   const anyApi = api as unknown as Record<string, unknown>;
   const lm = anyApi.lm as Record<string, unknown> | undefined;
   const chat = anyApi.chat as Record<string, unknown> | undefined;
-  const dataPart = anyApi.LanguageModelDataPart as { json?: unknown } | undefined;
+  const dataPart = anyApi.LanguageModelDataPart as { json?: unknown; text?: unknown } | undefined;
   return {
     thinkingPart: typeof anyApi.LanguageModelThinkingPart === 'function',
     jsonDataPart: typeof dataPart?.json === 'function',
+    dataPart: typeof dataPart?.text === 'function',
     chatParticipant: typeof chat?.createChatParticipant === 'function',
     languageModelProvider: typeof lm?.registerLanguageModelChatProvider === 'function',
   };

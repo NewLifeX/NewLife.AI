@@ -370,7 +370,7 @@ cost = (cacheHit × 命中价 + cacheMiss × 未命中价 + completion × 输出
 | 每模型配置控件 | `configurationSchema` | **非公开** | 不显示思考强度菜单，固定用默认值 |
 | 选择器价格提示 | `infoText` / `priceCategory` | **非公开**，版本兼容性待验证 | 不显示价格，仪表盘里看 |
 | 思考折叠 | `LanguageModelThinkingPart` | **提案** | 不混入最终正文；工具回传方案未通过验证时禁用该模型思考模式 |
-| 用量回传给 Copilot | `LanguageModelDataPart(mime='usage')` | **未文档化** | 自己记账不受影响 |
+| 用量回传给 Copilot | `LanguageModelDataPart`（`mimeType='usage'`，内容为 OpenAI 原始 `usage` JSON） | **未文档化** | 探测不到 `LanguageModelDataPart.text` 时不上报，自己记账不受影响。宿主据此在“响应详情”显示输入/输出 token，并用 latestModelCall 的时长算 tokens/s；所以服务商没给 usage 时用本地估算兜底，不能报 0 |
 
 ### 10.1 硬约束：不要声明 proposed API
 

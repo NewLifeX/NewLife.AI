@@ -102,7 +102,13 @@ async function setup(
     },
     finish: async () => ({}),
   };
-  const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never);
+  const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never, {
+    thinkingPart: false,
+    jsonDataPart: true,
+    dataPart: true,
+    chatParticipant: false,
+    languageModelProvider: true,
+  });
   const info = (await provider.provideLanguageModelChatInformation({ silent: true } as never, token as never))[0];
   return { provider, info };
 }
@@ -308,6 +314,77 @@ describe('DeepSeek 思考内容回传', () => {
 
     expect(bodies).toHaveLength(1);
     expect(bodies[0].thinking).toEqual({ type: 'disabled' });
+    provider.dispose();
+  });
+});
+
+describe('用量回传给宿主', () => {
+  async function run(respond?: Responder): Promise<Array<{ mimeType: string; data: Uint8Array }>> {
+    const base = await setup(resolved, undefined, respond);
+    const parts: Array<{ mimeType: string; data: Uint8Array }> = [];
+    await base.provider.provideLanguageModelChatResponse(
+      base.info as never,
+      [userMessage] as never,
+      {} as never,
+      { report: (part: { mimeType?: string; data?: Uint8Array }) => parts.push(part as never) } as never,
+      token as never
+    );
+    base.provider.dispose();
+    return parts;
+  }
+
+  function decode(parts: Array<{ mimeType: string; data: Uint8Array }>): unknown {
+    const part = parts.find((item) => item.mimeType === 'usage');
+    return part ? JSON.parse(Buffer.from(part.data).toString('utf8')) : undefined;
+  }
+
+  it('服务商回传 usage 时按 OpenAI 原始结构上报', async () => {
+    const payload = decode(await run());
+    expect(payload).toMatchObject({ prompt_tokens: 1, completion_tokens: 1 });
+  });
+
+  it('服务商未回传 usage 时用估算值兜底，输出不为 0', async () => {
+    const respond: Responder = () => ({
+      body: 'data: {"choices":[{"delta":{"content":"这是一段没有 usage 的回答"}}]}\n\ndata: [DONE]\n\n',
+    });
+    const payload = decode(await run(respond)) as { prompt_tokens: number; completion_tokens: number };
+    expect(payload.prompt_tokens).toBeGreaterThan(0);
+    expect(payload.completion_tokens).toBeGreaterThan(0);
+  });
+
+  it('宿主不支持数据部件时不上报，不影响正文', async () => {
+    const parts: Array<{ mimeType: string; data: Uint8Array }> = [];
+    const registry = {
+      runtime: async () => ({
+        preset: { chatPath: '/chat/completions' },
+        baseUrl: await startServer(),
+        apiKey: 'sk-test',
+        headers: {},
+        includeUsage: false,
+        allowInsecureHttp: false,
+        configured: true,
+      }),
+      resolveSelected: () => [resolved],
+      resolve: () => resolved,
+    };
+    const logger = { getLevel: () => 0, debug() {}, info() {}, warn() {}, error() {} };
+    const recorder = { begin: () => ({ id: 'test', startedAt: Date.now() }), finish: async () => ({}) };
+    const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never, {
+      thinkingPart: false,
+      jsonDataPart: false,
+      dataPart: false,
+      chatParticipant: false,
+      languageModelProvider: true,
+    });
+    const info = (await provider.provideLanguageModelChatInformation({ silent: true } as never, token as never))[0];
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      {} as never,
+      { report: (part: { mimeType?: string; data?: Uint8Array }) => parts.push(part as never) } as never,
+      token as never
+    );
+    expect(parts.some((item) => item.mimeType === 'usage')).toBe(false);
     provider.dispose();
   });
 });

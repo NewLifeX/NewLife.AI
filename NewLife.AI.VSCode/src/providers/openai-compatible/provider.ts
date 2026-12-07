@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { HttpError, validateBaseUrl } from '../../shared/http';
 import { t } from '../../shared/i18n';
 import { LogLevel, type Logger } from '../../shared/logger';
+import { probeFeatures, type FeatureSupport } from '../../shared/featureProbe';
+import type { NormalizedUsage } from '../../shared/types';
 import type { UsageRecorder } from '../../usage/recorder';
 import type { ProviderRegistry } from '../registry';
 import type { ResolvedModel } from '../merge';
@@ -10,6 +12,7 @@ import { configureThinking, openChatStream, type ChatStreamHandle } from './clie
 import { classifyError, type ErrorInfo } from './errors';
 import { attachReasoningContent, convertMessages, convertTools, ReasoningStore } from './messages';
 import { StreamAccumulator } from './stream';
+import { buildUsagePayload } from './usagePart';
 
 /** 带上合并元数据的模型信息，供提供方内部使用 */
 export interface ResolvedModelInformation extends vscode.LanguageModelChatInformation {
@@ -30,6 +33,8 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   private readonly reasoningToolWarned = new Set<string>();
   /** 本进程内捕获的思考内容，供下一次带工具请求回传 */
   private readonly reasoning = new ReasoningStore();
+  /** 宿主能力探测结果；缺省视为不支持数据部件 */
+  private readonly features: FeatureSupport;
 
   /** 模型列表变化事件 */
   readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
@@ -38,8 +43,11 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     private readonly vendor: string,
     private readonly registry: ProviderRegistry,
     private readonly logger: Logger,
-    private readonly recorder: UsageRecorder
-  ) {}
+    private readonly recorder: UsageRecorder,
+    features: FeatureSupport = probeFeatures()
+  ) {
+    this.features = features;
+  }
 
   /** 通知宿主重新拉取模型列表 */
   fireChange(): void {
@@ -198,6 +206,12 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       }
 
       const result = accumulator.finish();
+      const usage = result.usage ?? estimateUsage(convertedMessages, result.text);
+      // 宿主拿到原始 usage 才会在“响应详情”里显示输入/输出 token；这是非公开约定，探测不到就跳过
+      if (this.features.dataPart) {
+        const payload = buildUsagePayload(usage);
+        if (payload) progress.report(new vscode.LanguageModelDataPart(encodeJson(payload), 'usage'));
+      }
       this.reasoning.record(
         result.toolCalls.map((call) => call.id),
         result.text,
@@ -216,7 +230,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
           Date.now() - startedAt
         )
       );
-      await this.recorder.finish(recorderContext, { status: 'complete', usage: result.usage, ttft });
+      await this.recorder.finish(recorderContext, { status: 'complete', usage, ttft });
     } catch (error) {
       if (token.isCancellationRequested || isAbortError(error)) {
         this.logger.info(t('请求已取消', 'Request cancelled'));
@@ -534,6 +548,18 @@ function reasoningConfiguration(model: ResolvedModel): unknown {  const efforts 
 
 /** DeepSeek 服务端联网工具的类型名，用于去重 */
 const WEB_TOOL_TYPES = new Set(['deepseek_web_search', 'deepseek_read_url']);
+
+/** 服务商未回传 usage 时，用请求与已收到正文的估算值兜底，保证宿主仍能显示用量 */
+function estimateUsage(messages: readonly unknown[], output: string): NormalizedUsage {
+  let prompt = 0;
+  for (const message of messages) prompt += estimateMessageTokens(message);
+  return { prompt, completion: estimateTokens(output) };
+}
+
+function encodeJson(value: unknown): Uint8Array {
+  if (typeof TextEncoder === 'function') return new TextEncoder().encode(JSON.stringify(value));
+  return new Uint8Array(Buffer.from(JSON.stringify(value), 'utf8'));
+}
 
 function delay(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
