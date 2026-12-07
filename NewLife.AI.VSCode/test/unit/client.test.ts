@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import { openChatStream, testChatInference } from '../../src/providers/openai-compatible/client';
+import { configureThinking, openChatStream, testChatInference } from '../../src/providers/openai-compatible/client';
 import { HttpError, TimeoutError, NetworkError } from '../../src/shared/http';
 
 const servers: http.Server[] = [];
@@ -167,5 +167,53 @@ describe('openChatStream', () => {
 
   it('HTTP 错误类型可被区分', async () => {
     expect(new HttpError('x', 429, '', new Headers()).status).toBe(429);
+  });
+});
+
+describe('configureThinking', () => {
+  it('无工具且选择档位时开启思考', () => {
+    const body: Record<string, unknown> = {};
+    expect(configureThinking(body, 'deepseek', 'deepseek-flash', 'high')).toBe(false);
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    expect(body.reasoning_effort).toBe('high');
+  });
+
+  it('普通工具请求关闭思考', () => {
+    const body: Record<string, unknown> = {};
+    configureThinking(body, 'deepseek', 'deepseek-flash', 'max', { clientTools: true });
+    expect(body.thinking).toEqual({ type: 'disabled' });
+    expect(body.reasoning_effort).toBeUndefined();
+  });
+
+  it('客户端工具与联网搜索并存时强制开启思考', () => {
+    const body: Record<string, unknown> = {};
+    expect(
+      configureThinking(body, 'deepseek', 'deepseek-flash', undefined, {
+        clientTools: true,
+        serverTools: true,
+        webSearch: true,
+      })
+    ).toBe(true);
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    expect(body.reasoning_effort).toBeUndefined();
+  });
+
+  it('只有网页抓取工具时不强制开启思考', () => {
+    const body: Record<string, unknown> = {};
+    expect(
+      configureThinking(body, 'deepseek', 'deepseek-flash', 'high', {
+        clientTools: true,
+        serverTools: true,
+        webSearch: false,
+      })
+    ).toBe(false);
+    expect(body.thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('reasoner 模型不覆盖官方默认思考行为', () => {
+    const body: Record<string, unknown> = {};
+    configureThinking(body, 'deepseek', 'deepseek-reasoner', 'high', { clientTools: true });
+    expect(body.thinking).toBeUndefined();
+    expect(body.reasoning_effort).toBeUndefined();
   });
 });

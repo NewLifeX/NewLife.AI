@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { convertMessages, convertTools } from '../../src/providers/openai-compatible/messages';
+import {
+  attachReasoningContent,
+  convertMessages,
+  convertTools,
+  ReasoningStore,
+} from '../../src/providers/openai-compatible/messages';
 
 const ROLE_USER = 1;
 const ROLE_ASSISTANT = 2;
@@ -93,6 +98,58 @@ describe('convertMessages', () => {
 
   it('空内容的消息被丢弃', () => {
     expect(convertMessages([{ role: ROLE_USER, content: [], name: undefined }])).toEqual([]);
+  });
+});
+
+describe('attachReasoningContent', () => {
+  it('按工具调用 id 回传捕获到的思考内容', () => {
+    const store = new ReasoningStore();
+    store.record(['call_1'], '', '先查天气再回答');
+    const messages = convertMessages([
+      { role: ROLE_USER, content: [{ value: '查天气' }], name: undefined },
+      {
+        role: ROLE_ASSISTANT,
+        content: [{ callId: 'call_1', name: 'get_weather', input: { city: '北京' } }],
+        name: undefined,
+      },
+    ]);
+
+    attachReasoningContent(messages, store);
+
+    expect(messages.at(-1)?.reasoning_content).toBe('先查天气再回答');
+  });
+
+  it('纯文本助手消息按正文匹配思考内容', () => {
+    const store = new ReasoningStore();
+    store.record([], '北京晴，26 度', '天气结果已经回来');
+    const messages = convertMessages([
+      { role: ROLE_ASSISTANT, content: [{ value: '北京晴，26 度' }], name: undefined },
+    ]);
+
+    attachReasoningContent(messages, store);
+
+    expect(messages[0].reasoning_content).toBe('天气结果已经回来');
+  });
+
+  it('找不到历史思考时用空串占位，且不改动非助手消息', () => {
+    const messages = convertMessages([
+      { role: ROLE_USER, content: [{ value: '你好' }], name: undefined },
+      { role: ROLE_ASSISTANT, content: [{ value: '你好，有什么可以帮你？' }], name: undefined },
+    ]);
+
+    attachReasoningContent(messages, new ReasoningStore());
+
+    expect(messages[0]).toEqual({ role: 'user', content: '你好' });
+    expect(messages[1].reasoning_content).toBe('');
+  });
+
+  it('容量上限按最旧记录淘汰', () => {
+    const store = new ReasoningStore(1);
+    store.record(['call_1'], '', '第一条');
+    store.record(['call_2'], '', '第二条');
+
+    expect(store.find(['call_1'], '')).toBeUndefined();
+    expect(store.find(['call_2'], '')).toBe('第二条');
   });
 });
 

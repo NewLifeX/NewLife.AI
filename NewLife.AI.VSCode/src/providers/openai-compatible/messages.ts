@@ -29,6 +29,8 @@ export interface OpenAIMessage {
   tool_calls?: OpenAIToolCall[];
   tool_call_id?: string;
   name?: string;
+  /** DeepSeek 思考模式：带 tools 的请求必须回传全部历史 assistant 的思考内容 */
+  reasoning_content?: string;
 }
 
 export interface OpenAITool {
@@ -123,6 +125,63 @@ export function convertMessages(messages: readonly unknown[]): OpenAIMessage[] {
   return result;
 }
 
+/**
+ * 记录模型返回的思考内容，供后续带工具请求回传。
+ *
+ * VS Code 不会把历史思考内容带回给提供商，只能在本进程内按工具调用 id（稳定）
+ * 或助手正文（兜底）匹配；容量有上限，避免长期聊天无限占用内存。
+ */
+export class ReasoningStore {
+  private readonly byCallId = new Map<string, string>();
+  private readonly byText = new Map<string, string>();
+  private readonly capacity: number;
+
+  constructor(capacity = 128) {
+    this.capacity = Math.max(1, capacity);
+  }
+
+  /** 记录一次响应；没有思考内容时忽略 */
+  record(toolCallIds: readonly string[], text: string, reasoning: string): void {
+    if (!reasoning) return;
+    for (const id of toolCallIds) {
+      if (id) this.set(this.byCallId, id, reasoning);
+    }
+    if (text) this.set(this.byText, text, reasoning);
+  }
+
+  /** 按工具调用 id 优先、助手正文兜底查找 */
+  find(toolCallIds: readonly string[], text: string): string | undefined {
+    for (const id of toolCallIds) {
+      const value = this.byCallId.get(id);
+      if (value !== undefined) return value;
+    }
+    return text ? this.byText.get(text) : undefined;
+  }
+
+  private set(map: Map<string, string>, key: string, value: string): void {
+    // 重新插入，让最近使用项排在末尾
+    map.delete(key);
+    map.set(key, value);
+    while (map.size > this.capacity) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+}
+
+/**
+ * 为带工具请求补齐 assistant 历史的 `reasoning_content`。
+ * DeepSeek 要求该字段必须存在，拿不到真实思考时用空串占位，避免 400。
+ */
+export function attachReasoningContent(messages: OpenAIMessage[], store: ReasoningStore, fallback = ''): void {
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue;
+    const callIds = message.tool_calls?.map((call) => call.id) ?? [];
+    message.reasoning_content = store.find(callIds, contentText(message.content)) ?? fallback;
+  }
+}
+
 /** 转换工具定义 */
 export function convertTools(tools: readonly unknown[] | undefined): OpenAITool[] | undefined {
   if (!tools || tools.length === 0) return undefined;
@@ -153,6 +212,15 @@ function toOpenAIContent(parts: OpenAIContentPart[]): string | OpenAIContentPart
   if (parts.length === 0) return null;
   if (parts.length === 1 && parts[0].type === 'text') return parts[0].text;
   return parts;
+}
+
+function contentText(content: OpenAIMessage['content']): string {
+  if (typeof content === 'string') return content;
+  if (!content) return '';
+  return content
+    .filter((part): part is OpenAITextPart => part.type === 'text')
+    .map((part) => part.text)
+    .join('');
 }
 
 function asToolCall(part: unknown): OpenAIToolCall | undefined {

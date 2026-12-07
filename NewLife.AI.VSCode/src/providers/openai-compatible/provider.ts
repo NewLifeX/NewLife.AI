@@ -8,7 +8,7 @@ import type { ResolvedModel } from '../merge';
 import { estimateMessageTokens, estimateTokens } from '../tokenCount';
 import { configureThinking, openChatStream, type ChatStreamHandle } from './client';
 import { classifyError, type ErrorInfo } from './errors';
-import { convertMessages, convertTools } from './messages';
+import { attachReasoningContent, convertMessages, convertTools, ReasoningStore } from './messages';
 import { StreamAccumulator } from './stream';
 
 /** 带上合并元数据的模型信息，供提供方内部使用 */
@@ -28,6 +28,8 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   private readonly usageOptionDisabled = new Set<string>();
   /** 已提示过“工具请求会关闭思考”的服务商 */
   private readonly reasoningToolWarned = new Set<string>();
+  /** 本进程内捕获的思考内容，供下一次带工具请求回传 */
+  private readonly reasoning = new ReasoningStore();
 
   /** 模型列表变化事件 */
   readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
@@ -101,9 +103,10 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
 
     const tools = convertTools(options.tools);
     const useTools = tools && resolved.capabilities.toolCalling ? tools : undefined;
+    const convertedMessages = convertMessages(messages);
     const body: Record<string, unknown> = {
       model: resolved.id,
-      messages: convertMessages(messages),
+      messages: convertedMessages,
       stream: true,
     };
     if (useTools) {
@@ -120,15 +123,31 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       body.stream_options = { include_usage: true };
     }
     const toolsPresent = !!useTools || webTools.length > 0;
-    configureThinking(body, this.vendor, resolved.id, readReasoningEffort(options), toolsPresent);
-    if (this.vendor === 'deepseek' && (useTools || webTools.length > 0)) {
-      const effort = readReasoningEffort(options);
-      if (effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
+    const effort = readReasoningEffort(options);
+    const forcedThinking = configureThinking(body, this.vendor, resolved.id, effort, {
+      clientTools: !!useTools,
+      serverTools: webTools.length > 0,
+      webSearch: webTools.includes('deepseek_web_search'),
+    });
+    if (toolsPresent && (this.vendor === 'deepseek' || resolved.family === 'deepseek')) {
+      // DeepSeek 要求带 tools 的请求回传全部历史 reasoning_content；缺失字段会直接 400
+      attachReasoningContent(convertedMessages, this.reasoning);
+    }
+    if (this.vendor === 'deepseek') {
+      if (forcedThinking && !this.reasoningToolWarned.has(`${this.vendor}/forced`)) {
+        this.reasoningToolWarned.add(`${this.vendor}/forced`);
+        this.logger.info(
+          t(
+            'DeepSeek 联网搜索与宿主工具同时声明，已按官方要求开启思考',
+            'DeepSeek web search with client tools requires thinking; thinking was enabled'
+          )
+        );
+      } else if (!forcedThinking && toolsPresent && effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
         this.reasoningToolWarned.add(this.vendor);
         this.logger.warn(
           t(
-            'DeepSeek 工具请求会关闭思考：VS Code 不提供历史思考内容，无法满足 reasoning_content 回传要求',
-            'DeepSeek tool requests disable thinking because VS Code cannot replay reasoning_content'
+            'DeepSeek 工具请求会关闭思考：开启思考需回传全部历史 reasoning_content，上下文与费用开销较大',
+            'DeepSeek tool requests disable thinking because replaying all historical reasoning_content is costly'
           )
         );
       }
@@ -179,6 +198,11 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       }
 
       const result = accumulator.finish();
+      this.reasoning.record(
+        result.toolCalls.map((call) => call.id),
+        result.text,
+        result.reasoning
+      );
       for (const call of result.toolCalls) {
         if (ttft === undefined) ttft = Date.now() - startedAt;
         progress.report(new vscode.LanguageModelToolCallPart(call.id, call.name, call.input));
@@ -390,7 +414,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
           body.thinking &&
           error instanceof HttpError &&
           error.status === 400 &&
-          /thinking/i.test(error.bodyText)
+          isThinkingParamRejected(error.bodyText)
         ) {
           // 端点不认识 thinking 参数：去掉后重试，避免影响基础对话
           thinkingRetried = true;
@@ -404,6 +428,16 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       }
     }
   }
+}
+
+/**
+ * 判断 400 是否真的是“端点不认识 thinking 参数”。
+ * reasoning_content 回传、思考模式要求等错误只是提到了 thinking，不能据此删掉参数。
+ */
+function isThinkingParamRejected(bodyText: string): boolean {
+  if (/reasoning_content|thinking mode/i.test(bodyText)) return false;
+  return /thinking/i.test(bodyText) &&
+    /(not supported|unsupported|unrecognized|unknown field|unknown parameter|invalid (field|parameter|argument)|not permitted|extra inputs|does not support)/i.test(bodyText);
 }
 
 function isAbortError(error: unknown): boolean {

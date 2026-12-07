@@ -22,24 +22,46 @@ export interface ChatStreamHandle {
   headers: Headers;
 }
 
-/** DeepSeek 思考参数：无工具时按用户档位开启思考；工具请求必须关闭（缺少 reasoning_content 回传） */
+/** 本次请求声明的工具类型，用于决定 DeepSeek 思考开关 */
+export interface ThinkingTools {
+  /** VS Code 宿主提供的函数工具 */
+  clientTools?: boolean;
+  /** 任意 DeepSeek 服务端联网工具（搜索或抓取） */
+  serverTools?: boolean;
+  /** 服务端工具中是否包含 deepseek_web_search */
+  webSearch?: boolean;
+}
+
+/**
+ * DeepSeek 思考参数：无工具时按用户档位开启思考；工具请求关闭思考（历史思考需完整回传，开销大）。
+ * 例外：客户端工具与 `deepseek_web_search` 同时声明时，官方要求必须开启思考，否则 400。
+ * 返回是否因此强制开启了思考。
+ */
 export function configureThinking(
   body: Record<string, unknown>,
   vendor: string,
   modelId: string,
   effort?: string,
-  toolsPresent = false
-): void {
-  if (vendor !== 'deepseek') return;
+  tools: ThinkingTools = {}
+): boolean {
+  if (vendor !== 'deepseek') return false;
   const id = modelId.toLowerCase();
   const reasoningOnly = id.includes('reasoner') || /(^|[-_/])r1($|[-_/])/.test(id);
-  if (reasoningOnly) return;
-  if (!toolsPresent && effort && effort !== 'none') {
+  if (reasoningOnly) return false;
+
+  const { clientTools = false, serverTools = false, webSearch = false } = tools;
+  if (clientTools && webSearch) {
+    body.thinking = { type: 'enabled' };
+    if (effort && effort !== 'none') body.reasoning_effort = effort;
+    return true;
+  }
+  if (!clientTools && !serverTools && effort && effort !== 'none') {
     body.thinking = { type: 'enabled' };
     body.reasoning_effort = effort;
-    return;
+    return false;
   }
   body.thinking = { type: 'disabled' };
+  return false;
 }
 
 /** 请求简短回复，未返回正文时明确报错 */

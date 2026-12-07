@@ -2,23 +2,37 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { OpenAICompatibleProvider } from '../../src/providers/openai-compatible/provider';
-import { LanguageModelTextPart, mockState } from '../mocks/vscode';
+import { LanguageModelTextPart, LanguageModelToolCallPart, mockState } from '../mocks/vscode';
 
 const servers: http.Server[] = [];
 const bodies: Array<Record<string, unknown>> = [];
 
-async function startServer(): Promise<string> {
+interface MockResponse {
+  status?: number;
+  contentType?: string;
+  body: string;
+}
+
+type Responder = (body: Record<string, unknown>, index: number) => MockResponse;
+
+const PONG: MockResponse = {
+  contentType: 'text/event-stream',
+  body:
+    'data: {"choices":[{"delta":{"content":"pong"}}]}\n\n' +
+    'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
+    'data: [DONE]\n\n',
+};
+
+async function startServer(respond?: Responder): Promise<string> {
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk: Buffer) => (raw += chunk.toString()));
     req.on('end', () => {
-      bodies.push(JSON.parse(raw) as Record<string, unknown>);
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      res.end(
-        'data: {"choices":[{"delta":{"content":"pong"}}]}\n\n' +
-          'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n' +
-          'data: [DONE]\n\n'
-      );
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      bodies.push(body);
+      const response = respond?.(body, bodies.length - 1) ?? PONG;
+      res.writeHead(response.status ?? 200, { 'content-type': response.contentType ?? 'text/event-stream' });
+      res.end(response.body);
     });
   });
   servers.push(server);
@@ -61,8 +75,12 @@ const resolved = {
 
 const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
 
-async function setup(model: typeof resolved = resolved, captured?: { begin?: { sdk?: string; thinkLevel?: string } }) {
-  const baseUrl = await startServer();
+async function setup(
+  model: typeof resolved = resolved,
+  captured?: { begin?: { sdk?: string; thinkLevel?: string } },
+  respond?: Responder
+) {
+  const baseUrl = await startServer(respond);
   const registry = {
     runtime: async () => ({
       preset: { chatPath: '/chat/completions' },
@@ -164,6 +182,33 @@ describe('DeepSeek 联网工具', () => {
       'function',
     ]);
     expect(body.tool_choice).toBe('auto');
+    // 客户端工具与联网搜索同时声明时，DeepSeek 要求必须处于思考模式
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    provider.dispose();
+  });
+
+  it('联网搜索与宿主工具并存时为助手历史补齐 reasoning_content', async () => {
+    mockState.configurations.deepseekWebSearch = true;
+    const { provider, info } = await setup();
+    const tools = [{ name: 'get_weather', description: 'weather', inputSchema: { type: 'object', properties: {} } }];
+    const history = [
+      { role: 1, content: [new LanguageModelTextPart('查天气')] },
+      { role: 2, content: [new LanguageModelToolCallPart('call_1', 'get_weather', { city: '北京' })] },
+      { role: 1, content: [{ callId: 'call_1', content: [{ value: '晴' }] }] },
+    ];
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      history as never,
+      { tools } as never,
+      { report() {} } as never,
+      token as never
+    );
+
+    const body = bodies.at(-1)!;
+    expect(body.thinking).toEqual({ type: 'enabled' });
+    const messages = body.messages as Array<Record<string, unknown>>;
+    const assistant = messages.find((message) => message.role === 'assistant');
+    expect(assistant?.reasoning_content).toBe('');
     provider.dispose();
   });
 
@@ -178,6 +223,91 @@ describe('DeepSeek 联网工具', () => {
       token as never
     );
     expect(bodies.at(-1)?.tools).toBeUndefined();
+    provider.dispose();
+  });
+});
+
+describe('DeepSeek 思考内容回传', () => {
+  const tools = [{ name: 'get_weather', description: 'weather', inputSchema: { type: 'object', properties: {} } }];
+
+  it('带工具请求为无思考记录的助手历史补齐空串', async () => {
+    const { provider, info } = await setup();
+    const history = [
+      { role: 1, content: [new LanguageModelTextPart('查天气')] },
+      { role: 2, content: [new LanguageModelToolCallPart('call_1', 'get_weather', { city: '北京' })] },
+      { role: 1, content: [{ callId: 'call_1', content: [{ value: '晴' }] }] },
+    ];
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      history as never,
+      { tools } as never,
+      { report() {} } as never,
+      token as never
+    );
+
+    const messages = bodies.at(-1)!.messages as Array<Record<string, unknown>>;
+    const assistant = messages.find((message) => message.role === 'assistant');
+    expect(assistant?.reasoning_content).toBe('');
+    provider.dispose();
+  });
+
+  it('流式返回的思考内容在下一轮工具请求中回传', async () => {
+    const respond: Responder = (_body, index) =>
+      index === 0
+        ? {
+            body:
+              'data: {"choices":[{"delta":{"reasoning_content":"先查天气"}}]}\n\n' +
+              'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_9","function":{"name":"get_weather","arguments":"{}"}}]}}]}\n\n' +
+              'data: [DONE]\n\n',
+          }
+        : PONG;
+    const { provider, info } = await setup(resolved, undefined, respond);
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [{ role: 1, content: [new LanguageModelTextPart('查天气')] }] as never,
+      { tools } as never,
+      { report() {} } as never,
+      token as never
+    );
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [
+        { role: 1, content: [new LanguageModelTextPart('查天气')] },
+        { role: 2, content: [new LanguageModelToolCallPart('call_9', 'get_weather', {})] },
+        { role: 1, content: [{ callId: 'call_9', content: [{ value: '晴' }] }] },
+      ] as never,
+      { tools } as never,
+      { report() {} } as never,
+      token as never
+    );
+
+    const messages = bodies[1].messages as Array<Record<string, unknown>>;
+    const assistant = messages.find((message) => message.role === 'assistant');
+    expect(assistant?.reasoning_content).toBe('先查天气');
+    provider.dispose();
+  });
+
+  it('reasoning_content 回传错误不会被误判为 thinking 参数不支持', async () => {
+    const respond: Responder = () => ({
+      status: 400,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: { message: 'The `reasoning_content` in the thinking mode must be passed back to the API.' },
+      }),
+    });
+    const { provider, info } = await setup(resolved, undefined, respond);
+    await expect(
+      provider.provideLanguageModelChatResponse(
+        info as never,
+        [{ role: 1, content: [new LanguageModelTextPart('ping')] }] as never,
+        { tools } as never,
+        { report() {} } as never,
+        token as never
+      )
+    ).rejects.toThrow('reasoning_content');
+
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].thinking).toEqual({ type: 'disabled' });
     provider.dispose();
   });
 });
