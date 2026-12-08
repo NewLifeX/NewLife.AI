@@ -8,6 +8,7 @@ const COMMANDS = [
   'manageModels',
   'showDashboard',
   'showStatus',
+  'diagnostics',
   'exportUsage',
   'clearUsage',
   'setBudget',

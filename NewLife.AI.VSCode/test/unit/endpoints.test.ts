@@ -3,6 +3,7 @@ import {
   adjustBaseUrl,
   chatEndpoint,
   effectiveProtocol,
+  expandUrlVariables,
   hasVersionSegment,
   isProviderProtocol,
   modelsEndpoint,
@@ -46,8 +47,18 @@ describe('接口协议选择', () => {
     expect(adjustBaseUrl('http://localhost:5080', undefined, 'chat', custom)).toBe('http://localhost:5080/v1');
   });
 
-  it('预置服务商切换协议时回到服务商根地址再补版本段', () => {
-    expect(withProtocolVersion('https://api.deepseek.com', 'chat', deepseek)).toBe('https://api.deepseek.com/v1');
+  it('Base URL 中的 ${env:KEY} 会展开，缺失时保留原文', () => {
+    process.env.NL_TEST_BASE_URL = 'https://env.example.com';
+    try {
+      expect(adjustBaseUrl('${env:NL_TEST_BASE_URL}', undefined, 'chat', custom)).toBe('https://env.example.com/v1');
+      expect(expandUrlVariables('${env:NL_TEST_BASE_URL}/v1')).toBe('https://env.example.com/v1');
+      expect(expandUrlVariables('${env:NL_TEST_MISSING}')).toBe('${env:NL_TEST_MISSING}');
+    } finally {
+      delete process.env.NL_TEST_BASE_URL;
+    }
+  });
+
+  it('预置服务商切换协议时回到服务商根地址再补版本段', () => {    expect(withProtocolVersion('https://api.deepseek.com', 'chat', deepseek)).toBe('https://api.deepseek.com/v1');
     expect(withProtocolVersion('https://api.deepseek.com', 'responses', deepseek)).toBe('https://api.deepseek.com/v1');
     // 百炼默认已带 /compatible-mode/v1，切换协议后不应出现 /v4/v1 这类拼接
     expect(withProtocolVersion(bailian.baseUrl, 'responses', bailian)).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1');

@@ -102,3 +102,14 @@ describe('resolveModel', () => {
     expect(entry?.contextWindow).toBe(1_048_576);
   });
 });
+describe('推理档位可见性', () => {
+  it('只有 DeepSeek 官方暴露推理档位', () => {
+    const catalogue = findCatalogEntry('deepseek', 'deepseek-v4-pro');
+    const deepseek = resolveModel({ vendor: 'deepseek', modelId: 'deepseek-v4-pro', providerName: 'DeepSeek 官方', catalog: catalogue });
+    expect(deepseek.reasoningEfforts?.length).toBeGreaterThan(0);
+
+    const bailian = resolveModel({ vendor: 'aliyun-bailian', modelId: 'deepseek-v4-pro', providerName: '阿里云百炼', catalog: catalogue });
+    expect(bailian.reasoningEfforts).toBeUndefined();
+    expect(bailian.defaultReasoningEffort).toBeUndefined();
+  });
+});

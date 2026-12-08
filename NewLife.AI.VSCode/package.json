@@ -127,6 +127,11 @@
         "category": "NewLife AI"
       },
       {
+        "command": "newlife-ai-provider.diagnostics",
+        "title": "打开诊断信息",
+        "category": "NewLife AI"
+      },
+      {
         "command": "newlife-ai-provider.exportUsage",
         "title": "导出用量 CSV",
         "category": "NewLife AI"
@@ -154,6 +159,12 @@
           "type": "boolean",
           "default": true,
           "description": "在状态栏显示今日用量摘要。"
+        },
+        "newlife-ai-provider.usageRetentionDays": {
+          "type": "number",
+          "default": 90,
+          "minimum": 0,
+          "description": "用量账本保留天数；启动时清理早于该天数的整月文件。0 表示永久保留。"
         },
         "newlife-ai-provider.logLevel": {
           "type": "string",

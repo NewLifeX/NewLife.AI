@@ -5,6 +5,8 @@ import { resolveLanguage, setLanguage, t } from './shared/i18n';
 import { Logger, LogLevel, parseLogLevel } from './shared/logger';
 import { SecretStore } from './shared/secrets';
 import { allVendors, getPreset, vscodeVendor } from './providers/preset';
+import { protocolLabel } from './providers/endpoints';
+import { DEFAULT_RETENTION_DAYS } from './usage/store';
 import { ProviderRegistry } from './providers/registry';
 import { BudgetWatcher, budgetMessage, evaluateBudgets } from './usage/budget';
 import { UsageRecorder } from './usage/recorder';
@@ -48,6 +50,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
 
   const store = new UsageStore(context.globalStorageUri.fsPath, undefined, logger);
   const recorder = new UsageRecorder(store);
+  // 账本只增不减会越来越慢；按保留天数清理过期整月，0 表示永久保留
+  void store
+    .pruneExpired(vscode.workspace.getConfiguration('newlife-ai-provider').get<number>('usageRetentionDays', DEFAULT_RETENTION_DAYS))
+    .then((months) => {
+      if (months > 0) logger.info(t('已清理 {0} 个过期月份的用量记录', 'Pruned usage records for {0} expired months', months));
+    })
+    .catch((error: Error) => logger.warn(`清理过期用量失败：${error.message}`));
   const registry = new ProviderRegistry(context, config, secrets, logger, recorder);
   registry.registerAll();
   context.subscriptions.push(registry);
@@ -214,8 +223,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
         t('已保存 {0} 个请求头', 'Saved {0} headers', Object.keys(headers).length)
       );
     }),
-    vscode.commands.registerCommand('newlife-ai-provider.showStatus', async () => {
-      const items: Array<vscode.QuickPickItem & { action?: () => void }> = [];
+    vscode.commands.registerCommand('newlife-ai-provider.showStatus', async () => {      const items: Array<vscode.QuickPickItem & { action?: () => void }> = [];
       for (const vendor of allVendors()) {
         const preset = getPreset(vendor);
         const settings = config.provider(vendor);
@@ -240,6 +248,35 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
         title: t('NewLife AI 服务商状态', 'NewLife AI provider status'),
       });
       picked?.action?.();
+    }),
+    vscode.commands.registerCommand('newlife-ai-provider.diagnostics', async () => {
+      const configuration = vscode.workspace.getConfiguration('newlife-ai-provider');
+      const lines: string[] = [
+        `VS Code ${vscode.version}`,
+        `扩展 ${context.extension.packageJSON.version as string}`,
+        `语言 ${configuration.get<string>('language', 'auto')} · 日志 ${configuration.get<string>('logLevel', 'info')}`,
+        `账本保留 ${configuration.get<number>('usageRetentionDays', DEFAULT_RETENTION_DAYS)} 天`,
+        '',
+      ];
+      const vendors = await vscode.lm.selectChatModels();
+      const grouped = new Map<string, number>();
+      for (const model of vendors) grouped.set(model.vendor, (grouped.get(model.vendor) ?? 0) + 1);
+      for (const vendor of allVendors()) {
+        const preset = getPreset(vendor);
+        if (!preset) continue;
+        const runtime = await registry.runtime(vendor);
+        const settings = config.provider(vendor);
+        const selected = settings.models?.length ?? 0;
+        const exposed = grouped.get(vscodeVendor(vendor)) ?? 0;
+        if (!runtime?.configured && selected === 0) continue;
+        const state = runtime?.configured ? '已配置' : '未完成配置';
+        lines.push(
+          `${preset.displayName}（${vendor}）：${state} · ${protocolLabel(runtime?.protocol ?? 'auto')} · ${runtime?.baseUrl ?? '-'} · 勾选 ${selected} / 暴露 ${exposed}`
+        );
+      }
+      if (lines[lines.length - 1] === '') lines.push(t('没有已配置的服务商', 'No provider configured'));
+      const document = await vscode.workspace.openTextDocument({ content: lines.join('\n'), language: 'markdown' });
+      await vscode.window.showTextDocument(document, { preview: true });
     })
   );
 

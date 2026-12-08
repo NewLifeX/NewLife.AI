@@ -1,3 +1,4 @@
+import * as vscode from 'vscode';
 import type { ProviderProtocol } from '../shared/types';
 import { joinUrl } from '../shared/http';
 import { t } from '../shared/i18n';
@@ -26,14 +27,35 @@ export function effectiveProtocol(protocol: ProviderProtocol | undefined, preset
   return protocol;
 }
 
-/** Base URL 生效值：按协议补默认版本段；预置服务商切协议时回到服务商根地址 */
+/**
+ * 展开 Base URL 里的 `${env:KEY}` 与 `${input:KEY}` 变量。
+ * 变量缺失或宿主不支持时保留原文，交给后续校验统一报错。
+ */
+export function expandUrlVariables(raw: string): string {
+  if (!raw.includes('${')) return raw;
+  return raw.replace(/\$\{(env|input):([^}]+)\}/g, (match, kind: string, key: string) => {
+    try {
+      const value =
+        kind === 'env'
+          ? process.env[key]
+          : typeof vscode.workspace.getConfiguration === 'function'
+            ? vscode.workspace.getConfiguration('newlife-ai-provider').get<string>(key)
+            : undefined;
+      return typeof value === 'string' && value ? value : match;
+    } catch {
+      return match;
+    }
+  });
+}
+
+/** Base URL 生效值：先展开变量，再按协议补默认版本段；预置服务商切协议时回到服务商根地址 */
 export function adjustBaseUrl(
   effectiveUrl: string,
   savedUrl: string | undefined,
   protocol: ProviderProtocol,
   preset: ProviderPreset
 ): string {
-  const trimmed = effectiveUrl.trim().replace(/\/+$/, '');
+  const trimmed = expandUrlVariables(effectiveUrl).trim().replace(/\/+$/, '');
   if (!trimmed) return trimmed;
   void savedUrl;
   if (!preset.custom) return withProtocolVersion(trimmed, protocol, preset);

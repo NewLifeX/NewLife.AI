@@ -145,7 +145,7 @@
 
 ### 推理强度
 
-DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。普通对话按所选档位请求；工具请求默认关闭思考（开启思考需回传全部历史 `reasoning_content`，开销较大）。扩展会为历史助手消息回填 `reasoning_content`：能捕获到的真实思考原样回传，缺失时用空串占位。例外：联网搜索与宿主工具同时声明时，DeepSeek 官方要求必须开启思考，扩展会自动开启。
+DeepSeek 官方模型（Flash、V4 Pro、V4 Flash、Vision、Chat）可以在模型配置里选择推理强度：关闭、低、高、最高。推理档位只对 DeepSeek 官方展示，其它服务商即使底层是 DeepSeek 模型也不显示。普通对话按所选档位请求；带工具请求默认关闭思考（开启思考需回传全部历史 `reasoning_content`，开销较大）。扩展会为历史助手消息回填 `reasoning_content`：能捕获到的真实思考原样回传，缺失时用空串占位。例外：联网搜索与宿主工具同时声明时必须开启思考（DeepSeek 官方要求），扩展会自动开启，所以这种情况下"工具请求关闭思考"不成立。
 
 ### DeepSeek 联网搜索与抓取
 
@@ -177,6 +177,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 | `NewLife AI: 管理模型服务商` | 打开管理页面 |
 | `NewLife AI: 打开用量仪表盘` | 打开仪表盘 |
 | `NewLife AI: 显示服务商状态` | 快速查看各服务商配置状态 |
+| `NewLife AI: 打开诊断信息` | 在一个只读文档里列出扩展版本、生效协议、Base URL、模型数与账本保留天数 |
 | `NewLife AI: 导出用量 CSV` | 导出全部记录 |
 | `NewLife AI: 清空本月用量记录` | 二次确认后清空本月账本 |
 | `NewLife AI: 设置用量预算` | 设置日/月预算 |
@@ -187,6 +188,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 | 设置 | 默认值 | 说明 |
 | ---- | ------ | ---- |
 | `newlife-ai-provider.showStatusBar` | `true` | 是否显示状态栏摘要 |
+| `newlife-ai-provider.usageRetentionDays` | `90` | 用量账本保留天数，启动时清理更早的整月文件；`0` 永久保留 |
 | `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`；`debug` 会记录请求快照，可能含提示词 |
 | `newlife-ai-provider.language` | `auto` | `auto` 跟随 VS Code 显示语言，也可固定 `zh-cn` / `en` |
 | `newlife-ai-provider.allowInsecureHttp` | `false` | 是否允许非本机的明文 HTTP 端点；本机地址始终允许 |
@@ -214,7 +216,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 
 ## 已知限制
 
-- **思考模式**：DeepSeek 官方模型在模型配置里可选推理强度（关闭 / 低 / 高 / 最高）。普通对话按所选档位开启思考；工具请求默认关闭思考。扩展会为历史助手消息回填 `reasoning_content`（捕获到的真实思考优先，缺失时用空串）以满足 DeepSeek 校验；联网搜索与宿主工具并用时，官方要求必须开启思考，扩展会自动开启。
+- **思考模式**：推理强度只对 DeepSeek 官方展示，可选关闭 / 低 / 高 / 最高。普通对话按所选档位开启思考；带工具请求默认关闭思考。扩展会为历史助手消息回填 `reasoning_content`（捕获到的真实思考优先，缺失时用空串）以满足 DeepSeek 校验；例外是联网搜索与宿主工具并用，此时官方要求必须开启思考，扩展会自动开启，不再遵循"工具请求关闭思考"。
 - **联网工具**：`deepseek_web_search` / `deepseek_read_url` 只对 `deepseek-flash` 生效，由 DeepSeek 服务端执行并单独计费；开启后该请求不能使用“必选工具”模式（`tool_choice` 由扩展改为 `auto`）。
 - **远程 / 浏览器版**：未验证，不承诺可用。
 - **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。

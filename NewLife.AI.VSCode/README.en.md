@@ -144,7 +144,7 @@ Per model you can override display name, context, max output, image input, tool 
 
 ### Reasoning effort
 
-DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick reasoning effort in the model config: off, low, high, max. Normal chat requests use the chosen level; tool requests default to thinking off (replaying all historical `reasoning_content` is costly). The extension backfills `reasoning_content` on assistant history: captured reasoning is replayed as-is, and unknown turns use an empty string. Exception: when web search and host tools are both declared, DeepSeek requires thinking, so the extension enables it automatically.
+DeepSeek official models (Flash, V4 Pro, V4 Flash, Vision, Chat) let you pick reasoning effort in the model config: off, low, high, max. Normal chat requests use the chosen level; tool requests default to thinking off (replaying all historical `reasoning_content` is costly). The extension backfills `reasoning_content` on assistant history: captured reasoning is replayed as-is, and unknown turns use an empty string. Exception: when web search and host tools are both declared, DeepSeek requires thinking, so the extension enables it automatically and the "tool requests disable thinking" rule no longer applies.
 
 ### DeepSeek web search & fetch
 
@@ -176,6 +176,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 | `NewLife AI: Manage Model Providers` | Open the management page |
 | `NewLife AI: Open Usage Dashboard` | Open the dashboard |
 | `NewLife AI: Show Provider Status` | Quick view of each provider's status |
+| `NewLife AI: Open diagnostics` | A read-only document listing extension version, effective protocol, Base URL, model count and ledger retention |
 | `NewLife AI: Export Usage CSV` | Export all records |
 | `NewLife AI: Clear This Month` | Clear the current month's ledger after confirmation |
 | `NewLife AI: Set Usage Budget` | Set daily/monthly budgets |
@@ -186,6 +187,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 | Setting | Default | Description |
 | ------- | ------- | ----------- |
 | `newlife-ai-provider.showStatusBar` | `true` | Show the status-bar summary |
+| `newlife-ai-provider.usageRetentionDays` | `90` | Days to keep the usage ledger; older full months are pruned at startup. `0` keeps everything |
 | `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`; `debug` logs request snapshots that may include prompts |
 | `newlife-ai-provider.language` | `auto` | `auto` follows VS Code; or fix `zh-cn` / `en` |
 | `newlife-ai-provider.allowInsecureHttp` | `false` | Allow plain HTTP to non-local endpoints; localhost is always allowed |
@@ -211,7 +213,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 
 ## Known limitations
 
-- **Reasoning**: DeepSeek official models offer selectable reasoning effort. Tool requests default to thinking off; the extension backfills `reasoning_content` on assistant history (captured reasoning when available, empty string otherwise) to satisfy DeepSeek's validation. Web search combined with host tools forces thinking on per DeepSeek's requirement.
+- **Reasoning**: reasoning effort is shown only for DeepSeek official. Tool requests default to thinking off; the extension backfills `reasoning_content` on assistant history (captured reasoning when available, empty string otherwise) to satisfy DeepSeek's validation. Web search combined with host tools forces thinking on per DeepSeek's requirement.
 - **Web tools**: `deepseek_web_search` / `deepseek_read_url` only affect `deepseek-flash`, run server-side and are billed separately; enabling them disables "required" tool mode for that request.
 - **Remote / browser build**: unverified, not promised.
 - **Multi-window**: each window writes its own JSONL file, de-duplicated by request id on read; clearing a month may remove records other windows are writing.

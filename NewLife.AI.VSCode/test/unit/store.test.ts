@@ -86,6 +86,29 @@ describe('UsageStore', () => {
     expect((await store.readMonth('2026-01')).records).toEqual([]);
     expect((await store.readMonth('2026-02')).records).toHaveLength(1);
   });
+  it('按保留天数清理过期整月，当月与上月保留', async () => {
+    const store = new UsageStore(dir, 'w1');
+    const now = new Date(2026, 5, 15);
+    await store.append(record({ req: 'old', ts: new Date(2026, 1, 10).getTime() }));
+    await store.append(record({ req: 'recent', ts: new Date(2026, 4, 10).getTime() }));
+    await store.append(record({ req: 'last', ts: new Date(2026, 3, 10).getTime() }));
+    await store.append(record({ req: 'cur', ts: new Date(2026, 5, 10).getTime() }));
+
+    const pruned = await store.pruneExpired(90, now);
+    // 截止日 2026-03-17：二月过期被删，四月、五月、六月保留
+    expect(pruned).toBe(1);
+    expect((await store.readMonth('2026-02')).records).toEqual([]);
+    expect((await store.readMonth('2026-04')).records).toHaveLength(1);
+    expect((await store.readMonth('2026-05')).records).toHaveLength(1);
+    expect((await store.readMonth('2026-06')).records).toHaveLength(1);
+  });
+
+  it('保留天数为 0 时不清理', async () => {
+    const store = new UsageStore(dir, 'w1');
+    await store.append(record({ req: 'old', ts: new Date(2020, 0, 10).getTime() }));
+    expect(await store.pruneExpired(0, new Date(2026, 5, 15))).toBe(0);
+    expect((await store.readMonth('2020-01')).records).toHaveLength(1);
+  });
 });
 
 describe('aggregateRecords', () => {

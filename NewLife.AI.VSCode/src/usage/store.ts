@@ -198,8 +198,7 @@ export class UsageStore {
   }
 
   /** 清空某月记录。先改名再删除，避免影响其它窗口的正常写入 */
-  async clearMonth(month: string): Promise<number> {
-    const dir = this.monthDir();
+  async clearMonth(month: string): Promise<number> {    const dir = this.monthDir();
     let files: string[];
     try {
       files = (await fs.promises.readdir(dir)).filter((name) => name.startsWith(`${month}-`) && name.endsWith('.jsonl'));
@@ -221,6 +220,37 @@ export class UsageStore {
     return cleared;
   }
 
+  /**
+   * 按保留期清理过期月份（默认 90 天，0 表示永久保留）。
+   * 只删除整月早于截止日的文件；当月与上月永远保留，避免刚写入的数据被多窗口误删。
+   * @returns 删除的月份数
+   */
+  async pruneExpired(retentionDays = DEFAULT_RETENTION_DAYS, now = new Date()): Promise<number> {
+    if (retentionDays <= 0) return 0;
+    const cutoff = cutoffMonthKey(now, retentionDays);
+    const dir = this.monthDir();
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(dir);
+    } catch {
+      return 0;
+    }
+    const months = new Set<string>();
+    for (const name of files) {
+      const match = name.match(/^(\d{4}-\d{2})-[^.]+\.jsonl$/);
+      if (match && match[1] < cutoff) months.add(match[1]);
+    }
+    let pruned = 0;
+    for (const month of months) {
+      const cleared = await this.clearMonth(month);
+      if (cleared > 0) {
+        pruned++;
+        this.logger?.warn(`已按保留期清理 ${month} 的 ${cleared} 个用量文件`);
+      }
+    }
+    return pruned;
+  }
+
   private monthDir(): string {
     return path.join(this.baseDir, 'usage');
   }
@@ -228,6 +258,15 @@ export class UsageStore {
   private fileFor(ts: number): string {
     return path.join(this.monthDir(), `${monthKey(new Date(ts))}-${this.windowId}.jsonl`);
   }
+}
+
+/** 默认保留天数；0 表示不自动清理 */
+export const DEFAULT_RETENTION_DAYS = 90;
+
+/** 保留期截止的月份键（含）；早于该月份的整月文件可删除 */
+export function cutoffMonthKey(now: Date, retentionDays: number): string {
+  const cutoff = new Date(now.getTime() - retentionDays * 86_400_000);
+  return monthKey(cutoff);
 }
 
 /** 本地月份键 */

@@ -37,6 +37,7 @@ describe('扩展清单', () => {
         'newlife-ai-provider.manageModels',
         'newlife-ai-provider.showDashboard',
         'newlife-ai-provider.showStatus',
+        'newlife-ai-provider.diagnostics',
         'newlife-ai-provider.exportUsage',
         'newlife-ai-provider.clearUsage',
         'newlife-ai-provider.setBudget',

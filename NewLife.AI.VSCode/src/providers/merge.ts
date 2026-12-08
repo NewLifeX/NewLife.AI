@@ -100,8 +100,9 @@ export function resolveModel(input: ResolveInput): ResolvedModel {
     maxOutputTokens: maxOutputTokens ?? 0,
     capabilities: { imageInput, toolCalling },
     thinking,
-    reasoningEfforts: catalog?.reasoningEfforts,
-    defaultReasoningEffort: catalog?.defaultReasoningEffort,
+    // 推理档位目前只有 DeepSeek 官方请求会读取；其它服务商展示了也无效，直接不暴露
+    reasoningEfforts: vendor === 'deepseek' ? catalog?.reasoningEfforts : undefined,
+    defaultReasoningEffort: vendor === 'deepseek' ? catalog?.defaultReasoningEffort : undefined,
     pricing,
     metaSources,
     needsConfiguration: (maxInputTokens ?? 0) <= 0 || (maxOutputTokens ?? 0) <= 0,
