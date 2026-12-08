@@ -123,14 +123,14 @@ export const PRESETS: readonly ProviderPreset[] = [
   },
   {
     vendor: 'newlife-ai',
-    displayName: 'NewLife AI 网关',
-    baseUrl: 'http://localhost:5080',
+    displayName: 'NewLife AI',
+    baseUrl: 'https://ai.newlifex.com/v1',
     requiresKey: false,
     modelsPath: MODEL_LIST,
     chatPath: CHAT,
     quirks: ['newlife-gateway'],
     docsUrl: 'https://github.com/NewLifeX/NewLife.AI',
-    description: 'NewLife.ChatAI 自建网关，OpenAI 兼容；AppKey 可选，模型列表带上下文与能力',
+    description: 'NewLife AI 公共网关，OpenAI 兼容；API Key 可选，模型列表带上下文与能力',
     custom: false,
   },
   {
@@ -175,9 +175,30 @@ export function getPreset(vendor: string): ProviderPreset | undefined {
   return PRESET_MAP.get(vendor);
 }
 
+/** 历史默认 Base URL：用户旧版保存过且从未改动时，升级后自动迁移到新默认 */
+export const LEGACY_DEFAULT_BASE_URLS: Record<string, readonly string[]> = {
+  'newlife-ai': ['http://localhost:5080'],
+};
+
+/** NewLife 网关：Base URL 缺少版本段时补上的默认后缀 */
+export const VERSION_SUFFIXES: Record<string, string> = {
+  'newlife-ai': '/v1',
+};
+
 /** 全部 vendor 标识 */
 export function allVendors(): string[] {
   return PRESETS.map((preset) => preset.vendor);
+}
+
+/** 补全缺失的版本段：仅用于完整预置的网关地址，避免误伤自定义路径 */
+export function withVersionHint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (/\/v\d+$/i.test(trimmed)) return trimmed;
+  // 只对预置默认地址补版本段；用户填写的其它地址原样返回
+  const preset = PRESETS.find((item) => item.baseUrl === baseUrl);
+  if (!preset) return baseUrl;
+  const suffix = VERSION_SUFFIXES[preset.vendor];
+  return suffix ? trimmed + suffix : baseUrl;
 }
 
 /** VS Code 服务商标识，配置与密钥仍使用原有 vendor */
@@ -206,8 +227,8 @@ export function providerHint(preset: ProviderPreset): string {
   if (preset.quirks.includes('newlife-gateway')) {
     parts.push(
       t(
-        'NewLife.ChatAI 自建网关：默认本机 localhost:5080，AppKey 可选；模型列表自动带上下文与视觉/工具能力',
-        'NewLife.ChatAI gateway: defaults to localhost:5080, AppKey optional; model list carries context and vision/tool capabilities'
+        'NewLife AI 网关：默认 https://ai.newlifex.com/v1，API Key 可选；只拉取文本对话模型，模型列表自动带上下文与视觉/工具能力',
+        'NewLife AI gateway: defaults to https://ai.newlifex.com/v1, API key optional; text chat models only; model list carries context and vision/tool capabilities'
       )
     );
   }

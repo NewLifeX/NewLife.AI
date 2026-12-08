@@ -2,7 +2,7 @@
 
 [简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/NewLife.AI.VSCode/README.md) | **English**
 
-> Multi-provider AI for VS Code Chat: bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a NewLife AI Gateway and 3 custom OpenAI-compatible endpoints into VS Code Chat, and review request-level usage and estimated cost on your machine.
+> Multi-provider AI for VS Code Chat: bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, NewLife AI and 3 custom OpenAI-compatible endpoints into VS Code Chat, and review request-level usage and estimated cost on your machine.
 
 Extension ID: `NewLife.newlife-ai-provider`.
 
@@ -102,7 +102,7 @@ Requirements: desktop VS Code 1.104+; uses Copilot Chat BYOK (bring your own key
 | SiliconFlow | `https://api.siliconflow.cn/v1` | Aggregates many open models |
 | Moonshot | `https://api.moonshot.cn/v1` | Kimi series |
 | Zhipu | `https://open.bigmodel.cn/api/paas/v4` | GLM series |
-| NewLife AI Gateway | `http://localhost:5080` | Self-hosted NewLife.ChatAI gateway, OpenAI-compatible; AppKey optional; model list carries context and vision/tool capabilities |
+| NewLife AI | `https://ai.newlifex.com/v1` | NewLife AI public gateway, OpenAI-compatible; API key optional (public model list needs no sign-in); model list carries context and vision/tool capabilities |
 | Custom 1/2/3 | empty, filled by user | Any OpenAI-compatible endpoint; key optional for local services |
 
 Presets are not a support guarantee: base URL, auth, discovery and pricing follow what the provider actually returns; unlisted models are treated as unknown.
