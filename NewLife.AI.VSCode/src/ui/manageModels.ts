@@ -4,8 +4,12 @@ import { t } from '../shared/i18n';
 import type { ConfigStore } from '../shared/config';
 import type { SecretStore } from '../shared/secrets';
 import type { Logger } from '../shared/logger';
-import type { DiscoveredModelKind, ModelOverride, ModelPricing, ProviderSettings } from '../shared/types';
-import type { ProviderRegistry } from '../providers/registry';
+import type { DiscoveredModelKind, ModelOverride, ModelPricing, ProviderProtocol, ProviderSettings } from '../shared/types';
+import type { ProviderRegistry, ProviderRuntime } from '../providers/registry';
+import { PROTOCOL_OPTIONS, effectiveProtocol, isProviderProtocol, modelsEndpoint, protocolLabel, type EffectiveProtocol } from '../providers/endpoints';
+import type { ResolvedModel } from '../providers/merge';
+import { buildProtocolRequest } from '../providers/protocolRequest';
+import { ReasoningStore } from '../providers/openai-compatible/messages';
 import { PRESETS, getPreset, providerDisplayName, providerHint, withVersionHint } from '../providers/preset';
 import { describeSources } from '../providers/merge';
 import { discoverModels } from '../providers/discovery';
@@ -40,6 +44,10 @@ interface ManageVendor {
   custom: boolean;
   baseUrl: string;
   defaultBaseUrl: string;
+  /** 用户选择的协议（auto 表示跟随预置） */
+  protocol: ProviderProtocol;
+  /** 当前生效协议 */
+  effectiveProtocol: EffectiveProtocol;
   requiresKey: boolean;
   hasKey: boolean;
   enabled: boolean;
@@ -157,6 +165,8 @@ export class ManageModelsPanel {
         custom: preset.custom,
         baseUrl: settings.baseUrl ?? preset.baseUrl,
         defaultBaseUrl: preset.baseUrl,
+        protocol: settings.protocol ?? 'auto',
+        effectiveProtocol: effectiveProtocol(settings.protocol, preset),
         requiresKey: preset.requiresKey,
         hasKey: !!runtime?.hasKey,
         enabled: settings.enabled !== false,
@@ -248,6 +258,7 @@ export class ManageModelsPanel {
       }
     }
     const patch: Partial<ProviderSettings> = { baseUrl: baseUrl || preset.baseUrl };
+    if (isProviderProtocol(data.protocol)) patch.protocol = data.protocol;
     const displayName = String(data.displayName ?? '').trim();
     if (displayName && preset.custom) patch.displayName = displayName;
     const enabled = data.enabled;
@@ -283,7 +294,7 @@ export class ManageModelsPanel {
     const request = {
       vendor,
       baseUrl: runtime.baseUrl,
-      modelsPath: preset.modelsPath,
+      modelsPath: modelsEndpoint(runtime.protocol, preset.modelsPath),
       apiKey: runtime.apiKey,
       headers: runtime.headers,
       textOnly: true,
@@ -466,12 +477,7 @@ export class ManageModelsPanel {
     this.errors.delete(vendor);
     await this.update();
     try {
-      const text = await testChatInference({
-        baseUrl: runtime.baseUrl,
-        chatPath: runtime.preset.chatPath,
-        apiKey: runtime.apiKey,
-        headers: runtime.headers,
-      }, vendor, modelId);
+      const text = await this.testProtocolInference(runtime, resolved, modelId);
       void vscode.window.showInformationMessage(
         t('测试成功：{0} 返回了内容（{1} 字）', 'Test succeeded: {0} returned content ({1} chars)', modelId, text.length)
       );
@@ -488,6 +494,32 @@ export class ManageModelsPanel {
 
   private refresh(vendor: string): void {
     this.deps.registry.refresh(vendor);
+  }
+
+  /** 按服务商生效协议测试一次真实推理，覆盖四种协议的请求与解析链路 */
+  private async testProtocolInference(runtime: ProviderRuntime, model: ResolvedModel, modelId: string): Promise<string> {
+    const request = buildProtocolRequest({
+      protocol: runtime.protocol,
+      model,
+      messages: [
+        { role: vscode.LanguageModelChatMessageRole.User, name: undefined, content: [new vscode.LanguageModelTextPart('ping')] },
+      ],
+      tools: undefined,
+      toolMode: vscode.LanguageModelChatToolMode.Auto,
+      reasoning: new ReasoningStore(),
+      attachReasoning: false,
+    });
+    return testChatInference(
+      {
+        baseUrl: runtime.baseUrl,
+        chatPath: request.chatPath,
+        protocol: runtime.protocol,
+        apiKey: runtime.apiKey,
+        headers: runtime.headers,
+      },
+      runtime.preset.vendor,
+      modelId
+    );
   }
 
   private dispose(): void {
@@ -552,6 +584,24 @@ export class ManageModelsPanel {
     <div class="form-row">
       <label>Base URL</label>
       <input id="baseUrl" type="text" value="${escapeHtml(active.baseUrl)}" placeholder="${escapeHtml(active.defaultBaseUrl)}">
+    </div>
+    <div class="form-row">
+      <label>${escapeHtml(t('接口协议', 'Interface protocol'))}</label>
+      <select id="protocol">
+        ${PROTOCOL_OPTIONS.map(
+          (option) =>
+            `<option value="${escapeHtml(option.value)}" ${active.protocol === option.value ? 'selected' : ''}>${escapeHtml(
+              t(option.label, option.english)
+            )}</option>`
+        ).join('')}
+      </select>
+      <span class="muted">${escapeHtml(
+        t(
+          '当前生效：{0}。网关只开放 Responses、Anthropic 或 Gemini 时在此切换。',
+          'Effective: {0}. Switch here when the gateway only exposes Responses, Anthropic or Gemini.',
+          protocolLabel(active.effectiveProtocol)
+        )
+      )}</span>
     </div>
     <div class="form-row">
       <label>API Key</label>
@@ -697,6 +747,7 @@ document.addEventListener('click', (event) => {
       type: 'save',
       vendor,
       baseUrl: valueOf('baseUrl'),
+      protocol: valueOf('protocol'),
       apiKey: valueOf('apiKey'),
       displayName: valueOf('displayName'),
       enabled: checkedOf('enabled'),
