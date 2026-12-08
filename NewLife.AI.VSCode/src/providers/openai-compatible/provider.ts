@@ -8,11 +8,19 @@ import type { UsageRecorder } from '../../usage/recorder';
 import type { ProviderRegistry } from '../registry';
 import type { ResolvedModel } from '../merge';
 import { estimateMessageTokens, estimateTokens } from '../tokenCount';
-import { configureThinking, openChatStream, type ChatStreamHandle } from './client';
+import { configureThinking, openChatStream, type ChatStreamHandle, type ChatStreamOptions, type RequestProtocol } from './client';
 import { classifyError, type ErrorInfo } from './errors';
 import { attachReasoningContent, convertMessages, convertTools, ReasoningStore } from './messages';
 import { StreamAccumulator } from './stream';
 import { buildUsagePayload } from './usagePart';
+import { effectiveProtocol } from '../endpoints';
+import { buildProtocolRequest, type RequestBuildResult } from '../protocolRequest';
+import { openWithProtocolFallback, type OpenedStream } from '../protocolFallback';
+import type { ProviderRuntime } from '../registry';
+import { ResponsesAccumulator } from '../responses/stream';
+import { AnthropicAccumulator } from '../anthropic/stream';
+import { GeminiAccumulator } from '../gemini/stream';
+import type { StreamResult } from './stream';
 
 /** 带上合并元数据的模型信息，供提供方内部使用 */
 export interface ResolvedModelInformation extends vscode.LanguageModelChatInformation {
@@ -109,95 +117,42 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       throw new Error(t('模型 {0} 缺少上下文或输出上限', 'Model {0} lacks context/output limits', resolved.id));
     }
 
-    const tools = convertTools(options.tools);
-    const useTools = tools && resolved.capabilities.toolCalling ? tools : undefined;
-    const convertedMessages = convertMessages(messages);
-    const body: Record<string, unknown> = {
-      model: resolved.id,
-      messages: convertedMessages,
-      stream: true,
-    };
-    if (useTools) {
-      body.tools = useTools;
-      body.tool_choice = options.toolMode === vscode.LanguageModelChatToolMode.Required ? 'required' : 'auto';
-    }
-    const webTools = this.applyDeepSeekWebTools(body, resolved.id);
-    if (webTools.length > 0 && options.toolMode === vscode.LanguageModelChatToolMode.Required) {
-      this.logger.info(
-        t('DeepSeek 联网工具要求 tool_choice=auto，已忽略本次必选工具模式', 'DeepSeek web tools require tool_choice=auto; required mode ignored')
-      );
-    }
-    if (runtime.includeUsage && !this.usageOptionDisabled.has(this.vendor)) {
-      body.stream_options = { include_usage: true };
-    }
-    const toolsPresent = !!useTools || webTools.length > 0;
-    const effort = readReasoningEffort(options);
-    const forcedThinking = configureThinking(body, this.vendor, resolved.id, effort, {
-      clientTools: !!useTools,
-      serverTools: webTools.length > 0,
-      webSearch: webTools.includes('deepseek_web_search'),
-    });
-    if (toolsPresent && (this.vendor === 'deepseek' || resolved.family === 'deepseek')) {
-      // DeepSeek 要求带 tools 的请求回传全部历史 reasoning_content；缺失字段会直接 400
-      attachReasoningContent(convertedMessages, this.reasoning);
-    }
-    if (this.vendor === 'deepseek') {
-      if (forcedThinking && !this.reasoningToolWarned.has(`${this.vendor}/forced`)) {
-        this.reasoningToolWarned.add(`${this.vendor}/forced`);
-        this.logger.info(
-          t(
-            'DeepSeek 联网搜索与宿主工具同时声明，已按官方要求开启思考',
-            'DeepSeek web search with client tools requires thinking; thinking was enabled'
-          )
-        );
-      } else if (!forcedThinking && toolsPresent && effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
-        this.reasoningToolWarned.add(this.vendor);
-        this.logger.warn(
-          t(
-            'DeepSeek 工具请求会关闭思考：开启思考需回传全部历史 reasoning_content，上下文与费用开销较大',
-            'DeepSeek tool requests disable thinking because replaying all historical reasoning_content is costly'
-          )
-        );
-      }
-    }
-    if (this.logger.getLevel() >= LogLevel.Debug) {
-      this.logger.debug(`请求 ${this.vendor}/${resolved.id}`, {
-        messages: body.messages,
-        tools: useTools?.map((tool) => tool.function.name),
-        webTools,
+    const protocol = effectiveProtocol(runtime.settings.protocol, runtime.preset);
+    const build = (target: RequestProtocol): RequestBuildResult =>
+      buildProtocolRequest({
+        protocol: target,
+        model: resolved,
+        messages,
+        tools: options.tools as readonly unknown[] | undefined,
+        toolMode: options.toolMode,
+        reasoning: this.reasoning,
+        attachReasoning:
+          this.vendor === 'deepseek' || resolved.family === 'deepseek' || target === 'responses' || target === 'anthropic',
       });
-    } else {
-      this.logger.info(
-        t(
-          '请求 {0}/{1}：{2} 条消息，{3} 个工具',
-          'Request {0}/{1}: {2} messages, {3} tools',
-          this.vendor,
-          resolved.id,
-          (body.messages as unknown[]).length,
-          (useTools?.length ?? 0) + webTools.length
-        )
-      );
-    }
+    const request = build(protocol);
+    const body = request.body;
+    if (protocol === 'chat') this.applyChatExtras(body, request, resolved, options, runtime.includeUsage);
+    this.logRequest(protocol, resolved, request);
 
     const controller = new AbortController();
     const cancelSubscription = token.onCancellationRequested(() => controller.abort(new Error('cancelled')));
     const recorderContext = this.recorder.begin(this.vendor, resolved.id, resolved.pricing, readSessionHints(options));
     const startedAt = Date.now();
     let ttft: number | undefined;
-    const accumulator = new StreamAccumulator();
+    const accumulator = createAccumulator(protocol);
+    let activeProtocol = protocol;
+    let activeRequest = request;
 
     try {
-      const handle = await this.openWithRetry(
-        runtime.baseUrl,
-        runtime.preset.chatPath,
-        runtime.apiKey,
-        runtime.headers,
-        body,
-        controller.signal
-      );
+      const opened = await this.openProtocolStream(runtime, protocol, request, controller.signal);
+      if (opened.protocol !== protocol) {
+        // 自动回落成功后把生效协议写回配置，后续请求不再多花一次往返
+        await this.registry.adoptProtocol(this.vendor, opened.protocol);
+        activeProtocol = opened.protocol;
+        activeRequest = build(activeProtocol);
+      }
 
-      for await (const data of handle.events) {
-        if (data === '[DONE]') break;
+      for await (const data of opened.stream.events) {
         const delta = accumulator.handleData(data);
         if (delta?.text) {
           if (ttft === undefined) ttft = Date.now() - startedAt;
@@ -206,7 +161,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       }
 
       const result = accumulator.finish();
-      const usage = result.usage ?? estimateUsage(convertedMessages, result.text);
+      const usage = result.usage ?? estimateUsage(activeRequest.chatMessages, result.text);
       // 宿主拿到原始 usage 才会在“响应详情”里显示输入/输出 token；这是非公开约定，探测不到就跳过
       if (this.features.dataPart) {
         const payload = buildUsagePayload(usage);
@@ -368,30 +323,106 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     return names;
   }
 
-  /** 429 且未收到任何输出时按 Retry-After 有限重试一次；stream_options 不被支持时自动降级 */
-  private async openWithRetry(
-    baseUrl: string,
-    chatPath: string,
-    apiKey: string | undefined,
-    headers: Record<string, string>,
+  /** DeepSeek 服务端联网工具：仅 deepseek-flash 支持；并补齐 Chat 协议专属参数 */
+  private applyChatExtras(
     body: Record<string, unknown>,
+    request: RequestBuildResult,
+    model: ResolvedModel,
+    options: vscode.ProvideLanguageModelChatResponseOptions,
+    includeUsage: boolean
+  ): void {
+    const webTools = this.applyDeepSeekWebTools(body, model.id);
+    if (webTools.length > 0 && options.toolMode === vscode.LanguageModelChatToolMode.Required) {
+      this.logger.info(
+        t('DeepSeek 联网工具要求 tool_choice=auto，已忽略本次必选工具模式', 'DeepSeek web tools require tool_choice=auto; required mode ignored')
+      );
+    }
+    if (includeUsage && !this.usageOptionDisabled.has(this.vendor)) body.stream_options = { include_usage: true };
+    const toolsPresent = request.toolNames.length > 0 || webTools.length > 0;
+    const effort = readReasoningEffort(options);
+    const forcedThinking = configureThinking(body, this.vendor, model.id, effort, {
+      clientTools: request.toolNames.length > 0,
+      serverTools: webTools.length > 0,
+      webSearch: webTools.includes('deepseek_web_search'),
+    });
+    // DeepSeek 要求带 tools 的请求回传全部历史 reasoning_content；缺失字段会直接 400
+    if (toolsPresent && (this.vendor === 'deepseek' || model.family === 'deepseek')) {
+      attachReasoningContent(request.chatMessages, this.reasoning);
+    }
+    if (this.vendor !== 'deepseek') return;
+    if (forcedThinking && !this.reasoningToolWarned.has(`${this.vendor}/forced`)) {
+      this.reasoningToolWarned.add(`${this.vendor}/forced`);
+      this.logger.info(
+        t('DeepSeek 联网搜索与宿主工具同时声明，已按官方要求开启思考', 'DeepSeek web search with client tools requires thinking; thinking was enabled')
+      );
+    } else if (!forcedThinking && toolsPresent && effort && effort !== 'none' && !this.reasoningToolWarned.has(this.vendor)) {
+      this.reasoningToolWarned.add(this.vendor);
+      this.logger.warn(
+        t(
+          'DeepSeek 工具请求会关闭思考：开启思考需回传全部历史 reasoning_content，上下文与费用开销较大',
+          'DeepSeek tool requests disable thinking because replaying all historical reasoning_content is costly'
+        )
+      );
+    }
+  }
+
+  /** 记录请求摘要；debug 级别记录完整请求体 */
+  private logRequest(protocol: RequestProtocol, model: ResolvedModel, request: RequestBuildResult): void {
+    if (this.logger.getLevel() >= LogLevel.Debug) {
+      this.logger.debug(`请求 ${this.vendor}/${model.id}（${protocol}）`, { body: request.body, tools: request.toolNames });
+      return;
+    }
+    this.logger.info(
+      t(
+        '请求 {0}/{1}（{4}）：{2} 条消息，{3} 个工具',
+        'Request {0}/{1} ({4}): {2} messages, {3} tools',
+        this.vendor,
+        model.id,
+        (request.body.input as unknown[] | undefined)?.length ?? request.chatMessages.length,
+        request.toolNames.length,
+        protocol
+      )
+    );
+  }
+
+  /**
+   * 打开对话流。
+   * Chat 协议沿用 429 / stream_options / thinking 的降级重试；
+   * 首选协议被明确拒绝要求换协议时，自动回落一次。
+   */
+  private async openProtocolStream(
+    runtime: ProviderRuntime,
+    protocol: RequestProtocol,
+    request: RequestBuildResult,
     signal: AbortSignal
-  ): Promise<ChatStreamHandle> {
-    const open = () =>
-      openChatStream({
-        baseUrl,
-        chatPath,
-        apiKey,
-        headers,
-        body,
-        signal,
-      });
+  ): Promise<OpenedStream<ChatStreamHandle>> {
+    const options = (target: RequestProtocol): ChatStreamOptions => ({
+      baseUrl: runtime.baseUrl,
+      chatPath: request.chatPath,
+      protocol: target,
+      apiKey: runtime.apiKey,
+      headers: runtime.headers,
+      body: request.body,
+      signal,
+    });
+    return openWithProtocolFallback<ChatStreamHandle>({
+      protocol,
+      logger: this.logger,
+      vendor: this.vendor,
+      open: (target) => (target === 'chat' ? this.openWithRetry(options('chat')) : openChatStream(options(target))),
+    });
+  }
+  /** 429 且未收到任何输出时按 Retry-After 有限重试一次；stream_options 不被支持时自动降级 */
+  private async openWithRetry(options: ChatStreamOptions): Promise<ChatStreamHandle> {
+    const body = options.body;
+    // 服务商拒绝 thinking / stream_options 后会改写请求体，重试必须带上改写结果
+    const invoke = () => openChatStream({ ...options, protocol: 'chat' });
     let rateLimitRetried = false;
     let usageOptionRetried = false;
     let thinkingRetried = false;
     while (true) {
       try {
-        return await open();
+        return await invoke();
       } catch (error) {
         if (!rateLimitRetried) {
           const info = classifyError(error);
@@ -399,7 +430,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
           if (info.kind === 'rate_limit' && wait > 0 && wait <= 5_000) {
             rateLimitRetried = true;
             this.logger.warn(t('被限流，{0} 秒后重试一次', 'Rate limited; retrying once in {0}s', Math.ceil(wait / 1000)));
-            await delay(wait, signal);
+            await delay(wait, options.signal!);
             continue;
           }
         }
@@ -444,6 +475,32 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   }
 }
 
+/** 按协议选择流累积器；四种协议最终都归一成同一个 StreamResult */
+function createAccumulator(protocol: RequestProtocol): ProtocolAccumulator {
+  switch (protocol) {
+    case 'responses':
+      return new ResponsesAccumulator();
+    case 'anthropic':
+      return new AnthropicAccumulator();
+    case 'gemini':
+      return new GeminiAccumulator();
+    default:
+      return new StreamAccumulator();
+  }
+}
+
+/** 四种累积器的公共接口 */
+interface ProtocolAccumulator {
+  handleData(data: string): { text?: string; reasoning?: string } | undefined;
+  getUsage(): NormalizedUsage | undefined;
+  finish(): StreamResult;
+}
+/** 四种累积器的公共接口 */
+interface ProtocolAccumulator {
+  handleData(data: string): { text?: string; reasoning?: string } | undefined;
+  getUsage(): NormalizedUsage | undefined;
+  finish(): StreamResult;
+}
 /**
  * 判断 400 是否真的是“端点不认识 thinking 参数”。
  * reasoning_content 回传、思考模式要求等错误只是提到了 thinking，不能据此删掉参数。

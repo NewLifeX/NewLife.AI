@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { SseDecoder, StreamAccumulator, ProtocolError, ToolArgumentError } from '../../src/providers/openai-compatible/stream';
+import { SseDecoder } from '../../src/providers/openai-compatible/sse';
+import { StreamAccumulator, ProtocolError, ToolArgumentError } from '../../src/providers/openai-compatible/stream';
 import { normalizeUsage } from '../../src/providers/openai-compatible/usage';
 
 const encoder = new TextEncoder();
