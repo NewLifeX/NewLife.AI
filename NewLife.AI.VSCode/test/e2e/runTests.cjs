@@ -32,6 +32,15 @@ async function main() {
           models: ['mock-chat'],
           modelOverrides: { 'mock-chat': { maxInputTokens: 32000, maxOutputTokens: 4096, toolCalling: true } },
         },
+        // 同一模拟端点切到 Responses 协议：验证第二套协议的完整链路
+        'custom-2': {
+          enabled: true,
+          displayName: '本地模拟网关（Responses）',
+          baseUrl: baseUrl.replace(/\/v1$/, ''),
+          protocol: 'responses',
+          models: ['mock-responses'],
+          modelOverrides: { 'mock-responses': { maxInputTokens: 16000, maxOutputTokens: 2048 } },
+        },
         // 已勾选模型但没有密钥：必须返回空列表而不是报错
         deepseek: { enabled: true, models: ['deepseek-flash'] },
       },

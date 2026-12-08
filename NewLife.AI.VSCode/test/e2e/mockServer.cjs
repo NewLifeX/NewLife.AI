@@ -17,6 +17,12 @@ function startMockServer() {
       req.on('end', () => handleChat(JSON.parse(raw), res));
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/v1/responses') {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => handleResponses(JSON.parse(raw), res));
+      return;
+    }
     json(res, 404, { error: { message: 'not found' } });
   });
 
@@ -60,6 +66,19 @@ function startMockServer() {
     }
     send({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } });
     res.end('data: [DONE]\n\n');
+  }
+
+  function handleResponses(body, res) {
+    requests.push({ protocol: 'responses', model: body.model, maxOutputTokens: body.max_output_tokens, input: body.input });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const send = (data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+    send({ type: 'response.output_text.delta', delta: 'res' });
+    send({ type: 'response.output_text.delta', delta: 'ponses' });
+    send({
+      type: 'response.completed',
+      response: { usage: { input_tokens: 11, output_tokens: 2, total_tokens: 13 } },
+    });
+    res.end();
   }
 
   return new Promise((resolve) => {

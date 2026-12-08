@@ -620,11 +620,17 @@ interface ResolvedModel {
 | S6 多服务商预设与合并 | 🟡 代码完成 | 8 个预置 + 3 个自定义位、三源合并、按服务商分价格；仅 DeepSeek 官方真实联调，腾讯混元待真实账号验证 |
 | S7 非公开字段与降级 | ✅ | 非公开字段默认关闭；`LanguageModelThinkingPart` 仅探测不依赖；失效不影响文本与工具 |
 | S8 可靠性/预算/i18n/上架 | 🟡 部分完成 | 错误分类、有限重试、超时、取消、预算提醒、中英文案、VSIX 打包已完成；安装与界面走查、Marketplace 上架未执行 |
+| S9 四协议接入（2026-12-08） | 🟡 单测完成 | 在 Chat 之外新增 OpenAI Responses、Anthropic Messages、Gemini generateContent；服务商可单独选择协议，Chat/Responses 可自动回落。四套协议共享消息转换与流累积，均有单测；E2E 仍只覆盖 Chat |
 
 ### 18.2 与设计的实现差异
 
 | 决策 | 原因 |
 |---|---|
+| 三套新协议统一按 `Retry-After` 重试一次 429，仅 `stream_options` / `thinking` 降级仍限 Chat | Chat 与 Responses/Anthropic/Gemini 的限流行为对齐；后两者没有与 OpenAI 同名的可选参数，去掉参数重试无从下手 |
+| Responses 写 `max_output_tokens` 与顶层 `reasoning_effort`；Anthropic 写 `thinking.budget_tokens`（必须小于 `max_tokens`）；Gemini 写 `generationConfig.maxOutputTokens` 与 `thinkingConfig`（预算压到输出上限的 1/4） | 三种协议都不接受 Chat 的 `max_tokens`/`temperature`，各自必填字段不同；不显式给上限时 Gemini 会按模型上限生成 |
+| 思考档位只在 DeepSeek 官方展示 | 目前只有 DeepSeek 请求路径会读取 `reasoningEffort`；对其它服务商展示档位等于给出无效开关 |
+| Anthropic/Gemini 拿不到思考签名时明确不回传思考块 | 回传无签名的思考块会被服务端拒绝，宁可少带上下文也不能让请求 400；代码里注明原因，避免被误认为漏接参数 |
+| Gemini 工具 schema 剔除 `oneOf`/`anyOf`/`allOf`、注解键与 `additionalProperties` | Gemini 只接受 OpenAPI 子集，联合类型是常见 400 来源；取第一个分支近似表达，保住工具可调用 |
 | DeepSeek 官方非 reasoner 模型默认 `thinking: {type:'disabled'}` | 未选推理档位时关闭思考；选档后仅在无工具请求中开启，工具请求仍关闭以控制回传开销；历史 assistant 一律回填 `reasoning_content`（捕获到的真实思考优先，缺失用空串），避免协议校验 400 |
 | `configurationSchema` 提供推理档位（关闭/低/高/最高） | VS Code 通过非公开字段渲染档位，并在请求时以 `modelConfiguration.reasoningEffort` 回传；失效只影响档位，不影响对话 |
 | 知识库存“总上下文”，合并时扣除输出上限得到 `maxInputTokens` | VS Code 显示的上下文 = 输入上限 + 输出上限；避免 DeepSeek 1M 显示成 1.4M |
@@ -657,7 +663,7 @@ interface ResolvedModel {
 - 阿里云百炼、腾讯混元、火山引擎方舟、硅基流动、月之暗面、智谱未使用真实账号联调；若协议或鉴权有差异，需要新增适配器。腾讯混元已加入预置并内置 Hy4/Hy3 价格，`hunyuan-t1` 的上下文与输出上限待补全。
 - 思考模式不承诺；`@usage /session` 按设计不提供。
 - 代理、多窗口并发写入压测、Marketplace 上架未完成。
-- 账本保留期限与自动清理未实现，当前只提供“清空本月”和手动导出。
+- 账本保留期限已实现（`newlife-ai-provider.usageRetentionDays`，默认 90 天，启动时清理过期整月）；CSV 导出仍只支持全部范围。
 - 仓库根 `LICENSE` 已统一为 MIT，与各 `csproj` 和 README 一致。
 
 ### 18.5 会话分析与闲忙计价（2026-12-07）
@@ -680,7 +686,7 @@ interface ResolvedModel {
 
 ## 19. 发布与本地验证（2026-12-06）
 
-- 版本策略：`0.2.0` 起按 SemVer 递增，奇数 minor 与偶数 minor 分开用于预发布和正式版。当前版本 `0.2.0`。
+- 版本策略：`0.2.0` 起按 SemVer 递增，奇数 minor 与偶数 minor 分开用于预发布和正式版。当前版本 `0.4.0`。
 - 扩展标识：Marketplace 发布者 `NewLife`，扩展 ID `NewLife.newlife-ai-provider`；`package.json` 的 `publisher` 必须与 Marketplace 一致。
 - 0.1.1 → 0.1.5 迁移：旧 ID `NewLifeX.newlife-ai-provider` 与新 ID 被 VS Code 视为两个扩展，需手动卸载旧版；同 ID 后续版本可原地升级。
 - 构建输出：esbuild 产物为 `Bin/extension.js`，`main` 指向 `./Bin/extension.js`；`.vscodeignore` 只打包该文件，不包含源码与旧 `dist`。

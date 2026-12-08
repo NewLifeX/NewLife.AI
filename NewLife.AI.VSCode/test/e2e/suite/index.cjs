@@ -57,6 +57,17 @@ test('已配置服务商出现在模型列表，名称/能力/来源正确', asy
   assert.ok(model.capabilities.supportsToolCalling, '应支持工具调用');
 });
 
+test('Responses 协议可对话并上报用量', async () => {
+  const models = await vscode.lm.selectChatModels({ vendor: 'newlife-ai-custom-2' });
+  assert.strictEqual(models.length, 1, 'Responses 服务商应暴露 1 个模型');
+  const { text } = await collect(await models[0].sendRequest([vscode.LanguageModelChatMessage.User('ping')]));
+  assert.strictEqual(text, 'responses');
+  const { requests } = await mockRequests();
+  const last = requests[requests.length - 1];
+  assert.strictEqual(last.protocol, 'responses');
+  assert.strictEqual(last.maxOutputTokens, 2048);
+});
+
 test('已勾选但未配置密钥的 DeepSeek 返回空列表而不报错', async () => {
   const models = await vscode.lm.selectChatModels({ vendor: 'newlife-ai-deepseek' });
   assert.strictEqual(models.length, 0);
