@@ -26,7 +26,8 @@ export function probeFeatures(api: typeof vscode = vscode): FeatureSupport {
   return {
     thinkingPart: typeof anyApi.LanguageModelThinkingPart === 'function',
     jsonDataPart: typeof dataPart?.json === 'function',
-    dataPart: typeof dataPart?.text === 'function',
+    // 宿主只提供构造函数，没有 static text/json；按构造函数探测，否则 usage 永不上报
+    dataPart: typeof dataPart === 'function',
     chatParticipant: typeof chat?.createChatParticipant === 'function',
     languageModelProvider: typeof lm?.registerLanguageModelChatProvider === 'function',
   };

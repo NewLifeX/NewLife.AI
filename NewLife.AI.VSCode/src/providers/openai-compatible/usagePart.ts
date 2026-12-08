@@ -10,8 +10,13 @@ export function buildUsagePayload(usage: NormalizedUsage | undefined): Record<st
   const completion = usage?.completion;
   if (prompt === undefined && completion === undefined) return undefined;
 
-  const payload: Record<string, unknown> = { prompt_tokens: prompt ?? 0, completion_tokens: completion ?? 0 };
-  if (prompt !== undefined && completion !== undefined) payload.total_tokens = prompt + completion;
+  // 宿主按「prompt + completion」计算已用上下文，两个字段缺一就要补齐：
+  // 只拿到 prompt 时 completion 记 0；只拿到 completion 时 prompt 记本地估算值（至少 1，避免总用量为 0）。
+  const finalPrompt = prompt ?? Math.max(1, (usage?.cacheHit ?? 0) + (usage?.cacheMiss ?? 0));
+  const finalCompletion = completion ?? 0;
+
+  const payload: Record<string, unknown> = { prompt_tokens: finalPrompt, completion_tokens: finalCompletion };
+  payload.total_tokens = finalPrompt + finalCompletion;
   if (usage?.cacheHit !== undefined) payload.prompt_tokens_details = { cached_tokens: usage.cacheHit };
   if (usage?.reasoning !== undefined) payload.completion_tokens_details = { reasoning_tokens: usage.reasoning };
   return payload;

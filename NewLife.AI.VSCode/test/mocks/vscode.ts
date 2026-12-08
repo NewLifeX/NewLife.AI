@@ -288,14 +288,6 @@ export class LanguageModelDataPart {
     public data: Uint8Array,
     public mimeType: string
   ) {}
-
-  static text(value: string, mime = 'text/plain') {
-    return new LanguageModelDataPart(new Uint8Array(Buffer.from(value, 'utf8')), mime);
-  }
-
-  static json(value: unknown) {
-    return new LanguageModelDataPart(new Uint8Array(Buffer.from(JSON.stringify(value), 'utf8')), 'application/json');
-  }
 }
 
 export class LanguageModelError extends Error {

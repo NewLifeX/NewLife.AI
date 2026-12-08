@@ -48,9 +48,15 @@ export interface ResolveInput {
 export function resolveModel(input: ResolveInput): ResolvedModel {
   const { vendor, modelId, providerName, override, pricingOverride, discovered, catalog } = input;
 
-  // 知识库与发现接口给的是总上下文；VS Code 显示的上下文 = maxInputTokens + maxOutputTokens
+  // 知识库与发现接口给的是总上下文；VS Code 的上下文环 = maxInputTokens + maxOutputTokens。
+  // 同时遵守 DeepSeek 官方约定：输入上限 655360、输出上限 393216（合计约 1M），
+  // 这样较大的一方（候选值是 393216）不会被压成输出 token，避免环显示成「0/1M 但已用 120K」的错位。
+  // 纯文本模型按官方「输入约为输出两倍」拆分；支持图片的模型官方无此约定，按「输出取余额一半」拆分。
   const contextWindow = firstPositive(discovered?.contextWindow, catalog?.contextWindow);
-  const maxOutputTokens = firstPositive(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens);
+  const maxOutputRaw = firstPositive(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens);
+  const imageInput = firstBoolean(override?.imageInput, discovered?.imageInput, catalog?.imageInput) ?? false;
+  const outputShare = imageInput ? 0.5 : 1 / 3;
+  const maxOutputTokens = maxOutputRaw && contextWindow ? Math.min(maxOutputRaw, Math.floor(contextWindow * outputShare)) : maxOutputRaw;
   const derivedInput = contextWindow
     ? maxOutputTokens
       ? Math.max(contextWindow - maxOutputTokens, 1)
@@ -58,7 +64,6 @@ export function resolveModel(input: ResolveInput): ResolvedModel {
     : undefined;
   const maxInputTokens = firstPositive(override?.maxInputTokens, derivedInput);
 
-  const imageInput = firstBoolean(override?.imageInput, discovered?.imageInput, catalog?.imageInput) ?? false;
   const toolCalling = firstBoolean(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling) ?? false;
   const thinking = firstBoolean(override?.thinking, catalog?.thinking) ?? false;
 
@@ -70,11 +75,11 @@ export function resolveModel(input: ResolveInput): ResolvedModel {
     maxInputTokens:
       override?.maxInputTokens !== undefined
         ? 'user'
-        : discovered?.contextWindow !== undefined
-          ? 'provider'
-          : catalog?.contextWindow !== undefined
-            ? 'catalog'
-            : 'unknown',
+        : derivedInput !== undefined
+          ? discovered?.contextWindow !== undefined
+            ? 'provider'
+            : 'catalog'
+          : 'unknown',
     maxOutputTokens: sourceOf(override?.maxOutputTokens, discovered?.maxOutputTokens, catalog?.maxOutputTokens),
     imageInput: sourceOf(override?.imageInput, discovered?.imageInput, catalog?.imageInput),
     toolCalling: sourceOf(override?.toolCalling, discovered?.toolCalling, catalog?.toolCalling),

@@ -28,7 +28,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
 
   const features = probeFeatures();
   logger.info(
-    `激活：VS Code ${vscode.version}，思考部件=${features.thinkingPart}，对话查询=${features.chatParticipant}`
+    `激活：VS Code ${vscode.version}，思考部件=${features.thinkingPart}，用量部件=${features.dataPart}，对话查询=${features.chatParticipant}`
   );
   if (!features.languageModelProvider) {
     void vscode.window.showErrorMessage(

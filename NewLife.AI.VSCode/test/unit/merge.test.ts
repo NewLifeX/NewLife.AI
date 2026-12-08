@@ -30,10 +30,37 @@ describe('resolveModel', () => {
       providerName: 'DeepSeek 官方',
       catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
     });
-    expect(model.maxInputTokens).toBe(655_360);
-    expect(model.maxOutputTokens).toBe(393_216);
+    expect(model.maxInputTokens).toBe(699_051);
+    expect(model.maxOutputTokens).toBe(349_525);
     expect(model.reasoningEfforts).toEqual(['low', 'high', 'max']);
     expect(model.defaultReasoningEffort).toBe('none');
+  });
+
+  it('支持图片的模型按输出取余额一半拆分，纯文本按输入两倍于输出', () => {
+    const vision = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-flash',
+      providerName: 'DeepSeek 官方',
+      catalog: findCatalogEntry('deepseek', 'deepseek-flash'),
+    });
+    expect(vision.capabilities.imageInput).toBe(true);
+    expect(vision.maxOutputTokens).toBe(393_216);
+    expect(vision.maxInputTokens).toBe(655_360);
+    // 环总计 = 输入 + 输出，与官方 1M 上下文一致
+    expect(vision.maxInputTokens + vision.maxOutputTokens).toBe(1_048_576);
+  });
+
+  it('推理档位来自目录，纯文本按输入两倍于输出', () => {
+    const text = resolveModel({
+      vendor: 'deepseek',
+      modelId: 'deepseek-v4-pro',
+      providerName: 'DeepSeek 官方',
+      catalog: findCatalogEntry('deepseek', 'deepseek-v4-pro'),
+    });
+    expect(text.reasoningEfforts).toEqual(['low', 'high', 'max']);
+    expect(text.defaultReasoningEffort).toBe('none');
+    expect(text.maxInputTokens).toBe(699_051);
+    expect(text.maxOutputTokens).toBe(349_525);
   });
 
   it('未知参数保持未知并标记需要补全', () => {
