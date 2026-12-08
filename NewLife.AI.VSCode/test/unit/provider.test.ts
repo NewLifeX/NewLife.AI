@@ -402,6 +402,7 @@ describe('用量回传给宿主', () => {
     });
     const payload = decode(await run(respond)) as { prompt_tokens: number; completion_tokens: number };
     expect(payload.prompt_tokens).toBeGreaterThan(0);
+    // 服务商没给 usage 时，输出部分用本地估算补齐，环的用量才不会停在 0
     expect(payload.completion_tokens).toBeGreaterThan(0);
   });
 

@@ -164,7 +164,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       }
 
       const result = accumulator.finish();
-      const usage = result.usage ?? estimateUsage(activeRequest.chatMessages, result.text);
+      const usage = result.usage ?? estimateUsage(activeRequest.chatMessages, result.text, result.reasoning);
       // 宿主拿到原始 usage 才会在“响应详情”里显示输入/输出 token；这是非公开约定，探测不到就跳过
       if (this.features.dataPart) {
         const payload = buildUsagePayload(usage);
@@ -257,10 +257,11 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
         extended.infoText = `${model.pricing.currency}/${model.pricing.perTokens}`;
       }
     }
-    if (this.vendor === 'deepseek' && model.reasoningEfforts?.length) {
-      // 非公开字段：VS Code 据此在模型配置里渲染推理档位，并在请求时通过 modelConfiguration 回传
-      (info as unknown as Record<string, unknown>).configurationSchema = reasoningConfiguration(model);
-    }
+    // 非公开字段：宿主据此渲染推理档位（configurationSchema）并在请求时通过 modelConfiguration 回传；
+    // defaults 决定当前档位，缺了它宿主不展示档位、请求里也读不到档位与上下文大小
+    const nonPublic = info as unknown as Record<string, unknown>;
+    nonPublic.configurationSchema = reasoningConfiguration(model);
+    nonPublic.defaults = { reasoningEffort: defaultReasoningEffort(model) };
     return info;
   }
 
@@ -611,14 +612,22 @@ function reasoningConfiguration(model: ResolvedModel): unknown {  const efforts 
   };
 }
 
+/** 当前模型的默认推理档位；必须在条目的 enum 里，否则宿主按第一项处理 */
+function defaultReasoningEffort(model: ResolvedModel): string {
+  const values = ['none', ...(model.reasoningEfforts ?? [])];
+  const preferred = model.defaultReasoningEffort ?? 'none';
+  return values.includes(preferred) ? preferred : 'none';
+}
+
 /** DeepSeek 服务端联网工具的类型名，用于去重 */
 const WEB_TOOL_TYPES = new Set(['deepseek_web_search', 'deepseek_read_url']);
 
 /** 服务商未回传 usage 时，用请求与已收到正文的估算值兜底，保证宿主仍能显示用量 */
-function estimateUsage(messages: readonly unknown[], output: string): NormalizedUsage {
+function estimateUsage(messages: readonly unknown[], output: string, reasoning = ''): NormalizedUsage {
   let prompt = 0;
   for (const message of messages) prompt += estimateMessageTokens(message);
-  return { prompt, completion: estimateTokens(output) };
+  // 思考内容也计入输出：服务商的 completion_tokens 含思考，宿主额外展示 reasoning
+  return { prompt, completion: estimateTokens(output) + estimateTokens(reasoning), reasoning: estimateTokens(reasoning) };
 }
 
 function encodeJson(value: unknown): Uint8Array {
