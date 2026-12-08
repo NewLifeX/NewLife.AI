@@ -276,7 +276,7 @@ export class ManageModelsPanel {
 
   private async fetch(vendor: string): Promise<void> {
     const preset = getPreset(vendor)!;
-    if (preset.quirks.includes('no-models-endpoint')) {
+    if (preset.quirks.includes('no-models-endpoint') || preset.forceModelList === false) {
       this.errors.set(vendor, t('该端点不支持模型列表，请手动添加模型 id', 'This endpoint has no model list; add model ids manually'));
       await this.update();
       return;

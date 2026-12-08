@@ -87,6 +87,7 @@ export const PRESETS: readonly ProviderPreset[] = [
     requiresKey: true,
     modelsPath: MODEL_LIST,
     chatPath: CHAT,
+    forceModelList: false,
     quirks: ['endpoint-id'],
     docsUrl: 'https://www.volcengine.com/docs/82379',
     description: '豆包系列模型；部分模型使用推理接入点 ID（ep-xxx）',
@@ -99,6 +100,7 @@ export const PRESETS: readonly ProviderPreset[] = [
     requiresKey: true,
     modelsPath: MODEL_LIST,
     chatPath: CHAT,
+    forceModelList: false,
     quirks: [],
     docsUrl: 'https://docs.siliconflow.cn/',
     description: '聚合多家开源模型的 OpenAI 兼容端点',
@@ -222,6 +224,9 @@ export function providerDisplayName(preset: ProviderPreset | undefined, customNa
 /** 服务商提示文案（含差异说明） */
 export function providerHint(preset: ProviderPreset): string {
   const parts = [preset.description];
+  if (preset.forceModelList === false) {
+    parts.push(t('该端点不公开模型列表，请手动添加模型 id', 'This endpoint does not publish a model list; add model ids manually'));
+  }
   if (preset.quirks.includes('endpoint-id')) {
     parts.push(t('模型 id 可能是 ep- 开头的接入点编号', 'Model ids may be endpoint ids starting with ep-'));
   }
