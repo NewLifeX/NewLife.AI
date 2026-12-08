@@ -110,12 +110,28 @@
 
 选择器里显示的上下文按“输入上限 + 输出上限”计算。DeepSeek Flash、V4 Pro 等按总上下文 1,048,576 注册，因此显示 **1M**，不是 1.4M。
 
+### 接口协议
+
+每个服务商都可以单独选择接口协议，默认“自动”（沿用上表的 OpenAI 兼容 Chat Completions）。网关只开放其它协议时，在管理页切换到对应协议即可，不需要改代码：
+
+| 协议 | 对话端点 | 鉴权 | 说明 |
+| ---- | -------- | ---- | ---- |
+| OpenAI 兼容（Chat Completions） | `POST /v1/chat/completions` | `Authorization: Bearer` | 默认协议，覆盖上表全部预置服务商 |
+| OpenAI Responses | `POST /v1/responses` | `Authorization: Bearer` | 系统提示走 `instructions`，正文与工具参数按 `response.*` 事件流式返回 |
+| Anthropic Messages | `POST /v1/messages` | `x-api-key` + `anthropic-version` | `max_tokens` 必填；工具结果作为 `tool_result` 回传 |
+| Gemini generateContent | `POST /v1beta/models/{id}:streamGenerateContent?alt=sse` | `x-goog-api-key` | 角色用 `user` / `model`，系统提示走 `systemInstruction` |
+
+- Base URL 只写根地址时会按协议补版本段：Chat / Responses / Anthropic 补 `/v1`，Gemini 补 `/v1beta`；已经带版本段的保持原样。
+- 首选的 Chat 或 Responses 被网关明确拒绝（例如 `请改用 /v1/responses`）时，扩展会自动换另一个协议重试一次，并把生效协议写回配置。
+- Anthropic 与 Gemini 没有通用替代协议，需要手动选择；切换后“拉取模型列表”和“测试推理”都按所选协议执行。
+
 ## 使用说明
 
 ### 管理模型服务商
 
 - 左侧是服务商列表：实心圆表示已配置，右侧数字是已勾选模型数。
-- **保存并拉取**：保存 Base URL、密钥、显示名，并立即请求模型列表。
+- **保存并拉取**：保存 Base URL、密钥、显示名与接口协议，并立即请求模型列表。
+- **接口协议**：默认“自动”，网关只开放 Responses / Anthropic / Gemini 时在此切换；下方会显示当前生效协议。
 - **重新拉取**：只刷新模型列表；失败时保留已勾选模型并显示原因。
 - **测试推理**：真实调用一次模型，可能产生费用，执行前会二次确认。
 - **删除密钥**：只清空 SecretStorage 中的密钥；**恢复默认**会清空该服务商全部配置。
@@ -205,6 +221,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 - **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
 - **非公开字段**：价格提示等能力默认关闭；VS Code 升级后可能失效，失效不影响基础对话。
 - **正式 Copilot 会话（agent-host）**：模型经 VS Code 的 BYOK 桥进入选择器，桥只读取已解析的模型缓存；扩展启动时会预热全部服务商（含原 DeepSeek 扩展），首次安装或升级后请重载一次窗口。
+- **多协议**：Responses / Anthropic / Gemini 三套协议按服务商配置或自动回落启用；DeepSeek 联网工具、`stream_options` 与思考档位只对 Chat 协议生效。切换协议后需要重新确认模型参数（上下文与输出上限）。
 
 ## 开发
 

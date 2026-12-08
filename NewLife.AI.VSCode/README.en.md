@@ -109,12 +109,28 @@ Presets are not a support guarantee: base URL, auth, discovery and pricing follo
 
 The picker's context length is "max input + max output". DeepSeek Flash, V4 Pro and others register at 1,048,576 total context, so they show **1M**, not 1.4M.
 
+### Interface protocol
+
+Each provider can choose its own interface protocol; the default is **Auto** (the OpenAI-compatible Chat Completions shown above). When a gateway only exposes another API, switch the protocol in Manage Model Providers — no code change needed.
+
+| Protocol | Chat endpoint | Auth | Notes |
+| -------- | ------------- | ---- | ----- |
+| OpenAI compatible (Chat Completions) | `POST /v1/chat/completions` | `Authorization: Bearer` | Default; covers every preset above |
+| OpenAI Responses | `POST /v1/responses` | `Authorization: Bearer` | System prompt moves to `instructions`; text and tool arguments stream as `response.*` events |
+| Anthropic Messages | `POST /v1/messages` | `x-api-key` + `anthropic-version` | `max_tokens` is required; tool results are sent back as `tool_result` |
+| Gemini generateContent | `POST /v1beta/models/{id}:streamGenerateContent?alt=sse` | `x-goog-api-key` | Roles are `user` / `model`; system prompt goes to `systemInstruction` |
+
+- Bare base URLs get the protocol's version segment: `/v1` for Chat, Responses and Anthropic, `/v1beta` for Gemini; URLs that already carry a version segment are left untouched.
+- If the preferred Chat or Responses protocol is explicitly rejected (for example `please use /v1/responses`), the extension retries once with the other protocol and stores the effective protocol.
+- Anthropic and Gemini have no generic fallback and must be selected manually; "Fetch models" and "Test inference" then follow the chosen protocol.
+
 ## Usage
 
 ### Manage model providers
 
 - The left list shows providers: a solid dot means configured; the number is how many models are ticked.
-- **Save & fetch**: saves base URL, key and display name, then fetches the model list immediately.
+- **Save & fetch**: saves base URL, key, display name and interface protocol, then fetches the model list immediately.
+- **Interface protocol**: defaults to Auto; switch it when the gateway only exposes Responses / Anthropic / Gemini. The effective protocol is shown below the selector.
 - **Refetch**: refreshes only the model list; on failure it keeps your ticked models and shows why.
 - **Test inference**: makes one real call that may incur cost, with a confirmation first.
 - **Delete key**: clears only the SecretStorage key; **Restore defaults** clears everything for that provider.
@@ -202,6 +218,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 - **Proxy**: uses Node's built-in `fetch`; proxy behavior follows the host.
 - **Non-public fields**: price hints and similar are off by default and may break after VS Code upgrades without affecting basic chat.
 - **Formal Copilot sessions (agent-host)**: models reach the picker via VS Code's BYOK bridge, which reads the resolved model cache; the extension warms all providers on startup. Reload the window once after install/upgrade.
+- **Multiple protocols**: Responses / Anthropic / Gemini are enabled per provider or by automatic fallback; DeepSeek web tools, `stream_options` and reasoning effort only apply to the Chat protocol. Re-check model limits after switching protocols.
 
 ## Development
 
