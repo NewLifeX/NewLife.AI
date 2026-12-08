@@ -118,6 +118,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     }
 
     const protocol = effectiveProtocol(runtime.settings.protocol, runtime.preset);
+    const effort = readReasoningEffort(options);
     const build = (target: RequestProtocol): RequestBuildResult =>
       buildProtocolRequest({
         protocol: target,
@@ -128,6 +129,8 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
         reasoning: this.reasoning,
         attachReasoning:
           this.vendor === 'deepseek' || resolved.family === 'deepseek' || target === 'responses' || target === 'anthropic',
+        // 只有 DeepSeek 支持思考档位，其它服务商传了也不会被识别
+        reasoningEffort: this.vendor === 'deepseek' ? effort : undefined,
       });
     const request = build(protocol);
     const body = request.body;
@@ -387,7 +390,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
 
   /**
    * 打开对话流。
-   * Chat 协议沿用 429 / stream_options / thinking 的降级重试；
+   * 所有协议都先按 Retry-After 处理一次 429；Chat 另外处理 stream_options / thinking 的降级重试。
    * 首选协议被明确拒绝要求换协议时，自动回落一次。
    */
   private async openProtocolStream(
@@ -409,14 +412,18 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       protocol,
       logger: this.logger,
       vendor: this.vendor,
-      open: (target) => (target === 'chat' ? this.openWithRetry(options('chat')) : openChatStream(options(target))),
+      open: (target) => this.openWithRetry(options(target)),
     });
   }
-  /** 429 且未收到任何输出时按 Retry-After 有限重试一次；stream_options 不被支持时自动降级 */
+  /**
+   * 429 且未收到任何输出时按 Retry-After 有限重试一次，四种协议通用；
+   * Chat 另外支持 stream_options / thinking 被拒后去掉参数重试。
+   */
   private async openWithRetry(options: ChatStreamOptions): Promise<ChatStreamHandle> {
     const body = options.body;
+    const protocol = options.protocol ?? 'chat';
     // 服务商拒绝 thinking / stream_options 后会改写请求体，重试必须带上改写结果
-    const invoke = () => openChatStream({ ...options, protocol: 'chat' });
+    const invoke = () => openChatStream({ ...options, protocol });
     let rateLimitRetried = false;
     let usageOptionRetried = false;
     let thinkingRetried = false;
@@ -434,6 +441,7 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
             continue;
           }
         }
+        if (protocol !== 'chat') throw error;
         if (
           !usageOptionRetried &&
           body.stream_options &&

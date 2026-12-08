@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
 import { OpenAICompatibleProvider } from '../../src/providers/openai-compatible/provider';
-import { LanguageModelTextPart, LanguageModelToolCallPart, mockState } from '../mocks/vscode';
+import { LanguageModelChatToolMode, LanguageModelTextPart, LanguageModelToolCallPart, mockState } from '../mocks/vscode';
+import { buildProtocolRequest } from '../../src/providers/protocolRequest';
 
 const servers: http.Server[] = [];
 const bodies: Array<Record<string, unknown>> = [];
@@ -11,6 +12,7 @@ interface MockResponse {
   status?: number;
   contentType?: string;
   body: string;
+  headers?: Record<string, string>;
 }
 
 type Responder = (body: Record<string, unknown>, index: number) => MockResponse;
@@ -31,7 +33,7 @@ async function startServer(respond?: Responder): Promise<string> {
       const body = JSON.parse(raw) as Record<string, unknown>;
       bodies.push(body);
       const response = respond?.(body, bodies.length - 1) ?? PONG;
-      res.writeHead(response.status ?? 200, { 'content-type': response.contentType ?? 'text/event-stream' });
+      res.writeHead(response.status ?? 200, { ...(response.headers ?? {}), 'content-type': response.contentType ?? 'text/event-stream' });
       res.end(response.body);
     });
   });
@@ -75,13 +77,56 @@ const resolved = {
 
 const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
 
+const protocolBase = {
+  messages: [{ role: 1, content: [new LanguageModelTextPart('ping')] }],
+  tools: undefined,
+  toolMode: LanguageModelChatToolMode.Auto,
+  reasoning: { find: () => undefined, record: () => undefined },
+  attachReasoning: false,
+} as never;
+
+describe('协议请求构造', () => {
+  it('Responses 带 max_output_tokens 与顶层 reasoning_effort', () => {
+    const request = buildProtocolRequest({ ...(protocolBase as object), protocol: 'responses', model: resolved as never, reasoningEffort: 'high' } as never);
+    expect(request.body.max_output_tokens).toBe(393_216);
+    expect(request.body.reasoning_effort).toBe('high');
+  });
+
+  it('Anthropic 带 max_tokens 与 thinking 预算，且预算小于 max_tokens', () => {
+    const request = buildProtocolRequest({ ...(protocolBase as object), protocol: 'anthropic', model: resolved as never, reasoningEffort: 'high' } as never);
+    expect(request.body.max_tokens).toBe(393_216);
+    expect(request.body.thinking).toEqual({ type: 'enabled', budget_tokens: 8192 });
+  });
+
+  it('Gemini 思考预算不超过输出上限，max 交给模型决定', () => {
+    const small = { ...resolved, id: 'gemini-small', maxOutputTokens: 2048 };
+    const capped = buildProtocolRequest({ ...(protocolBase as object), protocol: 'gemini', model: small as never, reasoningEffort: 'high' } as never);
+    expect(capped.body.generationConfig).toEqual({ maxOutputTokens: 2048, thinkingConfig: { includeThoughts: true, thinkingBudget: 512 } });
+    const auto = buildProtocolRequest({ ...(protocolBase as object), protocol: 'gemini', model: small as never, reasoningEffort: 'max' } as never);
+    expect((auto.body.generationConfig as Record<string, unknown>).thinkingConfig).toEqual({ includeThoughts: true, thinkingBudget: -1 });
+  });
+
+  it('未传思考档位时不写任何思考字段', () => {
+    const request = buildProtocolRequest({ ...(protocolBase as object), protocol: 'chat', model: resolved as never } as never);
+    expect(request.body.thinking).toBeUndefined();
+    expect(request.body.reasoning_effort).toBeUndefined();
+  });
+});
+
+
+let currentProtocol = 'chat';
+
 async function setup(
   model: typeof resolved = resolved,
   captured?: { begin?: { sdk?: string; thinkLevel?: string } },
-  respond?: Responder
+  respond?: Responder,
+  testProtocol: 'chat' | 'responses' | 'anthropic' | 'gemini' = 'chat',
+  modelId?: string
 ) {
   const baseUrl = await startServer(respond);
-  const registry = {
+  const activeModel = (modelId ? { ...model, id: modelId } : model) as typeof resolved;
+  currentProtocol = testProtocol;
+  const activeRegistry = {
     runtime: async () => ({
       preset: { chatPath: '/chat/completions' },
       baseUrl,
@@ -90,11 +135,11 @@ async function setup(
       includeUsage: false,
       allowInsecureHttp: false,
       configured: true,
-      protocol: "chat",
+      protocol: currentProtocol,
       settings: {},
     }),
-    resolveSelected: () => [model],
-    resolve: () => model,
+    resolveSelected: () => [activeModel],
+    resolve: () => activeModel,
   };
   const logger = { getLevel: () => 0, debug() {}, info() {}, warn() {}, error() {} };
   const recorder = {
@@ -104,15 +149,21 @@ async function setup(
     },
     finish: async () => ({}),
   };
-  const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never, {
-    thinkingPart: false,
-    jsonDataPart: true,
-    dataPart: true,
-    chatParticipant: false,
-    languageModelProvider: true,
-  });
-  const info = (await provider.provideLanguageModelChatInformation({ silent: true } as never, token as never))[0];
-  return { provider, info };
+  const createProvider = () =>
+    new OpenAICompatibleProvider('deepseek', activeRegistry as never, logger as never, recorder as never, {
+      thinkingPart: false,
+      jsonDataPart: true,
+      dataPart: true,
+      chatParticipant: false,
+      languageModelProvider: true,
+    });
+  const resolve = async () => {
+    const provider = createProvider();
+    const info = (await provider.provideLanguageModelChatInformation({ silent: true } as never, token as never))[0];
+    return { provider, info };
+  };
+  const { provider, info } = await resolve();
+  return { provider, info, createProvider };
 }
 
 const userMessage = { role: 1, content: [new LanguageModelTextPart('ping')] };
@@ -141,7 +192,7 @@ describe('DeepSeek 推理档位映射', () => {
       [userMessage] as never,
       {
         modelConfiguration: { reasoningEffort: 'max' },
-        toolMode: 1,
+        toolMode: LanguageModelChatToolMode.Required,
         tools,
       } as never,
       { report() {} } as never,
@@ -365,7 +416,7 @@ describe('用量回传给宿主', () => {
         includeUsage: false,
         allowInsecureHttp: false,
         configured: true,
-        protocol: "chat",
+        protocol: 'chat',
         settings: {},
       }),
       resolveSelected: () => [resolved],
@@ -373,7 +424,7 @@ describe('用量回传给宿主', () => {
     };
     const logger = { getLevel: () => 0, debug() {}, info() {}, warn() {}, error() {} };
     const recorder = { begin: () => ({ id: 'test', startedAt: Date.now() }), finish: async () => ({}) };
-    const provider = new OpenAICompatibleProvider('deepseek', registry as never, logger as never, recorder as never, {
+    const provider = new OpenAICompatibleProvider(resolved.vendor, registry as never, logger as never, recorder as never, {
       thinkingPart: false,
       jsonDataPart: false,
       dataPart: false,
@@ -422,5 +473,41 @@ describe('会话线索探测', () => {
     expect(captured.begin?.sdk).toBe('sess-123');
     expect(captured.begin?.thinkLevel).toBe('low');
     provider.dispose();
+  });
+});
+
+describe('新协议的限流重试', () => {
+  const ANTHROPIC_SSE: MockResponse = {
+    contentType: 'text/event-stream',
+    body:
+      'data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n' +
+      'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"pong"}}\n\n' +
+      'data: {"type":"message_stop"}\n\n',
+  };
+
+  it('Anthropic 未产生输出时按 Retry-After 重试一次', async () => {
+    let calls = 0;
+    const respond: Responder = () => {
+      calls++;
+      if (calls === 1) {
+        return {
+          status: 429,
+          contentType: 'application/json',
+          body: '{"error":"busy"}',
+          headers: { 'retry-after': '1' },
+        } as MockResponse;
+      }
+      return ANTHROPIC_SSE;
+    };
+    const { provider, info } = await setup(resolved, undefined, respond, 'anthropic');
+    await provider.provideLanguageModelChatResponse(
+      info as never,
+      [userMessage] as never,
+      {} as never,
+      { report() {} } as never,
+      token as never
+    );
+    provider.dispose();
+    expect(calls).toBe(2);
   });
 });

@@ -126,10 +126,12 @@ export function convertToAnthropicMessages(
 
     if (role === 'assistant') {
       const text = texts.join('');
+      // Anthropic 要求 thinking 块带回上一轮真实签名；拿不到签名时回传会被拒绝，
+      // 所以这里只查一次、明确丢弃（并非漏接参数）。
+      if (reasoningLookup?.(toolUses.map((call) => call.id), text)) {
+        // 保留占位：签名机制接入后在此回传 thinking 块
+      }
       const blocks: AnthropicContentBlock[] = [];
-      const reasoning = reasoningLookup?.(toolUses.map((call) => call.id), text);
-      // 无真实签名时不回传思考块，避免 Anthropic 校验失败
-      void reasoning;
       if (text) blocks.push({ type: 'text', text });
       blocks.push(...images);
       blocks.push(...toolUses);

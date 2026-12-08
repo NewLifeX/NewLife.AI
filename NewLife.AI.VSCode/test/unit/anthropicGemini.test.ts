@@ -33,6 +33,24 @@ describe('Anthropic 请求转换', () => {
       { name: 'get', description: 'd', input_schema: { type: 'object' } },
     ]);
   });
+
+  it('拿不到思考签名时不回传 thinking 块，历史结构保持合法', () => {
+    const request = convertToAnthropicMessages(
+      [
+        { role: ROLE_USER, content: ['hi'] },
+        { role: ROLE_ASSISTANT, content: ['先查天气', { callId: 'toolu_1', name: 'get', input: { a: 1 } }] },
+        { role: ROLE_USER, content: [{ callId: 'toolu_1', content: [{ value: 'ok' }] }] },
+      ],
+      () => '上一轮的思考'
+    );
+    expect(request.messages[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'text', text: '先查天气' },
+        { type: 'tool_use', id: 'toolu_1', name: 'get', input: { a: 1 } },
+      ],
+    });
+  });
 });
 
 describe('Anthropic 流累积', () => {
@@ -111,6 +129,41 @@ describe('Gemini 请求转换', () => {
       { functionDeclarations: [{ name: 'get', description: 'd', parameters: { type: 'object', properties: { a: { type: 'string' } } } }] },
     ]);
     expect(sanitizeSchema({ $schema: 'x', type: 'object' })).toEqual({ type: 'object' });
+  });
+
+  it('剔除 oneOf/anyOf/allOf 与注解键，保留可表达的约束', () => {
+    expect(
+      sanitizeSchema({
+        type: 'object',
+        properties: {
+          a: { oneOf: [{ type: 'string' }, { type: 'number' }], default: 'x' },
+          b: { anyOf: [{ type: 'boolean', enum: [true, false] }] },
+          c: { allOf: [{ type: 'integer', minimum: 1 }, { maximum: 9 }], examples: [3] },
+        },
+      })
+    ).toEqual({
+      type: 'object',
+      properties: {
+        a: { type: 'string' },
+        b: { type: 'boolean', enum: [true, false] },
+        c: { type: 'integer', minimum: 1 },
+      },
+    });
+  });
+
+  it('拿不到 thoughtSignature 时不回传思考 part', () => {
+    const request = convertToGeminiContents(
+      [
+        { role: ROLE_USER, content: ['hi'] },
+        { role: ROLE_ASSISTANT, content: ['先查', { callId: 'c1', name: 'get', input: { a: 1 } }] },
+        { role: ROLE_USER, content: [{ callId: 'c1', content: [{ value: 'ok' }] }] },
+      ],
+      () => '上一轮的思考'
+    );
+    expect(request.contents[1]).toEqual({
+      role: 'model',
+      parts: [{ text: '先查' }, { functionCall: { name: 'get', args: { a: 1 } } }],
+    });
   });
 });
 

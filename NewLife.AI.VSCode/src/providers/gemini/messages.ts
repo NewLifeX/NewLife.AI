@@ -112,9 +112,11 @@ export function convertToGeminiContents(
     const geminiParts: GeminiPart[] = [];
     if (role === 'assistant') {
       const text = texts.join('');
-      const reasoning = reasoningLookup?.(callIds, text);
-      // Gemini 3 要求回传 thought signature；拿不到真实签名时不回传思考内容
-      void reasoning;
+      // Gemini 3 要求回传带回 thoughtSignature 的思考块；我们拿不到签名，
+      // 回传无签名思考会被拒绝，因此这里只查一次并明确丢弃（并非漏接参数）。
+      if (reasoningLookup?.(callIds, text)) {
+        // 保留占位：签名机制接入后在此回传思考 part
+      }
       if (text) geminiParts.push({ text });
       geminiParts.push(...images);
       geminiParts.push(...functionCalls);
@@ -159,7 +161,7 @@ export function sanitizeSchema(schema: unknown): object {
   if (!isPlainObject(schema)) return { type: 'object', properties: {} };
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (key === 'additionalProperties' || key === '$schema') continue;
+    if (GEMINI_UNSUPPORTED_KEYS.has(key)) continue;
     if (key === 'properties' && isPlainObject(value)) {
       result.properties = Object.fromEntries(Object.entries(value).map(([name, sub]) => [name, sanitizeSchema(sub)]));
       continue;
@@ -168,10 +170,39 @@ export function sanitizeSchema(schema: unknown): object {
       result.items = sanitizeSchema(value);
       continue;
     }
+    // oneOf/anyOf/allOf 在 OpenAPI 子集里不被接受；取第一个分支近似表达，保持工具可调用
+    if (key === 'allOf' || key === 'anyOf' || key === 'oneOf') {
+      const first = Array.isArray(value) ? value[0] : undefined;
+      if (isPlainObject(first)) Object.assign(result, sanitizeSchema(first));
+      continue;
+    }
     result[key] = value;
   }
   return result;
 }
+
+/**
+ * Gemini 的 parameters 只接受 OpenAPI 子集。
+ * additionalProperties 与 $schema 会被直接拒绝；default/example/const 等注解不保证被接受，一并去掉。
+ */
+const GEMINI_UNSUPPORTED_KEYS = new Set([
+  'additionalProperties',
+  '$schema',
+  'default',
+  'examples',
+  'const',
+  'nullable',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+  '$defs',
+  'definitions',
+  'patternProperties',
+  'if',
+  'then',
+  'else',
+  'not',
+]);
 
 function normalizeRole(role: number | string | undefined): 'user' | 'assistant' | 'system' {
   if (role === 'system') return 'system';
