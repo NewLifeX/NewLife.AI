@@ -65,7 +65,6 @@ export interface ModelOverride {
 
 /** 接口协议：auto 表示沿用预置声明的协议 */
 export type ProviderProtocol = 'auto' | 'chat' | 'responses' | 'anthropic' | 'gemini';
-export type ProviderProtocol = 'auto' | 'chat' | 'responses' | 'anthropic' | 'gemini';
 
 export interface ProviderSettings {
   enabled?: boolean;
