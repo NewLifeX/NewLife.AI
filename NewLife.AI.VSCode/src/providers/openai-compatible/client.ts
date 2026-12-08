@@ -1,14 +1,26 @@
 import { httpRequest, HttpError, joinUrl, readErrorBody, readWithIdleTimeout, DEFAULT_IDLE_TIMEOUT_MS, NetworkError, TimeoutError } from '../../shared/http';
-import { SseDecoder, StreamAccumulator } from './stream';
+import { SseDecoder } from './sse';
+import { StreamAccumulator } from './stream';
+import { openResponsesStream } from '../responses/client';
+import { openAnthropicStream } from '../anthropic/client';
+import { openGeminiStream } from '../gemini/client';
+import { ResponsesAccumulator } from '../responses/stream';
+import { AnthropicAccumulator } from '../anthropic/stream';
+import { GeminiAccumulator } from '../gemini/stream';
 import { t } from '../../shared/i18n';
+
+/** 请求使用的接口协议 */
+export type RequestProtocol = 'chat' | 'responses' | 'anthropic' | 'gemini';
 
 export interface ChatStreamOptions {
   baseUrl: string;
   chatPath: string;
+  /** 接口协议；缺省按 OpenAI 兼容 Chat Completions */
+  protocol?: RequestProtocol;
   apiKey?: string;
   /** 非敏感请求头 */
   headers?: Record<string, string>;
-  /** 请求体（已构造好的 OpenAI 兼容结构） */
+  /** 请求体（已构造好的协议结构） */
   body: Record<string, unknown>;
   signal?: AbortSignal;
   connectTimeoutMs?: number;
@@ -70,15 +82,11 @@ export async function testChatInference(
   vendor: string,
   modelId: string
 ): Promise<string> {
-  const body: Record<string, unknown> = {
-    model: modelId,
-    messages: [{ role: 'user', content: 'ping' }],
-    stream: true,
-    max_tokens: 128,
-  };
-  configureThinking(body, vendor, modelId);
-  const handle = await openChatStream({ ...options, body });
-  const accumulator = new StreamAccumulator();
+  const protocol = options.protocol ?? 'chat';
+  const body = buildTestBody(protocol, modelId);
+  if (protocol === 'chat') configureThinking(body, vendor, modelId);
+  const handle = await openChatStream({ ...options, protocol, body });
+  const accumulator = createTestAccumulator(protocol);
   for await (const data of handle.events) {
     if (data === '[DONE]') break;
     accumulator.handleData(data);
@@ -94,11 +102,46 @@ export async function testChatInference(
   return result.text;
 }
 
+/** 各协议的最小“ping”请求体；thinking 等附加参数只对 Chat 生效 */
+function buildTestBody(protocol: RequestProtocol, modelId: string): Record<string, unknown> {
+  if (protocol === 'responses') {
+    return {
+      model: modelId,
+      input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'ping' }] }],
+      stream: true,
+      max_output_tokens: 128,
+    };
+  }
+  if (protocol === 'anthropic') {
+    return { model: modelId, messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }], max_tokens: 128, stream: true };
+  }
+  if (protocol === 'gemini') {
+    return { contents: [{ role: 'user', parts: [{ text: 'ping' }] }] };
+  }
+  return { model: modelId, messages: [{ role: 'user', content: 'ping' }], stream: true, max_tokens: 128 };
+}
+
+/** 测试推理只关心正文，这里返回与协议匹配的累积器 */
+function createTestAccumulator(protocol: RequestProtocol): {
+  handleData(data: string): { text?: string } | undefined;
+  finish(): { text: string; finishReason?: string };
+} {
+  if (protocol === 'responses') return new ResponsesAccumulator();
+  if (protocol === 'anthropic') return new AnthropicAccumulator();
+  if (protocol === 'gemini') return new GeminiAccumulator();
+  return new StreamAccumulator();
+}
+
 /**
  * 发起流式对话请求。
  * 连接阶段失败直接抛 HttpError / NetworkError；进入流后按 SSE 事件产出。
  */
 export async function openChatStream(options: ChatStreamOptions): Promise<ChatStreamHandle> {
+  const protocol = options.protocol ?? 'chat';
+  if (protocol === 'responses') return openResponsesStream({ ...options });
+  if (protocol === 'anthropic') return openAnthropicStream({ ...options });
+  if (protocol === 'gemini') return openGeminiStream({ ...options });
+
   const url = joinUrl(options.baseUrl, options.chatPath);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',

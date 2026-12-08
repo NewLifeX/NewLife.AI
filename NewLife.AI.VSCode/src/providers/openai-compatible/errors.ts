@@ -81,6 +81,8 @@ function classifyStatus(status: number, bodyText: string, headers: Headers): Err
   const providerMessage = extractProviderMessage(bodyText);
   const retryAfterMs = parseRetryAfter(headers.get('retry-after'));
   const suffix = providerMessage ? t('：{0}', ': {0}', providerMessage) : '';
+  // 网关把对话协议换成 Responses / Anthropic / Gemini 后，旧端点会明确要求切换，直接给可操作提示
+  const protocolHint = detectProtocolHint(bodyText);
 
   if (status === 401) {
     return {
@@ -101,6 +103,15 @@ function classifyStatus(status: number, bodyText: string, headers: Headers): Err
         'Permission denied: the account or model is not authorized{0}',
         suffix
       ),
+      retryable: false,
+    };
+  }
+  if (status === 404 && protocolHint) {
+    return {
+      kind: 'not_found',
+      status,
+      providerMessage,
+      userMessage: t('端点或模型不存在{0}。{1}', 'Endpoint or model not found{0}. {1}', suffix, protocolHint),
       retryable: false,
     };
   }
@@ -165,9 +176,45 @@ function classifyStatus(status: number, bodyText: string, headers: Headers): Err
     kind: 'invalid_request',
     status,
     providerMessage,
-    userMessage: t('请求被服务商拒绝（HTTP {0}）{1}', 'Request rejected by the provider (HTTP {0}){1}', status, suffix),
+    userMessage: protocolHint
+      ? t(
+          '请求被服务商拒绝（HTTP {0}）{1}。{2}',
+          'Request rejected by the provider (HTTP {0}){1}. {2}',
+          status,
+          suffix,
+          protocolHint
+        )
+      : t('请求被服务商拒绝（HTTP {0}）{1}', 'Request rejected by the provider (HTTP {0}){1}', status, suffix),
     retryable: false,
   };
+}
+
+/**
+ * 识别“协议不匹配”的拒绝信息。
+ * 典型场景：网关停用 /chat/completions，要求改用 /responses（Responses API）。
+ */
+export function detectProtocolHint(bodyText: string): string | undefined {
+  if (!bodyText) return undefined;
+  const lower = bodyText.toLowerCase();
+  if (lower.includes('/responses') || lower.includes('responses api') || lower.includes('responses endpoint')) {
+    return t(
+      '该服务商要求 OpenAI Responses 协议，请在“管理模型服务商”里把接口协议切换为 OpenAI Responses',
+      'This provider requires the OpenAI Responses API; switch the interface protocol to OpenAI Responses in Manage Model Providers'
+    );
+  }
+  if (lower.includes('/messages') && (lower.includes('anthropic') || lower.includes('x-api-key'))) {
+    return t(
+      '该服务商要求 Anthropic Messages 协议，请在“管理模型服务商”里把接口协议切换为 Anthropic Messages',
+      'This provider requires the Anthropic Messages API; switch the interface protocol to Anthropic Messages in Manage Model Providers'
+    );
+  }
+  if (lower.includes('generatecontent') || lower.includes('google ai') || lower.includes('gemini api')) {
+    return t(
+      '该服务商要求 Gemini generateContent 协议，请在“管理模型服务商”里把接口协议切换为 Gemini generateContent',
+      'This provider requires the Gemini generateContent API; switch the interface protocol to Gemini generateContent in Manage Model Providers'
+    );
+  }
+  return undefined;
 }
 
 function extractProviderMessage(bodyText: string): string | undefined {
