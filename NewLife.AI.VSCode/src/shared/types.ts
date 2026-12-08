@@ -106,4 +106,9 @@ export interface DiscoveredModelCacheEntry {
   toolCalling?: boolean;
   pricing?: ModelPricing;
   fetchedAt: number;
+  /** 模型形态；缺省视为文本对话模型 */
+  kind?: DiscoveredModelKind;
 }
+
+/** 模型形态：语音、向量、重排、图像、视频等非对话模型会被过滤 */
+export type DiscoveredModelKind = 'chat' | 'audio' | 'embedding' | 'rerank' | 'image' | 'video';

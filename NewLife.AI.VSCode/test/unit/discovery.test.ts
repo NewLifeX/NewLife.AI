@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeModelsPayload } from '../../src/providers/discovery';
+import { isChatModel, normalizeModelsPayload } from '../../src/providers/discovery';
 
 describe('normalizeModelsPayload', () => {
   it('识别 OpenAI 的 data 数组', () => {
@@ -93,4 +93,33 @@ describe('normalizeModelsPayload', () => {
     // support_* 显式为 false 时如实反映，不猜测
     expect(textOnly.toolCalling).toBe(false);
   });
+
+  it('按 pricing_mode 标记模型形态，文本过滤只保留对话模型', () => {
+    const payload = {
+      object: 'list',
+      data: [
+        { id: 'chat-a', pricing_mode: 'Token', context_length: 131_072 },
+        { id: 'tts-a', pricing_mode: 'Speech' },
+        { id: 'embed-a', pricing_mode: 'Embedding' },
+        { id: 'image-a', pricing_mode: 'Image' },
+        { id: 'legacy' },
+      ],
+    };
+    const models = normalizeModelsPayload(payload);
+    expect(models.map((model) => [model.id, model.kind])).toEqual([
+      ['chat-a', 'chat'],
+      ['tts-a', 'audio'],
+      ['embed-a', 'embedding'],
+      ['image-a', 'image'],
+      ['legacy', undefined],
+    ]);
+    // 未知形态保留，避免误伤不返回 pricing_mode 的服务商
+    const text = discoverModelsTextOnly(payload);
+    expect(text.map((model) => model.id)).toEqual(['chat-a', 'legacy']);
+  });
 });
+
+/** 与 discoverModels({ textOnly: true }) 相同的过滤规则，直接喂 payload */
+function discoverModelsTextOnly(payload: unknown) {
+  return normalizeModelsPayload(payload).filter(isChatModel);
+}

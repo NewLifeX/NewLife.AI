@@ -4,9 +4,9 @@ import { t } from '../shared/i18n';
 import type { ConfigStore } from '../shared/config';
 import type { SecretStore } from '../shared/secrets';
 import type { Logger } from '../shared/logger';
-import type { ModelOverride, ModelPricing, ProviderSettings } from '../shared/types';
+import type { DiscoveredModelKind, ModelOverride, ModelPricing, ProviderSettings } from '../shared/types';
 import type { ProviderRegistry } from '../providers/registry';
-import { PRESETS, getPreset, providerDisplayName, providerHint } from '../providers/preset';
+import { PRESETS, getPreset, providerDisplayName, providerHint, withVersionHint } from '../providers/preset';
 import { describeSources } from '../providers/merge';
 import { discoverModels } from '../providers/discovery';
 import { classifyError } from '../providers/openai-compatible/errors';
@@ -17,6 +17,8 @@ import { renderHelpFooter } from './links';
 interface ManageModel {
   id: string;
   name: string;
+  /** 模型形态，用于标注非对话模型 */
+  kind?: DiscoveredModelKind;
   selected: boolean;
   maxInputTokens: number;
   maxOutputTokens: number;
@@ -131,6 +133,7 @@ export class ManageModelsPanel {
         models.push({
           id,
           name: resolved.name,
+          kind: discovered[id]?.kind,
           selected: selected.includes(id),
           maxInputTokens: resolved.maxInputTokens,
           maxOutputTokens: resolved.maxOutputTokens,
@@ -277,14 +280,26 @@ export class ManageModelsPanel {
     this.busy.add(vendor);
     this.errors.delete(vendor);
     await this.update();
+    const request = {
+      vendor,
+      baseUrl: runtime.baseUrl,
+      modelsPath: preset.modelsPath,
+      apiKey: runtime.apiKey,
+      headers: runtime.headers,
+      textOnly: true,
+    };
     try {
-      const models = await discoverModels({
-        vendor,
-        baseUrl: runtime.baseUrl,
-        modelsPath: preset.modelsPath,
-        apiKey: runtime.apiKey,
-        headers: runtime.headers,
-      });
+      let models: Awaited<ReturnType<typeof discoverModels>>;
+      try {
+        models = await discoverModels(request);
+      } catch (error) {
+        // 预置网关地址缺版本段时补全 /v1 再试一次（含重定向被拦截的情况）
+        const hinted = withVersionHint(runtime.baseUrl);
+        if (hinted === runtime.baseUrl) throw error;
+        this.deps.logger.info(`${vendor} 拉取失败，改用 ${hinted} 重试`);
+        models = await discoverModels({ ...request, baseUrl: hinted });
+        await this.deps.config.updateProvider(vendor, { baseUrl: hinted });
+      }
       await this.deps.config.cacheDiscovered(
         vendor,
         models.map((model) => ({ ...model }))
@@ -598,6 +613,8 @@ ${renderHelpFooter(t('[VS Code] 模型管理问题：', '[VS Code] Model managem
     if (model.hasPricing) badges.push(t('有计价', 'priced'));
     else badges.push(t('价格未知', 'price unknown'));
     if (model.needsConfiguration) badges.push(`<span class="warn">${escapeHtml(t('参数待补全', 'needs configuration'))}</span>`);
+    const kindLabel = model.kind && model.kind !== 'chat' ? KIND_LABELS[model.kind] : '';
+    if (kindLabel) badges.push(`<span class="warn">${escapeHtml(t('非对话模型（{0}）', 'non-chat ({0})', kindLabel))}</span>`);
 
     const checked = model.selected ? 'checked' : '';
     const price = model.pricing;
@@ -759,6 +776,15 @@ function checkedOf(id) {
 }`;
   }
 }
+
+/** 非对话模型的形态标签 */
+const KIND_LABELS: Record<Exclude<DiscoveredModelKind, 'chat'>, string> = {
+  audio: '语音',
+  embedding: '向量',
+  rerank: '重排',
+  image: '图像',
+  video: '视频',
+};
 
 const MANAGE_STYLE = `
 .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
