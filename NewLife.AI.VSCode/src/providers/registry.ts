@@ -3,6 +3,7 @@ import type { ConfigStore } from '../shared/config';
 import type { Logger } from '../shared/logger';
 import type { SecretStore } from '../shared/secrets';
 import type { DiscoveredModelCacheEntry, ProviderSettings } from '../shared/types';
+import { adjustBaseUrl, effectiveProtocol, type EffectiveProtocol } from './endpoints';
 import type { UsageRecorder } from '../usage/recorder';
 import { findCatalogEntry } from './catalog';
 import { resolveModel, type ResolvedModel } from './merge';
@@ -73,7 +74,10 @@ export class ProviderRegistry implements vscode.Disposable {
     const preset = getPreset(vendor);
     if (!preset) return undefined;
     const settings = this.config.provider(vendor);
-    const baseUrl = (settings.baseUrl ?? preset.baseUrl).trim();
+    const protocol = effectiveProtocol(settings.protocol, preset);
+    const savedBaseUrl = (settings.baseUrl ?? preset.baseUrl).trim();
+    // 自定义位与第三方网关都可能写根地址：统一按协议补默认版本段（已带版本段的保持原样）
+    const baseUrl = adjustBaseUrl(savedBaseUrl, settings.baseUrl, protocol, preset);
     const apiKey = await this.secrets.getApiKey(vendor);
     const headers = { ...(settings.headers ?? {}), ...(await this.secrets.getSensitiveHeaders(vendor)) };
     const enabled = settings.enabled !== false;
@@ -81,6 +85,7 @@ export class ProviderRegistry implements vscode.Disposable {
     const configured = enabled && baseUrl.length > 0 && (!preset.requiresKey || hasKey);
     return {
       preset,
+      protocol,
       displayName: providerDisplayName(preset, settings.displayName),
       baseUrl,
       apiKey,
@@ -93,6 +98,15 @@ export class ProviderRegistry implements vscode.Disposable {
     };
   }
 
+  /** 协议自动回落成功后把生效协议写回配置，避免每次请求都先撞一次墙 */
+  async adoptProtocol(vendor: string, protocol: NonNullable<ProviderSettings['protocol']>): Promise<void> {
+    const preset = getPreset(vendor);
+    if (!preset) return;
+    const current = this.config.provider(vendor).protocol ?? 'auto';
+    if (current === protocol) return;
+    await this.config.updateProvider(vendor, { protocol });
+    this.logger.info(`服务商 ${vendor} 的接口协议已自动切换为 ${protocol}`);
+  }
   /** 已勾选模型合并后的元数据 */
   resolveSelected(vendor: string): ResolvedModel[] {
     const settings = this.config.provider(vendor);
