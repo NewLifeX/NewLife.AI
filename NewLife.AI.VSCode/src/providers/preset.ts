@@ -27,6 +27,12 @@ export interface ProviderPreset {
   modelsPath: string;
   /** 对话端点 */
   chatPath: string;
+  /** 切换协议时使用的服务商根地址；缺省同 baseUrl */
+  rootUrl?: string;
+  /** 预置默认协议；缺省按 OpenAI 兼容对话 */
+  protocol?: Exclude<ProviderProtocol, 'auto'>;
+  /** 是否公开模型列表；少数服务商不公开时只能手动添加模型 */
+  forceModelList?: boolean;
   quirks: readonly ProviderQuirk[];
   docsUrl?: string;
   description: string;
