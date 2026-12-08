@@ -1,10 +1,12 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { readJsonFile, writeJsonFileAtomic } from './jsonFile';
+import { LEGACY_DEFAULT_BASE_URLS, PRESETS } from '../providers/preset';
 import type { AppState, DiscoveredModelCacheEntry, ModelPricing, ProviderSettings, ProvidersFile } from './types';
 
 const EMPTY_PROVIDERS: ProvidersFile = { version: 1, providers: {} };
 const EMPTY_STATE: AppState = {};
+const PRESET_BY_VENDOR = new Map(PRESETS.map((preset) => [preset.vendor, preset]));
 
 /** 读取用户配置并负责落盘。providers.json 与 state.json 都在 globalStorage 下 */
 export class ConfigStore implements vscode.Disposable {
@@ -40,7 +42,15 @@ export class ConfigStore implements vscode.Disposable {
 
   /** 单个服务商配置 */
   provider(vendor: string): ProviderSettings {
-    return this.providersFile.providers[vendor] ?? {};
+    // 跨版本迁移：历史默认 Base URL 因网关域名变更，按新默认对齐（用户自定义值不动）
+    const saved = this.providersFile.providers[vendor];
+    const legacy = LEGACY_DEFAULT_BASE_URLS[vendor];
+    if (saved?.baseUrl && legacy?.includes(saved.baseUrl)) {
+      const preset = PRESET_BY_VENDOR.get(vendor);
+      if (preset) return { ...saved, baseUrl: preset.baseUrl };
+    }
+
+    return saved ?? {};
   }
 
   /** 全部服务商配置快照 */
