@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { readJsonFile, writeJsonFileAtomic } from './jsonFile';
 import { LEGACY_DEFAULT_BASE_URLS, PRESETS } from '../providers/preset';
+import { isProviderProtocol } from '../providers/endpoints';
 import type { AppState, DiscoveredModelCacheEntry, ModelPricing, ProviderSettings, ProvidersFile } from './types';
 
 const EMPTY_PROVIDERS: ProvidersFile = { version: 1, providers: {} };
@@ -162,6 +163,7 @@ function normalizeProviders(value: ProvidersFile | undefined): ProvidersFile {
     if (typeof settings.enabled === 'boolean') clean.enabled = settings.enabled;
     if (typeof settings.displayName === 'string') clean.displayName = settings.displayName;
     if (typeof settings.baseUrl === 'string') clean.baseUrl = settings.baseUrl;
+    if (isProviderProtocol(settings.protocol)) clean.protocol = settings.protocol;
     if (typeof settings.lastFetchedAt === 'number') clean.lastFetchedAt = settings.lastFetchedAt;
     if (typeof settings.includeUsage === 'boolean') clean.includeUsage = settings.includeUsage;
     if (Array.isArray(settings.models)) clean.models = settings.models.filter((item) => typeof item === 'string');

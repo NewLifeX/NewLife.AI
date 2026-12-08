@@ -64,6 +64,9 @@ export interface ModelOverride {
 }
 
 /** 单个服务商的用户配置 */
+/** 接口协议：auto 表示沿用预置声明的协议 */
+export type ProviderProtocol = 'auto' | 'chat' | 'responses' | 'anthropic' | 'gemini';
+
 export interface ProviderSettings {
   enabled?: boolean;
   /** 自定义位的显示名 */
