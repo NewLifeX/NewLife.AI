@@ -13,6 +13,8 @@ import { allVendors, getPreset, providerDisplayName, vscodeVendor, type Provider
 /** 服务商运行时快照 */
 export interface ProviderRuntime {
   preset: ProviderPreset;
+  /** 生效协议（auto 已按预置展开） */
+  protocol: EffectiveProtocol;
   displayName: string;
   baseUrl: string;
   apiKey?: string;
