@@ -72,6 +72,8 @@ export interface ProviderSettings {
   /** 自定义位的显示名 */
   displayName?: string;
   baseUrl?: string;
+  /** 接口协议；缺省视为 auto */
+  protocol?: ProviderProtocol;
   /** 仅非敏感请求头 */
   headers?: Record<string, string>;
   /** 勾选的模型 id */
