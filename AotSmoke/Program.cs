@@ -420,6 +420,22 @@ static Boolean RegisterExplicitProvider()
     return registry.GetDescriptor("OpenAI") != null;
 }
 
+// 32b. 委托工厂注册服务商（AOT 首选入口，实例创建编译期可见，无 IL3050）
+Run("32b.委托工厂注册服务商", RegisterFactoryProvider);
+
+static Boolean RegisterFactoryProvider()
+{
+    var registry = new AiClientRegistry();
+    registry.Register<OpenAIChatClient>(opts => new OpenAIChatClient(opts));
+
+    var descriptor = registry.GetDescriptor("OpenAI");
+    if (descriptor == null) return false;
+
+    using var client = descriptor.Factory(new AiClientOptions { ApiKey = "sk-aot" });
+    Console.WriteLine($"    (code={descriptor.Code} client={client.GetType().Name} models={descriptor.Models.Length})");
+    return client is OpenAIChatClient && descriptor.Models.Length > 0;
+}
+
 // 33. 内置工具 计算器（System.Data 表达式解析在 AOT 下的行为）
 Run("33.内置工具 计算器", () =>
 {
@@ -499,6 +515,43 @@ Run("38.本地化实际翻译", () =>
     {
         Localization.Culture = saved;
     }
+});
+
+// 39. 工具注册期返回类型诊断（AOT 安全解包白名单判定）
+Run("39.工具返回类型诊断", () =>
+{
+    var registry = new ToolRegistry();
+    registry.AddTools(new SmokeTools());
+    var text = registry.InvokeAsync("search", "{\"keyword\":\"aot\"}").GetAwaiter().GetResult();
+    Console.WriteLine($"    (registered={registry.Tools.Count} text={text})");
+    return text == "search:aot:5"
+        && registry.Tools.Count >= 2
+        && ToolRegistry.IsResultTypeSupported(typeof(Task<String>))
+        && ToolRegistry.IsResultTypeSupported(typeof(Task<ToolResult>))
+        && !ToolRegistry.IsResultTypeSupported(typeof(Task<ResultDto>));
+});
+
+// 40. ToolResult 双受众内容建模（可视化/文档类工具统一返回形态，裁剪后 ToolContent 属性是否仍在）
+Run("40.ToolResult 双受众往返", () =>
+{
+    var result = ToolResult.ForAudiences("""{"svg":"<svg/>"}""", "rendered");
+    var json = JsonHelper.ToJson(result)!;
+    Console.WriteLine($"    (len={json.Length})");
+    return result.Contents.Count == 2
+        && result.Contents[0].Audience.HasFlag(ToolAudience.User)
+        && result.Contents[1].Audience.HasFlag(ToolAudience.Llm)
+        && json.Contains("svg");
+});
+
+// 42. 流式响应块序列化（SSE 帧构建的核心 JSON 路径，网关宿主写响应体必走）
+Run("42.流式响应块序列化", () =>
+{
+    var chunk = new ChatResponse { Id = "chunk-1", Object = "chat.completion.chunk", Model = "gpt-4o" };
+    chunk.AddDelta("hello");
+    var frame = ChatCompletionResponse.FromChunk(chunk);
+    var json = JsonHelper.ToJson(frame)!;
+    Console.WriteLine($"    (len={json.Length})");
+    return json.Contains("hello") && json.Contains("chat.completion.chunk", StringComparison.OrdinalIgnoreCase);
 });
 
 Console.WriteLine();
@@ -598,6 +651,12 @@ sealed class JobResult
 {
     public String? Name { get; set; }
     public Int32 Steps { get; set; }
+}
+
+/// <summary>验证注册期返回类型诊断白名单（不参与工具注册，避免 AOT 裁剪影响）</summary>
+sealed class ResultDto
+{
+    public String? Tag { get; set; }
 }
 
 sealed class CountingFilter : IChatFilter
