@@ -126,6 +126,66 @@ public class AiClientRegistry
 
         return this;
     }
+
+    /// <summary>用委托工厂注册自定义服务商（NativeAOT 首选入口）。特性元数据照常从类型读取，仅客户端实例改由工厂创建</summary>
+    /// <remarks>
+    /// <para><see cref="Register{T}()"/> 通过构造函数反射创建实例（带 <see cref="RequiresDynamicCodeAttribute"/>），
+    /// AOT 下调用方会被 IL3050 拦截；本重载把实例创建交给编译期可见的工厂委托，元数据反射只读特性，AOT 安全。</para>
+    /// <para>生命周期约定：工厂每次调用创建新实例，调用方负责释放；需要单例时在工厂内部自行缓存。</para>
+    /// </remarks>
+    /// <typeparam name="T">标注了 <see cref="AiClientAttribute"/> 的 <see cref="IChatClient"/> 实现类型</typeparam>
+    /// <param name="factory">客户端工厂。入参为本次创建的连接选项</param>
+    /// <returns>当前实例（支持链式调用）</returns>
+    /// <exception cref="ArgumentNullException">factory 为 null 时抛出</exception>
+    /// <exception cref="ArgumentException">T 为抽象类或接口，或未实现 <see cref="IChatClient"/> 时抛出</exception>
+    [UnconditionalSuppressMessage("Trimming", "IL2077", Justification = "元组/排序临时值不携带注解；T 的泛型特性元数据由 <see cref=\"T\"/> 使用处保留")]
+    public AiClientRegistry Register<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(Func<AiClientOptions, T> factory) where T : IChatClient
+    {
+        if (factory == null) throw new ArgumentNullException(nameof(factory));
+
+        var type = typeof(T);
+        if (type.IsAbstract || type.IsInterface)
+            throw new ArgumentException(L.T("Type {0} cannot be an abstract class or interface", type.FullName), nameof(factory));
+        if (!typeof(IChatClient).IsAssignableFrom(type))
+            throw new ArgumentException(L.T("Type {0} must implement IChatClient", type.FullName), nameof(factory));
+
+        var clientAttrs = type.GetCustomAttributes<AiClientAttribute>(false).ToArray();
+        if (clientAttrs.Length == 0) return this;
+
+        foreach (var (_, attr, t) in clientAttrs
+            .Select(attr => (attr.Order, attr, type))
+            .OrderBy(e => e.Order).ThenBy(e => e.attr.Code))
+            Register(BuildDescriptor(attr, t, opts => factory(opts)));
+
+        return this;
+    }
+
+    /// <summary>直接注册已构造好的客户端实例（NativeAOT 首选入口之一）。适合无状态、可复用的客户端</summary>
+    /// <remarks>
+    /// 工厂始终返回同一个实例，因此调用方不能在创建后释放它；每个描述符共享该实例。
+    /// 需要按连接选项差异化配置时改用 <see cref="Register{T}(Func{AiClientOptions, T})"/>。
+    /// </remarks>
+    /// <param name="client">客户端实例，不能为 null</param>
+    /// <returns>当前实例（支持链式调用）</returns>
+    /// <exception cref="ArgumentNullException">client 为 null 时抛出</exception>
+    /// <exception cref="ArgumentException">客户端类型上没有任何 AiClient 特性时抛出</exception>
+    public AiClientRegistry Register(IChatClient client)
+    {
+        if (client == null) throw new ArgumentNullException(nameof(client));
+
+        var type = client.GetType();
+        var clientAttrs = type.GetCustomAttributes<AiClientAttribute>(false).ToArray();
+        if (clientAttrs.Length == 0)
+            throw new ArgumentException(L.T("Type {0} has no AiClient attribute, so it cannot be registered as a provider", type.FullName), nameof(client));
+
+        foreach (var (_, attr, t) in clientAttrs
+            .Select(attr => (attr.Order, attr, type))
+            .OrderBy(e => e.Order).ThenBy(e => e.attr.Code))
+            Register(BuildDescriptor(attr, t, _ => client));
+
+        return this;
+    }
     #endregion
 
     #region 查找
@@ -206,6 +266,48 @@ public class AiClientRegistry
     [RequiresDynamicCode("服务商实例通过构造函数反射创建，AOT 下需要保留对应构造函数")]
     private static AiClientDescriptor BuildDescriptor(AiClientAttribute attr, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type type)
     {
+        // 找接受 AiClientOptions 为第一参数的构造函数
+        var ctor = type.GetConstructors()
+            .FirstOrDefault(c =>
+            {
+                var ps = c.GetParameters();
+                return ps.Length >= 1 && ps[0].ParameterType == typeof(AiClientOptions);
+            });
+
+        return BuildDescriptorCore(attr, type, opts =>
+        {
+            // 直接引用调用方 opts（故意设计）：内部回填默认端点等修改同步反映到调用方，
+            // 复用同一 AiClientOptions 创建多服务商时，各服务商默认端点对调用方可见可查。
+            // 勿改为克隆（A-84 曾误改，已恢复）
+            Object? instance;
+            if (ctor != null)
+            {
+                var args = new Object[ctor.GetParameters().Length];
+                args[0] = opts;
+                instance = ctor.Invoke(args);
+            }
+            else
+                instance = Activator.CreateInstance(type, opts);
+
+            return (IChatClient)instance!;
+        });
+    }
+
+    /// <summary>用外部工厂构建描述符。元数据反射与实例创建解耦，工厂由调用方提供时无需反射构造（AOT 安全）</summary>
+    /// <param name="attr">服务商特性</param>
+    /// <param name="type">服务商实现类型，仅用于读取特性元数据</param>
+    /// <param name="factory">客户端工厂。入参已回填默认端点</param>
+    /// <returns>服务商描述符</returns>
+    private static AiClientDescriptor BuildDescriptor(AiClientAttribute attr, Type type, Func<AiClientOptions, IChatClient> factory)
+        => BuildDescriptorCore(attr, type, factory);
+
+    /// <summary>描述符构建主体。只读取特性元数据，实例创建交给工厂</summary>
+    /// <param name="attr">服务商特性</param>
+    /// <param name="type">服务商实现类型</param>
+    /// <param name="factory">客户端工厂</param>
+    /// <returns>服务商描述符</returns>
+    private static AiClientDescriptor BuildDescriptorCore(AiClientAttribute attr, Type type, Func<AiClientOptions, IChatClient> factory)
+    {
         // 收集该类上所有 [AiClientModel]，按 Code 归属过滤
         var allModels = type.GetCustomAttributes<AiClientModelAttribute>(false).ToArray();
         var isSingle = type.GetCustomAttributes<AiClientAttribute>(false).Count() == 1;
@@ -222,15 +324,6 @@ public class AiClientRegistry
             })
             .ToArray();
 
-        // 找接受 AiClientOptions 为第一参数的构造函数
-        var ctor = type.GetConstructors()
-            .FirstOrDefault(c =>
-            {
-                var ps = c.GetParameters();
-                return ps.Length >= 1 && ps[0].ParameterType == typeof(AiClientOptions);
-            });
-        var ctorParamCount = ctor?.GetParameters().Length ?? 0;
-
         var chatPath = attr.ChatPath;
         var defaultEndpoint = attr.DefaultEndpoint;
 
@@ -244,26 +337,16 @@ public class AiClientRegistry
             Models = models,
             Factory = opts =>
             {
-                // 直接引用调用方 opts（故意设计）：内部回填默认端点等修改同步反映到调用方，
-                // 复用同一 AiClientOptions 创建多服务商时，各服务商默认端点对调用方可见可查。
-                // 勿改为克隆（A-84 曾误改，已恢复）
+                // 回填默认端点后再交给工厂，与构造函数反射路径保持一致
                 if (String.IsNullOrEmpty(opts.Endpoint)) opts.Endpoint = defaultEndpoint;
-                Object? instance;
-                if (ctor != null)
-                {
-                    var args = new Object[ctorParamCount];
-                    args[0] = opts;
-                    instance = ctor.Invoke(args);
-                }
-                else
-                    instance = Activator.CreateInstance(type, opts);
 
+                var instance = factory(opts);
                 if (instance is AiClientBase clientBase)
                 {
                     clientBase.Name = attr.DisplayName;
                     if (!chatPath.IsNullOrEmpty()) clientBase.ChatPath = chatPath;
                 }
-                return (IChatClient)instance!;
+                return instance;
             },
         };
     }

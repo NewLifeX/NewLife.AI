@@ -166,6 +166,68 @@ public class AiProviderTests
         Assert.Equal("v2", registry.Descriptors["Test"].DisplayName);
     }
 
+    [Fact]
+    [DisplayName("Register(委托工厂)—AOT 首选入口，元数据取自特性且实例由工厂创建")]
+    public void Register_Factory_RegistersInheritedAttributes()
+    {
+        var registry = new AiClientRegistry();
+
+        var result = registry.Register<OpenAIChatClient>(opts => new OpenAIChatClient(opts));
+
+        Assert.Same(registry, result);
+        var descriptor = registry.GetDescriptor("OpenAI");
+        Assert.NotNull(descriptor);
+        Assert.Equal("OpenAI", descriptor!.Code);
+        Assert.True(descriptor.Models.Length > 0);
+
+        using var client = descriptor.Factory(new AiClientOptions { ApiKey = "sk-test" });
+        Assert.IsType<OpenAIChatClient>(client);
+    }
+
+    [Fact]
+    [DisplayName("Register(委托工厂)—工厂为 null 抛出 ArgumentNullException")]
+    public void Register_Factory_Null_Throws()
+    {
+        Assert.Throws<ArgumentNullException>(() => new AiClientRegistry().Register<OpenAIChatClient>(null!));
+    }
+
+    [Fact]
+    [DisplayName("Register(实例)—客户端上无 AiClient 特性时抛出 ArgumentException")]
+    public void Register_Instance_WithoutAttribute_Throws()
+    {
+        Assert.Throws<ArgumentException>(() => new AiClientRegistry().Register(new NoAttributeChatClient()));
+    }
+
+    [Fact]
+    [DisplayName("Register(实例)—工厂始终返回同一实例")]
+    public void Register_Instance_FactoryReturnsSameInstance()
+    {
+        var registry = new AiClientRegistry();
+        var client = new OpenAIChatClient(new AiClientOptions { ApiKey = "sk-test" });
+
+        registry.Register(client);
+
+        var descriptor = registry.GetDescriptor("OpenAI");
+        Assert.NotNull(descriptor);
+        using var created = descriptor!.Factory(new AiClientOptions());
+        Assert.Same(client, created);
+    }
+
+    /// <summary>无 AiClient 特性的最小客户端，用于验证实例注册的前置校验</summary>
+    private sealed class NoAttributeChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult<IChatResponse>(new ChatResponse());
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            yield break;
+        }
+
+        public void Dispose() { }
+    }
+
     #endregion
 
     #region GetDescriptor 代码查找
