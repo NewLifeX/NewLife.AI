@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -33,7 +33,7 @@ Thư viện hỗ trợ **31 ngôn ngữ chạy** (nguồn tiếng Anh, tự đ�
 
 ## Tính năng chính
 
-- **Sẵn sàng NativeAOT**: `IsAotCompatible` trên net8.0/net10.0/net11.0, ma trận smoke NativeAOT 38 kịch bản trên Windows / Linux / macOS và x64 / arm64 / loongarch64
+- **Sẵn sàng NativeAOT**: `IsAotCompatible` trên net8.0/net10.0/net11.0, ma trận smoke NativeAOT 41 kịch bản trên Windows / Linux / macOS và x64 / arm64 / loongarch64
 - **31 ngôn ngữ chạy**: thông điệp nguồn tiếng Anh kèm bảng ngôn ngữ biên dịch sẵn; bản dịch thiếu tự động quay về tiếng Anh, thêm ngôn ngữ mới không cần sửa mã
 - **46 nhà cung cấp AI, 6 giao thức**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — đổi chỉ bằng một dòng mã
 - **Giao diện `IChatClient` thống nhất**: theo chuẩn MEAI — trò chuyện một lượt, streaming, gọi hàm và đa phương thức đều qua một API duy nhất

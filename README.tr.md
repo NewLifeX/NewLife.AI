@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -31,7 +31,7 @@
 
 ## Temel Özellikler
 
-- **NativeAOT Uyumlu**: net8.0/net10.0/net11.0 üzerinde `IsAotCompatible`, Windows / Linux / macOS ve x64 / arm64 / loongarch64 genelinde 38 senaryolu NativeAOT duman testi matrisi
+- **NativeAOT Uyumlu**: net8.0/net10.0/net11.0 üzerinde `IsAotCompatible`, Windows / Linux / macOS ve x64 / arm64 / loongarch64 genelinde 41 senaryolu NativeAOT duman testi matrisi
 - **31 Çalışma Zamanı Dili**: İngilizce kaynak iletiler ve derlenmiş yerel ayar tabloları; eksik çeviriler İngilizceye geri döner, yeni diller için kod değişikliği gerekmez
 - **46 Yapay Zeka Sağlayıcısı, 6 Protokol**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — tek satır kodla geçiş
 - **Birleşik `IChatClient` Arabirimi**: MEAI belirtimiyle hizalı — tek tur, akış, işlev çağrısı ve çok kipli içerik tek API üzerinden

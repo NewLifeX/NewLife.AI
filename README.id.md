@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -33,7 +33,7 @@ Pustaka ini mendukung **31 bahasa runtime** (sumber bahasa Inggris dengan fallba
 
 ## Fitur Utama
 
-- **Siap NativeAOT**: `IsAotCompatible` pada net8.0/net10.0/net11.0, matriks smoke NativeAOT dengan 38 skenario di Windows / Linux / macOS dan x64 / arm64 / loongarch64
+- **Siap NativeAOT**: `IsAotCompatible` pada net8.0/net10.0/net11.0, matriks smoke NativeAOT dengan 41 skenario di Windows / Linux / macOS dan x64 / arm64 / loongarch64
 - **31 Bahasa Runtime**: pesan sumber berbahasa Inggris dengan tabel locale terkompilasi; terjemahan yang hilang kembali ke bahasa Inggris, tanpa perlu mengubah kode untuk bahasa baru
 - **46 Penyedia AI, 6 Protokol**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — dapat diganti dengan satu baris kode
 - **Antarmuka `IChatClient` Terpadu**: Selaras dengan spesifikasi MEAI — satu giliran, streaming, pemanggilan fungsi, dan multimodal semuanya melalui satu API
