@@ -100,6 +100,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     {
         Tracer = tracer,
         ConfigureToolClient = ConfigureToolClient,
+        BudgetResolver = ResolveTokenBudget,
     };
 
     /// <summary>工具客户端装配后的扩展点。派生类可挂检查点、审批等钩子</summary>
@@ -1303,6 +1304,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>管道客户端（调用方负责 Dispose）</returns>
     protected virtual IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
     {
+        // 文本工具协议适配必须最贴近协议层：入站改写要在工具循环每轮发送前生效，
+        // 出站解析要在 Usage 字节统计之前完成，回补用的非流式重发也不得再次触发工具循环
+        if (context.ModelConfig is ModelConfig model && TextToolProtocol.IsEnabled(model))
+            rawClient = new TextToolProtocolChatClient(rawClient) { LeaveOpen = true };
+
         var providers = ToolProviders;
         var useTools = providers.Length > 0 && setting.EnableFunctionCalling;
 
@@ -1323,10 +1329,18 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         if (useTools)
         {
-            // 记录本轮实际注入的工具（与 AI 收到的工具集一致）
+            // 记录本轮实际注入的工具（与 AI 收到的工具集一致），并估算 schema Token。
+            // 工具在 ToolChatClient 内部合并注入，context.Options.Tools 通常为空，发送前预算整形必须单独计入这部分，
+            // 否则会把“窗口−输出上限”的输入预算误判为足够，实际请求却被上下文守卫中断
+            var sendTools = new List<ChatTool>();
             foreach (var p in providers)
                 foreach (var t in p.GetTools(context.SelectedTools))
-                    if (t.Function?.Name != null) context.AvailableToolNames.Add(t.Function.Name);
+                    if (t.Function?.Name != null)
+                    {
+                        context.AvailableToolNames.Add(t.Function.Name);
+                        sendTools.Add(t);
+                    }
+            if (sendTools.Count > 0) context.Items[ChatContextKeys.SendToolsTokens] = TokenEstimator.EstimateTokens(sendTools);
         }
 
         return client;
