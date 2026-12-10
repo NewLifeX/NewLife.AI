@@ -1201,6 +1201,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
 
         var thinkingBuilder = new StringBuilder();
+        var outputBuilder = new StringBuilder();
+        // 内联思考标签（<think>…</think>）拆分：部分本地模型不走 reasoning_content，思考过程混在正文里
+        var inlineThink = new ThinkTagSplitter();
+        var thinkSegments = new List<ThinkSegment>();
         UsageDetails? lastUsage = null;
         Int64 thinkingStart = 0;
         String? lastFinishReason = null;
@@ -1217,8 +1221,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var budget = ResolveTokenBudget(context, model);
         if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
 
+        // 发送前预算整形：客户端请求的输出可能占满窗口（WorkBuddy 会发 30K+ max_tokens，把输入预算压到 1024），
+        // 先按实际输入重算输出上限；仍超预算时只截断“发送副本”，不回写上下文消息（避免截断内容被持久化）
+        IList<AiChatMessage> sendMessages;
+        (sendMessages, budget) = FitContextToBudget(context, model, budget);
+
         PrepareCapture(context, budget.InputBudget);
-        var request = ChatRequest.Create(contextMessages, context.Options, stream: true);
+        var request = ChatRequest.Create(sendMessages, context.Options, stream: true);
         request["IChatContext"] = context;
         // 供 ToolChatClient 逐轮守卫（估算+内容截断）使用；-1 表示不限制
         request["MaxInputTokens"] = budget.InputBudget;
@@ -1276,11 +1285,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                                 context[$"ToolCallLlm/{evt.ToolCallId}"] = evt.LlmResult;
                             if (evt.Round != null)
                                 context[$"ToolCallRound/{evt.ToolCallId}"] = evt.Round;
+                            // 轮次边界：上一轮未闭合的内联思考块到此结束，避免吞掉下一轮正文
+                            inlineThink.Reset();
                             yield return ChatStreamEvent.ToolCallDone(evt.ToolCallId, evt.Value);
                             break;
                         case "error":
                             if (evt.Round != null)
                                 context[$"ToolCallRound/{evt.ToolCallId}"] = evt.Round;
+                            inlineThink.Reset();
                             yield return ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? String.Empty);
                             break;
                     }
@@ -1316,7 +1328,24 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
             var text = delta.Content as String;
             if (!String.IsNullOrEmpty(text))
-                yield return ChatStreamEvent.ContentDelta(text);
+            {
+                thinkSegments.Clear();
+                inlineThink.Push(text, thinkSegments);
+                foreach (var seg in thinkSegments)
+                {
+                    if (seg.Thinking)
+                    {
+                        if (thinkingStart == 0) thinkingStart = Runtime.TickCount64;
+                        thinkingBuilder.Append(seg.Text);
+                        yield return ChatStreamEvent.ThinkingDelta(seg.Text);
+                    }
+                    else
+                    {
+                        outputBuilder.Append(seg.Text);
+                        yield return ChatStreamEvent.ContentDelta(seg.Text);
+                    }
+                }
+            }
 
             // 服务端联网工具：保存原始调用链供多轮签名回传，并推送引用角标数据
             if (delta.ServerToolCalls != null)
@@ -1361,9 +1390,47 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             }
         }
 
+        // 释放因半截标签而暂存的尾巴，避免正文/思考末尾丢失
+        thinkSegments.Clear();
+        inlineThink.Flush(thinkSegments);
+        foreach (var seg in thinkSegments)
+        {
+            if (seg.Thinking)
+            {
+                if (thinkingStart == 0) thinkingStart = Runtime.TickCount64;
+                thinkingBuilder.Append(seg.Text);
+                yield return ChatStreamEvent.ThinkingDelta(seg.Text);
+            }
+            else
+            {
+                outputBuilder.Append(seg.Text);
+                yield return ChatStreamEvent.ContentDelta(seg.Text);
+            }
+        }
+
         if (thinkingBuilder.Length > 0) yield return ChatStreamEvent.ThinkingDone((Int32)(Runtime.TickCount64 - thinkingStart));
 
         streamSw.Stop();
+
+        // 服务商未返回 usage（部分本地 OpenAI 兼容网关不支持流式 include_usage）时按文本估算，
+        // 标记 Estimated 让前端以 ≈ 展示；否则对话结束后看不到 Token 消耗
+        if (lastUsage == null)
+        {
+            var inputTokens = TokenEstimator.EstimateTokens(contextMessages) + EstimateRequestToolTokens(context);
+            var outputTokens = TokenEstimator.EstimateTokens(outputBuilder.ToString()) + TokenEstimator.EstimateTokens(thinkingBuilder.ToString());
+            if (inputTokens > 0 || outputTokens > 0)
+            {
+                lastUsage = new UsageDetails
+                {
+                    InputTokens = inputTokens,
+                    OutputTokens = outputTokens,
+                    TotalTokens = inputTokens + outputTokens,
+                    Estimated = true,
+                };
+                context.Usage = lastUsage;
+            }
+        }
+
         if (lastUsage != null)
         {
             lastUsage.ElapsedMs = (Int32)streamSw.ElapsedMilliseconds;
@@ -1371,8 +1438,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         context.FinishReason = lastFinishReason;
 
-        // 上下文窗口预算触发：工具结果逐轮累积超限，中断循环并推送友好错误给前端
-        if (streamClient is ToolChatClient tcc)
+        // 上下文窗口预算触发：工具结果逐轮累积超限，中断循环并推送友好错误给前端。
+        // 管道外层通常是过滤器/字节统计等委托客户端，必须向内查找 ToolChatClient，否则停止原因被静默吞掉、前端得到空回复
+        if (streamClient.FindInner<ToolChatClient>() is { } tcc)
         {
             if (tcc.StopReason == ToolLoopStopReason.ContextLimit)
             {
@@ -1459,8 +1527,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var budget = ResolveTokenBudget(context, model);
         if (budget.MaxTokens > 0) context.Options.MaxTokens = budget.MaxTokens;
 
+        IList<AiChatMessage> sendMessages;
+        (sendMessages, budget) = FitContextToBudget(context, model, budget);
+
         PrepareCapture(context, budget.InputBudget);
-        var request = ChatRequest.Create(contextMessages, context.Options, stream: false);
+        var request = ChatRequest.Create(sendMessages, context.Options, stream: false);
         request["IChatContext"] = context;
         request["MaxInputTokens"] = budget.InputBudget;
 
@@ -1471,7 +1542,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (RequiresJsonOutput(context.Options.ResponseFormat) && !IsJsonObjectOrArray(response.Messages?.FirstOrDefault()?.Message?.Content as String))
         {
             log?.Warn("JSON output is empty or invalid; retrying once");
-            var retryRequest = ChatRequest.Create(contextMessages, context.Options, stream: false);
+            var retryRequest = ChatRequest.Create(sendMessages, context.Options, stream: false);
             retryRequest["IChatContext"] = context;
             retryRequest["MaxInputTokens"] = budget.InputBudget;
             response = ChatResponse.From(await directClient.GetResponseAsync(retryRequest, cancellationToken).ConfigureAwait(false));
@@ -1490,7 +1561,18 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 context.ThinkingBuilder.Append(msg.ReasoningContent);
             var text = msg.Content as String;
             if (!String.IsNullOrEmpty(text))
-                context.ContentBuilder.Append(text);
+            {
+                // 与流式路径一致：正文里的内联思考标签拆分到思考通道
+                var splitter = new ThinkTagSplitter();
+                var segments = new List<ThinkSegment>();
+                splitter.Push(text, segments);
+                splitter.Flush(segments);
+                foreach (var seg in segments)
+                {
+                    if (seg.Thinking) context.ThinkingBuilder.Append(seg.Text);
+                    else context.ContentBuilder.Append(seg.Text);
+                }
+            }
 
             // 服务端联网工具：保存原始调用链（含 signature）供多轮回传
             if (msg.ServerToolCalls != null)
@@ -1514,13 +1596,37 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             }
         }
 
-        // 写入用量（仅当 LLM 返回有效 usage 时；否则保持 context.Usage 原值，避免覆盖为全零）
+        // 写入用量（仅当 LLM 返回有效 usage 时；否则按文本估算并标记 Estimated，避免统计缺失）
         if (response.Usage != null)
         {
             var usage = response.Usage;
             usage.ElapsedMs = (Int32)sw.ElapsedMilliseconds;
             context.Usage = usage;
             TraceCacheUsage(usage, span);
+        }
+        else
+        {
+            var inputTokens = TokenEstimator.EstimateTokens(contextMessages) + EstimateRequestToolTokens(context);
+            var outputTokens = TokenEstimator.EstimateTokens(context.ContentBuilder.ToString()) + TokenEstimator.EstimateTokens(context.ThinkingBuilder.ToString());
+            if (msg?.ToolCalls is { Count: > 0 } toolCalls)
+            {
+                foreach (var tc in toolCalls)
+                {
+                    var args = tc.Function?.Arguments;
+                    if (!args.IsNullOrEmpty()) outputTokens += TokenEstimator.EstimateTokens(args);
+                }
+            }
+            if (inputTokens > 0 || outputTokens > 0)
+            {
+                context.Usage = new UsageDetails
+                {
+                    InputTokens = inputTokens,
+                    OutputTokens = outputTokens,
+                    TotalTokens = inputTokens + outputTokens,
+                    ElapsedMs = (Int32)sw.ElapsedMilliseconds,
+                    Estimated = true,
+                };
+            }
         }
 
         context.FinishReason = response.Messages?.FirstOrDefault()?.FinishReason?.ToApiString();
@@ -1878,6 +1984,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>管道客户端（调用方负责 Dispose）</returns>
     protected virtual IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
     {
+        // 文本工具协议适配必须最贴近协议层：入站改写要在工具循环每轮发送前生效，
+        // 出站解析要在 Usage 字节统计之前完成，回补用的非流式重发也不得再次触发工具循环
+        if (context.ModelConfig is ModelConfig model && TextToolProtocol.IsEnabled(model))
+            rawClient = new TextToolProtocolChatClient(rawClient) { LeaveOpen = true };
+
         var clientBuilder = rawClient.AsBuilder();
         foreach (var filter in ChatFilters)
             clientBuilder = clientBuilder.UseFilters(filter);
@@ -1887,10 +1998,18 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         {
             clientBuilder = clientBuilder.UseTools(ToolApprovalProvider, (IToolSetting)setting, context.SelectedTools, ToolResultStorage, providers);
 
-            // 记录本轮实际注入的工具（与 AI 收到的工具集一致）
+            // 记录本轮实际注入的工具（与 AI 收到的工具集一致），并估算 schema Token。
+            // 工具在 ToolChatClient 内部合并注入，context.Options.Tools 通常为空，发送前预算整形必须单独计入这部分，
+            // 否则会把“窗口−输出上限”的输入预算误判为足够，实际请求却被上下文守卫中断
+            var sendTools = new List<ChatTool>();
             foreach (var p in providers)
                 foreach (var t in p.GetTools(context.SelectedTools))
-                    if (t.Function?.Name != null) context.AvailableToolNames.Add(t.Function.Name);
+                    if (t.Function?.Name != null)
+                    {
+                        context.AvailableToolNames.Add(t.Function.Name);
+                        sendTools.Add(t);
+                    }
+            if (sendTools.Count > 0) context.Items[ChatContextKeys.SendToolsTokens] = TokenEstimator.EstimateTokens(sendTools);
         }
 
         // 字节统计放在最内层：工具循环每一轮的真实请求（含合并后的工具 schema）都会经过这里
@@ -1913,6 +2032,67 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         return TokenBudgetCalculator.Calculate(model.ContextLength, GetModelMaxOutputTokens(model), context.Options.MaxTokens, defaultMax);
     }
+
+    /// <summary>估算本轮请求的工具 schema Token。除 Options.Tools 外，还需计入 BuildPipelineClient 预先写入的 Provider 工具，
+    /// 否则发送前整形与无 usage 兜底估算都会漏算工具占用</summary>
+    /// <param name="context">对话上下文</param>
+    /// <returns>工具 schema 的 Token 估算</returns>
+    private static Int32 EstimateRequestToolTokens(IChatContext context)
+    {
+        var tokens = TokenEstimator.EstimateTokens(context.Options.Tools);
+        if (context[ChatContextKeys.SendToolsTokens] is Int32 stored && stored > 0) tokens += stored;
+        return tokens;
+    }
+
+    /// <summary>发送前预算整形。调用方请求的输出上限可能几乎占满窗口（把输入预算压到 MinInputTokens），
+    /// 先按实际输入重算输出上限；仍超预算时截断“发送副本”，不改写上下文原消息，避免截断内容被持久化。</summary>
+    /// <param name="context">对话上下文</param>
+    /// <param name="model">模型配置</param>
+    /// <param name="budget">原始预算</param>
+    /// <returns>发送消息列表与调整后的预算</returns>
+    private (IList<AiChatMessage> Messages, TokenBudget Budget) FitContextToBudget(IChatContext context, ModelConfig model, TokenBudget budget)
+    {
+        var messages = context.ContextMessages;
+        if (budget.InputBudget <= 0) return (messages, budget);
+
+        var toolsTokens = EstimateRequestToolTokens(context);
+        var estimated = TokenEstimator.EstimateTokens(messages) + toolsTokens;
+        if (estimated <= budget.InputBudget) return (messages, budget);
+
+        // 输入优先重算输出上限；留余量吸收工具 schema 本地化/序列化与守卫估算的细微差异
+        var margin = Math.Max(256, estimated / 20);
+        var adjusted = TokenBudgetCalculator.FitToInput(model.ContextLength, budget.MaxTokens, estimated + margin);
+        if (adjusted.MaxTokens > 0) context.Options.MaxTokens = adjusted.MaxTokens;
+
+        if (estimated <= adjusted.InputBudget) return (messages, adjusted);
+
+        // 截断发送副本：会话原始消息保持完整（原实现直接截断上下文，截断后的内容会被写回消息表）
+        var copy = new List<AiChatMessage>(messages.Count);
+        foreach (var message in messages) copy.Add(CloneMessage(message));
+
+        var ok = TokenEstimator.TryTruncateToBudget(copy, adjusted.InputBudget - toolsTokens);
+        log?.Warn("上下文超出输入预算，已按预算截断发送副本。估算 {0}（工具 {1}）> 输入预算 {2}，截断后满足={3}", estimated, toolsTokens, adjusted.InputBudget, ok);
+
+        return (copy, adjusted);
+    }
+
+    /// <summary>浅拷贝对话消息，供预算截断使用。截断只改副本的 Content，不影响原始消息</summary>
+    /// <param name="message">原始消息</param>
+    /// <returns>副本</returns>
+    private static AiChatMessage CloneMessage(AiChatMessage message) => new()
+    {
+        Role = message.Role,
+        Content = message.Content,
+        Name = message.Name,
+        ToolCalls = message.ToolCalls,
+        ToolCallId = message.ToolCallId,
+        ReasoningContent = message.ReasoningContent,
+        Refusal = message.Refusal,
+        Annotations = message.Annotations,
+        ServerToolCalls = message.ServerToolCalls,
+        Items = message.Items,
+        Contents = message.Contents,
+    };
 
     /// <summary>读取模型最大输出 Token。社区版模型配置未提供该字段时返回 0（未知）</summary>
     /// <param name="model">模型配置</param>

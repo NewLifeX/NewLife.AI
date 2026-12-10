@@ -132,6 +132,9 @@ public static class ChatContextKeys
     /// <summary>本轮输入预算（Token）</summary>
     public const String InputBudget = "ChatContext.InputBudget";
 
+    /// <summary>本轮实际注入的工具 schema 估算 Token。供发送前预算整形计入工具占用</summary>
+    public const String SendToolsTokens = "ChatContext.SendToolsTokens";
+
     /// <summary>已采集标记。过滤器每轮只记首轮，避免工具循环覆盖</summary>
     public const String Captured = "ChatContext.Captured";
 }
