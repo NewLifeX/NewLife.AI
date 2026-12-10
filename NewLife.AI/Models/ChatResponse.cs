@@ -252,6 +252,10 @@ public class UsageDetails
     /// <summary>首字时间。流式调用从发出请求到首个可见增量（正文/思考/工具参数）的毫秒数；非流式调用或未收到可见内容时为 0</summary>
     public Int32 FirstTokenMs { get; set; }
 
+    /// <summary>是否为本地估算值。服务商未返回用量（如部分本地 OpenAI 兼容网关不支持 stream_options.include_usage）时，
+    /// 按请求与输出文本启发式估算，仅供展示参考，不代表真实计费数据</summary>
+    public Boolean Estimated { get; set; }
+
     /// <summary>同一次 LLM 调用内的 chunk 用量局部填充。适用于 Anthropic 等将 Usage 拆成多个互补 chunk 的协议：
     /// incoming 中非零字段覆盖当前实例对应字段，零字段保留当前值，返回新实例</summary>
     /// <param name="incoming">新 chunk 携带的增量 Usage</param>
@@ -286,6 +290,7 @@ public class UsageDetails
             FinishReason = incoming.FinishReason ?? FinishReason,
             ElapsedMs = incoming.ElapsedMs != 0 ? incoming.ElapsedMs : ElapsedMs,
             FirstTokenMs = incoming.FirstTokenMs != 0 ? incoming.FirstTokenMs : FirstTokenMs,
+            Estimated = Estimated || incoming.Estimated,
         };
         // 分块协议各 chunk 只携带部分用量，TotalTokens 也随之为局部值；按合并后的输入+输出统一重算
         if (result.InputTokens > 0 || result.OutputTokens > 0)
@@ -318,6 +323,7 @@ public class UsageDetails
             ElapsedMs = ElapsedMs + other.ElapsedMs,
             // 首字时间保留最早一轮的取值：多轮工具调用的累计用量里，它表示用户看到第一个字的延迟
             FirstTokenMs = FirstTokenMs != 0 ? FirstTokenMs : other.FirstTokenMs,
+            Estimated = Estimated || other.Estimated,
         };
     }
 }
