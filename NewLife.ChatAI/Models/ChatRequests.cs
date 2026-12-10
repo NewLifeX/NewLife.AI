@@ -31,3 +31,8 @@ public record UploadAttachmentResult(Int64 Id, String FileName, String Url, Int6
 
 /// <summary>附件元信息</summary>
 public record AttachmentInfoResult(Int64 Id, String FileName, Int64 Size, String Url, Boolean IsImage);
+
+/// <summary>附件上传限制配置</summary>
+/// <param name="MaxAttachmentSize">单个附件最大大小（MB），来自对话设置</param>
+/// <param name="AllowedExtensions">允许的扩展名，逗号分隔</param>
+public record AttachmentConfigResult(Int32 MaxAttachmentSize, String AllowedExtensions);
