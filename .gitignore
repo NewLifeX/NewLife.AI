@@ -45,3 +45,6 @@ TestResults
 
 # 脚本临时目录（打包消费验证等）
 .tmp/
+
+# 内嵌浏览器调试产物（页面快照、控制台日志）
+.playwright-mcp/

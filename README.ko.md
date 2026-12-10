@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ 이 번역은 최신 버전보다 늦을 수 있습니다. 기준은 [English README](README.md)입니다.
-
 
 ## 프로젝트 소개
 
@@ -32,7 +31,7 @@
 
 ## 핵심 기능
 
-- **NativeAOT 지원**: net8.0/net10.0/net11.0에서 `IsAotCompatible` 사용, Windows / Linux / macOS와 x64 / arm64 / loongarch64를 아우르는 38 시나리오 NativeAOT 스모크 매트릭스
+- **NativeAOT 지원**: net8.0/net10.0/net11.0에서 `IsAotCompatible` 사용, Windows / Linux / macOS와 x64 / arm64 / loongarch64를 아우르는 41 시나리오 NativeAOT 스모크 매트릭스
 - **31개 런타임 언어**: 영어 원문 + 컴파일 타임 언어 테이블, 번역이 없으면 영어로 폴백하며 언어 추가에 코드 변경이 필요 없음
 - **46개 AI 제공업체, 6개 프로토콜**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — 한 줄의 코드로 전환
 - **통합 `IChatClient` 인터페이스**: MEAI 사양에 맞춰 단일 턴, 스트리밍, 함수 호출, 멀티모달을 단일 API로 제공
@@ -233,6 +232,26 @@ NewLife.ChatAI에는 다중 프로토콜 AI 게이트웨이가 내장되어 있�
 **인증**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **특징**: 업스트림 429 지수 백오프 재시도(무작위 지터, 최대 5회); Token 사용량 자동 기록; AppKey + 사용자 이중 차원 통계
+
+---
+
+## VS Code 확장: NewLife AI Provider
+
+DeepSeek, 알리바바 클라우드 바이롄(百炼), 텐센트 훈위안, 볼트엔진 아크, 실리콘플로우, 문샷(Moonshot), 즈푸(Zhipu), **NewLife AI 게이트웨이**(OpenAI 호환 ChatAI 엔드포인트)와 최대 3개의 사용자 정의 OpenAI 호환 엔드포인트를 **VS Code Chat / Copilot Chat**에 연결합니다. 자신의 API 키를 사용하고, 그룹별 선택기에서 모델을 고르며, 로컬 대시보드에서 **요청 단위 사용량과 예상 비용**을 확인합니다. 중계도, 원격 보고도 없으며 키는 `SecretStorage`에만 보관됩니다.
+
+- **여러 서비스, 하나의 선택기**: 서비스 제공업체마다 하나의 그룹으로 묶이며, 여러 곳에서 공유하는 모델은 출처를 표시합니다.
+- **모델 자동 검색**: `GET /models`를 호출하며 응답 형식 세 가지를 지원합니다. 알 수 없는 모델은 추측하지 않고 "매개변수 보완 필요"로 표시합니다.
+- **요청 단위 원장**: 요청마다 JSONL 한 행을 기록하고, 실제 사용량을 우선하며, 데이터가 없으면 0이 아니라 "알 수 없음"으로 표시합니다.
+- **평시/혼잡 시간 요금**: DeepSeek는 베이징 시간 기준 평시/혼잡 시간으로 과금되며, 평시는 절반 가격이고 요청 시점에 적용됩니다.
+- **세션 분석**: 로컬 Copilot 세션 저장소를 읽기 전용으로 읽어 실제 세션 제목, 코드 변경(+/-/파일), 사고 수준을 보여주며, 세션 id 또는 시간 구간으로 요청을 귀속합니다.
+- **DeepSeek 웹 도구**: `deepseek-flash`를 위한 선택적 서버 측 검색/페이지 읽기 도구를 제공합니다.
+- **예산 알림**: 일/월 예산의 80%/100%에서 알리며, 요청을 차단하지는 않습니다.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Marketplace(**publisher `NewLife`, extension `newlife-ai-provider`**)에서 설치하거나 VSIX로 설치한 뒤, 명령 팔레트에서 `NewLife AI: Manage Model Providers`를 실행합니다. 데스크톱 VS Code 1.104+와 Copilot Chat이 필요합니다. 자세한 내용은 [확장 README](NewLife.AI.VSCode/README.en.md)를 참고하십시오.
 
 ---
 

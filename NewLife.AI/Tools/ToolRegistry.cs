@@ -447,6 +447,10 @@ public class ToolRegistry : IToolProvider
             return;
         }
 
+        // 返回类型无法解包时，AOT 下结果会丢失（ISSUE-1）。注册期提前诊断，把运行期踩坑前移
+        if (!IsResultTypeSupported(method.ReturnType))
+            XTrace.WriteLine("[ToolRegistry] Tool {0} returns {1}, which is unwrapped by reflection; NativeAOT requires the type and its Result property to be preserved", toolName, method.ReturnType.Name);
+
         var attr = method.GetCustomAttribute<ToolDescriptionAttribute>(true);
         if (attr is { IsSystem: true })
             _systemNames.Add(toolName);
@@ -512,17 +516,14 @@ public class ToolRegistry : IToolProvider
         if (result is Task task)
         {
             await task.ConfigureAwait(false);
-            // Task<T>：通过反射获取 Result 属性
-            var resultProp = result.GetType().GetProperty("Result");
-            result = resultProp?.GetValue(result);
+            result = GetTaskResult(task);
         }
         else if (result.GetType().IsGenericType && result.GetType().GetGenericTypeDefinition() == typeof(ValueTask<>))
         {
             // 泛型 ValueTask<T>：AsTask() 转 Task<T> 后 await，再读 Result（A-73）
             var asTask = (Task)result.GetType().GetMethod("AsTask")!.Invoke(result, null)!;
             await asTask.ConfigureAwait(false);
-            var resultProp = asTask.GetType().GetProperty("Result");
-            result = resultProp?.GetValue(asTask);
+            result = GetTaskResult(asTask);
         }
         if (result == null) return "null";
 
@@ -542,6 +543,74 @@ public class ToolRegistry : IToolProvider
 
         return result.ToJson();
     }
+
+    /// <summary>读取已完成 Task&lt;T&gt; 的结果。常用返回类型走模式匹配，避免 AOT 下反射读取 Result 属性</summary>
+    /// <remarks>
+    /// 未命中的类型回退反射；如果裁剪后 Result 属性不存在，抛明确异常而不是静默返回 null——
+    /// 静默 null 会让工具调用"看起来成功但没有结果"，比异常更难排查。
+    /// </remarks>
+    /// <param name="task">已完成的异步任务</param>
+    /// <returns>任务结果；任务无返回值时返回 null</returns>
+    /// <exception cref="InvalidOperationException">返回类型在 AOT 下被裁剪，无法读取结果</exception>
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "常用返回类型已模式匹配；未命中类型回退反射，AOT 下读不到时抛出明确异常提示补齐保留声明")]
+    public static Object? GetTaskResult(Task task) => task switch
+    {
+        Task<String> t => t.Result,
+        Task<Int32> t => t.Result,
+        Task<Int64> t => t.Result,
+        Task<Boolean> t => t.Result,
+        Task<Double> t => t.Result,
+        Task<Single> t => t.Result,
+        Task<Decimal> t => t.Result,
+        Task<Byte[]> t => t.Result,
+        Task<Object> t => t.Result,
+        // 库内自用返回类型：走模式匹配，AOT 下不依赖 Result 属性保留
+        Task<IToolResult> t => t.Result,
+        Task<ToolResult> t => t.Result,
+        // 非泛型 Task（含 async Task 生成的 Task<VoidTaskResult>）无业务返回值
+        Task => null,
+        _ => GetTaskResultByReflection(task),
+    };
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "仅未覆盖的返回类型走到这里；AOT 下 Result 属性被裁剪时抛明确异常")]
+    private static Object? GetTaskResultByReflection(Task task)
+    {
+        var taskType = task.GetType();
+        // 非泛型 Task（含 async Task 生成的 Task<VoidTaskResult>）无业务返回值
+        if (!taskType.IsGenericType || taskType.GetGenericTypeDefinition() != typeof(Task<>)) return null;
+
+        var resultProp = taskType.GetProperty("Result");
+        if (resultProp == null)
+            throw new InvalidOperationException(L.T("Tool returns {0}, whose Result property was trimmed. Use [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof({1}))] on the tool type, or return a String/ToolResult instead.", taskType.Name, taskType.GetGenericArguments()[0].FullName));
+
+        return resultProp.GetValue(task);
+    }
+
+    /// <summary>判断工具方法的返回类型是否由 <see cref="GetTaskResult"/> 的模式匹配直接解包（AOT 安全）</summary>
+    /// <param name="returnType">方法返回类型</param>
+    /// <returns>可直接解包返回 true</returns>
+    public static Boolean IsResultTypeSupported(Type returnType)
+    {
+        if (returnType == typeof(Task) || returnType == typeof(ValueTask)) return true;
+
+        if (returnType.IsGenericType)
+        {
+            var def = returnType.GetGenericTypeDefinition();
+            if (def != typeof(Task<>) && def != typeof(ValueTask<>)) return true;
+
+            var resultType = returnType.GetGenericArguments()[0];
+            return _supportedResultTypes.Contains(resultType);
+        }
+
+        return true;
+    }
+
+    private static readonly HashSet<Type> _supportedResultTypes =
+    [
+        typeof(String), typeof(Int32), typeof(Int64), typeof(Boolean), typeof(Double),
+        typeof(Single), typeof(Decimal), typeof(Byte[]), typeof(Object),
+        typeof(IToolResult), typeof(ToolResult),
+    ];
 
     private static Object?[] BuildDefaultArgs(MethodInfo method)
     {

@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Operasi non-query [{0}] dilarang (QuerySqlAllowedOperations kosong); hanya kueri SELECT/WITH yang diizinkan"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Operasi non-query [{0}] tidak diizinkan. Operasi yang diizinkan: {1}; hanya kueri SELECT/WITH yang diizinkan"
 "SQL execution failed: {0}": "Eksekusi SQL gagal: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Cocok dengan {0} tabel ({1} setelah penyaringan)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Cocok dengan {0} tabel ({1} diizinkan, {2} diblokir)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Hasil memiliki {0} baris, dipotong menjadi {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Mengembalikan {0} baris, {1} kolom"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Selesai dieksekusi, {0} baris terpengaruh"

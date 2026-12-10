@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using NewLife.AI.Tools;
 using NewLife.Collections;
 using NewLife.Reflection;
 using NewLife.Remoting;
@@ -97,20 +98,7 @@ public class McpTool
     /// <summary>读取 Task&lt;T&gt; 的结果。常用返回类型走模式匹配，AOT 下不依赖反射属性查找</summary>
     /// <param name="task">已完成的异步任务</param>
     /// <returns>任务结果</returns>
-    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "非常用返回类型回退反射；AOT 场景建议工具返回 string/int/bool 等常用类型")]
-    private static Object? GetTaskResult(Task task) => task switch
-    {
-        Task<String> t => t.Result,
-        Task<Int32> t => t.Result,
-        Task<Int64> t => t.Result,
-        Task<Boolean> t => t.Result,
-        Task<Double> t => t.Result,
-        Task<Single> t => t.Result,
-        Task<Decimal> t => t.Result,
-        Task<Byte[]> t => t.Result,
-        Task<Object> t => t.Result,
-        _ => task.GetType().GetProperty("Result")?.GetValue(task),
-    };
+    private static Object? GetTaskResult(Task task) => ToolRegistry.GetTaskResult(task);
 
     /// <summary>绑定单个参数值。基础设施参数（CancellationToken/IProgress）由框架注入，其余按名称从参数字典取值</summary>
     /// <param name="p">参数信息</param>

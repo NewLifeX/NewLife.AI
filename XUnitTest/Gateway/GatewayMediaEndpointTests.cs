@@ -42,7 +42,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
 
     #region 语音合成
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/audio/speech 未知模型返回 404 + MODEL_NOT_FOUND")]
     public async Task Speech_UnknownModel_Returns404()
     {
@@ -52,7 +52,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("MODEL_NOT_FOUND", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/audio/speech 空 input 返回 400")]
     public async Task Speech_EmptyInput_Returns400()
     {
@@ -62,7 +62,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("INVALID_REQUEST", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/audio/speech 文本模型返回 400 + MODEL_UNSUPPORTED")]
     public async Task Speech_TextModel_ReturnsUnsupported()
     {
@@ -72,7 +72,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("MODEL_UNSUPPORTED", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/audio/speech 无效密钥返回 401")]
     public async Task Speech_InvalidKey_Returns401()
     {
@@ -85,7 +85,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
 
     #region 语音识别
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/audio/transcriptions 缺少文件返回 400")]
     public async Task Transcription_MissingFile_Returns400()
     {
@@ -102,7 +102,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
 
     #region 视频生成
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/video/generations 未知模型返回 404")]
     public async Task Video_UnknownModel_Returns404()
     {
@@ -112,7 +112,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("MODEL_NOT_FOUND", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/video/generations 空 prompt 返回 400")]
     public async Task Video_EmptyPrompt_Returns400()
     {
@@ -122,7 +122,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("INVALID_REQUEST", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("GET /v1/video/generations/{taskId} 未知模型返回 404")]
     public async Task VideoTask_UnknownModel_Returns404()
     {
@@ -136,7 +136,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
 
     #region 嵌入与重排序
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/embeddings 未知模型返回 404")]
     public async Task Embeddings_UnknownModel_Returns404()
     {
@@ -146,7 +146,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("MODEL_NOT_FOUND", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/embeddings 文本对话模型返回 400 + MODEL_UNSUPPORTED")]
     public async Task Embeddings_ChatModel_ReturnsUnsupported()
     {
@@ -156,7 +156,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("MODEL_UNSUPPORTED", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/reranks 空 query 返回 400")]
     public async Task Rerank_EmptyQuery_Returns400()
     {
@@ -166,7 +166,7 @@ public class GatewayMediaEndpointTests : IDisposable, IClassFixture<ChatAIWebApp
         Assert.Contains("INVALID_REQUEST", await resp.Content.ReadAsStringAsync());
     }
 
-    [WebHostFact]
+    [RequiresUpstreamFact("DASHSCOPE_API_KEY")]
     [DisplayName("POST /v1/reranks 未知模型返回 404")]
     public async Task Rerank_UnknownModel_Returns404()
     {

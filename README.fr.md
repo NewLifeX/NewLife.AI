@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ Cette traduction peut être en retard ; la référence est le [English README](README.md).
-
 
 ## Introduction
 
@@ -29,10 +28,9 @@
 **NewLife.ChatAI** est une **application web de chat complète** construite sur NewLife.AI (ASP.NET Core), offrant un frontend de chat multi-modèle prêt à l'emploi, une passerelle AI unifiée et une évolution automatique de la mémoire. Elle peut être déployée indépendamment ou intégrée dans des projets ASP.NET Core existants.
 
 ---
-
 ## Fonctionnalités Principales
 
-- **Prêt pour NativeAOT** : `IsAotCompatible` sur net8.0/net10.0/net11.0, matrice de fumée NativeAOT de 38 scénarios sous Windows / Linux / macOS et x64 / arm64 / loongarch64
+- **Prêt pour NativeAOT** : `IsAotCompatible` sur net8.0/net10.0/net11.0, matrice de fumée NativeAOT de 41 scénarios sous Windows / Linux / macOS et x64 / arm64 / loongarch64
 - **31 langues à l'exécution** : texte source en anglais + tables de langues à la compilation, les traductions manquantes retombent sur l'anglais et ajouter une langue ne demande aucun code
 - **46 fournisseurs d'IA, 6 protocoles** : OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — changez avec une ligne de code
 - **Interface unifiée `IChatClient`** : Alignée sur la spécification MEAI — tour unique, streaming, appels de fonctions, multimodal, le tout avec une seule API
@@ -233,6 +231,28 @@ NewLife.ChatAI inclut une passerelle AI multi-protocole intégrée. Les système
 **Authentification** : `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Caractéristiques** : Nouvelle tentative avec backoff exponentiel 429 (jitter aléatoire, max 5 tentatives) ; enregistrement automatique de l'utilisation des tokens ; statistiques bidimensionnelles par AppKey + Utilisateur
+
+---
+
+## Extension VS Code : NewLife AI Provider
+
+Connectez DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, une **passerelle NewLife AI** (point de terminaison ChatAI compatible OpenAI) et jusqu'脿 3 points de terminaison personnalis茅s compatibles OpenAI dans **VS Code Chat / Copilot Chat**. Utilisez votre propre cl茅 API, choisissez vos mod猫les dans un s茅lecteur group茅 et consultez **l'utilisation par requ锚te et le co没t estim茅** dans un tableau de bord local 鈥?aucun proxy, aucune t茅l茅m茅trie, les cl茅s restent dans `SecretStorage`.
+
+- **Multi-fournisseurs, un seul s茅lecteur** : chaque fournisseur forme un groupe distinct ; les mod猫les partag茅s (par ex. DeepSeek chez plusieurs clouds) indiquent leur source.
+- **D茅couverte automatique des mod猫les** : `GET /models`, trois formats de r茅ponse (OpenAI / tableau brut / Ollama) ; les mod猫les inconnus sont marqu茅s 芦 param猫tres requis 禄 plut么t que devin茅s.
+- **Journal par requ锚te** : une ligne JSONL par requ锚te (par mois, par fen锚tre) ; l'utilisation r茅elle est prioritaire, les donn茅es manquantes s'affichent comme *inconnues* et non 0.
+- **Tarification heures pleines / creuses** : DeepSeek est factur茅 selon les heures pleines de P茅kin ; les heures creuses sont 脿 moiti茅 prix et appliqu茅es au moment de la requ锚te.
+- **Analyse des sessions** : lit le stockage local des sessions Copilot (en lecture seule) pour afficher les vrais titres de session, les modifications de code (+/-/fichiers) et le niveau de r茅flexion ; les requ锚tes sont rattach茅es par identifiant de session ou par fen锚tre temporelle.
+- **Outils web DeepSeek** : `deepseek_web_search` / `deepseek_read_url` c么t茅 serveur en option pour `deepseek-flash`.
+- **Alertes de budget** : les budgets journaliers/mensuels avertissent 脿 80 % / 100 % sans bloquer les requ锚tes.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Installez depuis le Marketplace (**茅diteur `NewLife`, extension `newlife-ai-provider`**) ou via un VSIX, puis ex茅cutez `NewLife AI: Manage Model Providers` depuis la palette de commandes. N茅cessite VS Code desktop 1.104+ avec Copilot Chat. Voir [le README de l'extension](NewLife.AI.VSCode/README.en.md) pour plus de d茅tails.
+
+---
 
 ---
 

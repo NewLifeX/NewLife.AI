@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ この翻訳は最新版より遅れる場合があります。正式な内容は [English README](README.md) を参照してください。
-
 
 ## プロジェクト概要
 
@@ -32,7 +31,7 @@
 
 ## 主な機能
 
-- **NativeAOT 対応**：net8.0/net10.0/net11.0 で `IsAotCompatible` を有効化、Windows / Linux / macOS と x64 / arm64 / loongarch64 を網羅する 38 シナリオの NativeAOT スモークマトリクス
+- **NativeAOT 対応**：net8.0/net10.0/net11.0 で `IsAotCompatible` を有効化、Windows / Linux / macOS と x64 / arm64 / loongarch64 を網羅する 41 シナリオの NativeAOT スモークマトリクス
 - **31 の実行時言語**：英語を原文としコンパイル時に言語テーブルを生成、未訳は英語へフォールバックし、言語追加にコード変更は不要
 - **46 の AI プロバイダー、6 つのプロトコル**：OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — 1 行のコードで切り替え可能
 - **統一 `IChatClient` インターフェース**：MEAI 仕様に準拠 — 単一ターン、ストリーミング、関数呼び出し、マルチモーダルを単一 API で
@@ -233,6 +232,26 @@ NewLife.ChatAI にはマルチプロトコル AI ゲートウェイが内蔵さ�
 **認証**：`Authorization: Bearer sk-xxxx`（AppKey）
 
 **特徴**：上流 429 指数バックオフリトライ（ランダムジッター、最大 5 回）；Token 使用量自動記録；AppKey + ユーザーの二次元統計
+
+---
+
+## VS Code 拡張機能
+
+DeepSeek、Alibaba Cloud Bailian、Tencent Hunyuan、Volcengine Ark、SiliconFlow、Moonshot、Zhipu、**NewLife AI ゲートウェイ**（OpenAI 互換の ChatAI エンドポイント）、さらに最大 3 つのカスタム OpenAI 互換エンドポイントを **VS Code Chat / Copilot Chat** で利用できます。自分の API キーを使い、グループ化された選択ツールからモデルを選び、**リクエスト単位の使用量と推定コスト**をローカルダッシュボードで確認できます — 中継なし、テレメトリなし、キーは `SecretStorage` にのみ保存されます。
+
+- **複数プロバイダーを 1 つの選択ツールで**：プロバイダーごとにグループ化。複数クラウドで共有されるモデル（例：複数のクラウド上の DeepSeek）は提供元を表示します。
+- **モデルの自動検出**：`GET /models`、3 種類のレスポンス形式（OpenAI / 素の配列 / Ollama）に対応。未知のモデルは推測せず「パラメーター未設定」と表示します。
+- **リクエスト単位の台帳**：リクエストごとに 1 行の JSONL（月別・時間枠別）。実測の使用量を優先し、欠損データは 0 ではなく*不明*と表示します。
+- **繁忙／閑散時間の料金**：DeepSeek は北京時間の繁忙時間帯で課金。閑散時間は半額で、リクエスト時刻に基づいて適用されます。
+- **セッション分析**：ローカルの Copilot セッションストアを読み取り専用で参照し、実際のタイトル、コード変更（+/-/ファイル数）、思考レベルを表示。リクエストはセッション id または時間枠で紐付けます。
+- **DeepSeek の Web ツール**：`deepseek-flash` 向けにサーバー側の `deepseek_web_search` / `deepseek_read_url` を任意で提供します。
+- **予算アラート**：日次／月次の予算が 80% / 100% に達すると通知しますが、リクエストはブロックしません。
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Marketplace（**発行元 `NewLife`、拡張機能 `newlife-ai-provider`**）または VSIX からインストールし、コマンドパレットで `NewLife AI: Manage Model Providers` を実行します。デスクトップ版 VS Code 1.104+ と Copilot Chat が必要です。詳細は[拡張機能の README](NewLife.AI.VSCode/README.en.md) を参照してください。
 
 ---
 

@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Η λειτουργία που δεν είναι ερώτημα [{0}] απαγορεύεται (το QuerySqlAllowedOperations είναι κενό)· επιτρέπονται μόνο ερωτήματα SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Η λειτουργία που δεν είναι ερώτημα [{0}] δεν επιτρέπεται. Επιτρεπόμενες λειτουργίες: {1}· επιτρέπονται μόνο ερωτήματα SELECT/WITH"
 "SQL execution failed: {0}": "Η εκτέλεση SQL απέτυχε: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Βρέθηκαν {0} πίνακες ({1} μετά το φιλτράρισμα)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Βρέθηκαν {0} πίνακες ({1} επιτρεπόμενοι, {2} αποκλεισμένοι)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Το αποτέλεσμα έχει {0} γραμμές, περικόπηκε στις {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Επιστράφηκαν {0} γραμμές, {1} στήλες"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Εκτελέστηκε, επηρεάστηκαν {0} γραμμές"

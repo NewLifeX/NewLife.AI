@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "비쿼리 작업 [{0}]은 금지됩니다(QuerySqlAllowedOperations가 비어 있음). SELECT/WITH 쿼리만 허용됩니다"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "비쿼리 작업 [{0}]은 허용되지 않습니다. 현재 허용된 작업: {1}. SELECT/WITH 쿼리만 허용됩니다"
 "SQL execution failed: {0}": "SQL 실행에 실패했습니다: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] 테이블 {0}개가 일치했습니다(필터링 후 {1}개)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] 테이블 {0}개가 일치했습니다(허용 {1}개, 차단 {2}개)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] 결과가 {0}행이며 {1}행으로 잘렸습니다"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0}행 {1}열을 반환했습니다"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] 실행 완료, {0}행에 영향"

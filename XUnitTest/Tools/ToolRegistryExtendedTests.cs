@@ -198,6 +198,83 @@ public class ToolRegistryExtendedTests
         Assert.Contains("100", result);
     }
 
+    // ── 异步返回类型解包 ──────────────────────────────────────────────────
+
+    [Fact]
+    [DisplayName("InvokeAsync—工具返回 Task<ToolResult> 时按 LLM 受众内容解包，而非反射读 Result")]
+    public async Task InvokeAsync_TaskToolResult_UnwrapsByPatternMatch()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new ToolResultToolService());
+        Assert.True(ToolRegistry.IsResultTypeSupported(typeof(Task<ToolResult>)));
+
+        var text = await registry.InvokeAsync("render_card", "{}");
+        Assert.Contains("card", text);
+    }
+
+    [Fact]
+    [DisplayName("InvokeAsync—工具返回 Task<自定义 DTO> 时回退反射读取 Result")]
+    public async Task InvokeAsync_TaskCustomDto_FallsBackToReflection()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new DtoToolService());
+
+        var text = await registry.InvokeAsync("describe", "{}");
+    }
+
+    [Fact]
+    [DisplayName("GetTaskResult—非泛型 Task 返回 null（async Task 的 VoidTaskResult 不误判为业务结果）")]
+    public void GetTaskResult_NonGenericTask_ReturnsNull()
+    {
+        Assert.Null(ToolRegistry.GetTaskResult(Task.CompletedTask));
+        Assert.Null(ToolRegistry.GetTaskResult(new NoResultTask()));
+    }
+
+    [Fact]
+    [DisplayName("IsResultTypeSupported—常用类型与库内 ToolResult 判定为 AOT 安全")]
+    public void IsResultTypeSupported_CommonTypes_ReturnsTrue()
+    {
+        Assert.True(ToolRegistry.IsResultTypeSupported(typeof(Task)));
+        Assert.True(ToolRegistry.IsResultTypeSupported(typeof(Task<String>)));
+        Assert.True(ToolRegistry.IsResultTypeSupported(typeof(ValueTask<Int32>)));
+        Assert.True(ToolRegistry.IsResultTypeSupported(typeof(Task<ToolResult>)));
+        Assert.False(ToolRegistry.IsResultTypeSupported(typeof(Task<DemoDto>)));
+    }
+
+    /// <summary>测试用工具：返回 ToolResult，验证模式匹配解包</summary>
+    private sealed class ToolResultToolService    {
+        /// <summary>返回双受众工具结果</summary>
+        /// <returns>ToolResult</returns>
+        [ToolDescription("render_card")]
+        [DisplayName("渲染卡片")]
+        [Description("返回 ToolResult 的测试工具")]
+        public Task<ToolResult> RenderCardAsync() => Task.FromResult(ToolResult.ForAudiences("{\"card\":1}", "card rendered"));
+    }
+
+    /// <summary>测试用工具：返回自定义 DTO，验证反射回退路径</summary>
+    private sealed class DtoToolService
+    {
+        /// <summary>返回自定义 DTO</summary>
+        /// <returns>DTO</returns>
+        [ToolDescription("describe")]
+        [DisplayName("描述")]
+        [Description("返回自定义 DTO 的测试工具")]
+        public Task<DemoDto> DescribeAsync() => Task.FromResult(new DemoDto { Name = "demo" });
+    }
+
+    /// <summary>自定义 DTO</summary>
+    public sealed class DemoDto
+    {
+        /// <summary>名称</summary>
+        public String? Name { get; set; }
+    }
+
+    /// <summary>伪 Task 类型：非泛型任务，用于验证 async Task 的 VoidTaskResult 不会被误认为业务结果</summary>
+    private sealed class NoResultTask : Task
+    {
+        public NoResultTask() : base(() => { }) { }
+    }
+
     // ── 重复注册不覆盖原工具 ──────────────────────────────────────────────
 
     [Fact]

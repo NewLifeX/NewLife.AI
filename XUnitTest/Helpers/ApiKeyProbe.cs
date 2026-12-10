@@ -14,16 +14,25 @@ public static class ApiKeyProbe
     /// <summary>集成测试开关环境变量。设为 0/false/off/no 时整批跳过，不访问网络</summary>
     public const String EnableVariable = "NEWLIFE_AI_INTEGRATION";
 
-    /// <summary>判断集成测试是否启用。未设置或设为其它值时启用</summary>
-    /// <returns>启用返回 true</returns>
-    public static Boolean IsIntegrationEnabled()
+    /// <summary>是否已显式关闭集成测试。只有显式设置 0/false/off/no 才算关闭，默认启用</summary>
+    /// <returns>关闭返回 true</returns>
+    public static Boolean IsIntegrationDisabled()
     {
         var value = Environment.GetEnvironmentVariable(EnableVariable);
-        if (String.IsNullOrWhiteSpace(value)) return true;
+        if (String.IsNullOrWhiteSpace(value)) return false;
 
         var flag = value.Trim().ToLowerInvariant();
-        return flag is not ("0" or "false" or "off" or "no");
+        return flag is "0" or "false" or "off" or "no";
     }
+
+    /// <summary>判断集成测试是否启用。未设置或设为其它值时启用</summary>
+    /// <returns>启用返回 true</returns>
+    public static Boolean IsIntegrationEnabled() => !IsIntegrationDisabled();
+
+    /// <summary>判断环境中是否已提供可用密钥（只看环境变量，发现阶段无法访问宿主配置）</summary>
+    /// <param name="environmentVariable">环境变量名</param>
+    /// <returns>已配置返回 true</returns>
+    public static Boolean HasEnvironmentKey(String environmentVariable) => TryReadEnv(environmentVariable);
 
     /// <summary>判断密钥是否可用（文件或环境变量存在且非空）</summary>
     /// <param name="environmentVariable">主环境变量</param>

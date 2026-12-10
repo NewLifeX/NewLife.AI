@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Operațiunea care nu este interogare [{0}] este interzisă (QuerySqlAllowedOperations este gol); sunt permise doar interogări SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Operațiunea care nu este interogare [{0}] nu este permisă. Operațiuni permise: {1}; sunt permise doar interogări SELECT/WITH"
 "SQL execution failed: {0}": "Execuția SQL a eșuat: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} tabele găsite ({1} după filtrare)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} tabele găsite ({1} permise, {2} blocate)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Rezultatul are {0} rânduri, trunchiat la {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] S-au returnat {0} rânduri, {1} coloane"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Executat, {0} rânduri afectate"

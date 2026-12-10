@@ -13,7 +13,7 @@ public sealed class RequiresApiKeyTheoryAttribute : TheoryAttribute
     /// <param name="fallbackEnvironmentVariables">可选备用环境变量</param>
     public RequiresApiKeyTheoryAttribute(String environmentVariable, String? filePath = null, params String[] fallbackEnvironmentVariables)
     {
-        if (!ApiKeyProbe.IsIntegrationEnabled())
+        if (ApiKeyProbe.IsIntegrationDisabled())
         {
             Skip = $"已通过环境变量 {ApiKeyProbe.EnableVariable} 关闭集成测试";
             return;

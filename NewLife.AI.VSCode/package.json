@@ -1,0 +1,242 @@
+{
+  "name": "newlife-ai-provider",
+  "displayName": "NewLife AI Provider",
+  "description": "新生命AI多模型：在 VS Code Chat 中接入多家 OpenAI 兼容模型服务商，并查看请求级用量与成本。",
+  "version": "0.4.0",
+  "publisher": "NewLife",
+  "license": "MIT",
+  "icon": "media/leaf.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NewLifeX/NewLife.AI.git",
+    "directory": "NewLife.AI.VSCode"
+  },
+  "homepage": "https://github.com/NewLifeX/NewLife.AI/tree/master/NewLife.AI.VSCode",
+  "bugs": {
+    "url": "https://github.com/NewLifeX/NewLife.AI/issues"
+  },
+  "engines": {
+    "vscode": "^1.104.0"
+  },
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "keywords": [
+    "ai",
+    "chat",
+    "openai",
+    "provider",
+    "byok",
+    "deepseek",
+    "qwen",
+    "usage",
+    "copilot"
+  ],
+  "main": "./Bin/extension.js",
+  "contributes": {
+    "languageModelChatProviders": [
+      {
+        "vendor": "newlife-ai-deepseek",
+        "displayName": "DeepSeek 官方"
+      },
+      {
+        "vendor": "newlife-ai-aliyun-bailian",
+        "displayName": "阿里云百炼"
+      },
+      {
+        "vendor": "newlife-ai-tencent-hunyuan",
+        "displayName": "腾讯混元"
+      },
+      {
+        "vendor": "newlife-ai-volcengine-ark",
+        "displayName": "火山引擎方舟"
+      },
+      {
+        "vendor": "newlife-ai-siliconflow",
+        "displayName": "硅基流动"
+      },
+      {
+        "vendor": "newlife-ai-moonshot",
+        "displayName": "月之暗面"
+      },
+      {
+        "vendor": "newlife-ai-zhipu",
+        "displayName": "智谱"
+      },
+      {
+        "vendor": "newlife-ai-newlife-ai",
+        "displayName": "NewLife AI"
+      },
+      {
+        "vendor": "newlife-ai-custom-1",
+        "displayName": "自定义 1"
+      },
+      {
+        "vendor": "newlife-ai-custom-2",
+        "displayName": "自定义 2"
+      },
+      {
+        "vendor": "newlife-ai-custom-3",
+        "displayName": "自定义 3"
+      }
+    ],
+    "chatParticipants": [
+      {
+        "id": "newlife-ai-provider.usage",
+        "name": "usage",
+        "fullName": "NewLife AI 用量账本",
+        "description": "查看本机请求级用量与成本统计",
+        "isSticky": true,
+        "commands": [
+          {
+            "name": "today",
+            "description": "今日用量汇总"
+          },
+          {
+            "name": "export",
+            "description": "导出用量 CSV"
+          },
+          {
+            "name": "help",
+            "description": "显示帮助"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "newlife-ai-provider.manageModels",
+        "title": "管理模型服务商",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.showDashboard",
+        "title": "打开用量仪表盘",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.showStatus",
+        "title": "显示服务商状态",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.diagnostics",
+        "title": "打开诊断信息",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.exportUsage",
+        "title": "导出用量 CSV",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.clearUsage",
+        "title": "清空本月用量记录",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.setBudget",
+        "title": "设置用量预算",
+        "category": "NewLife AI"
+      },
+      {
+        "command": "newlife-ai-provider.editHeaders",
+        "title": "设置服务商请求头",
+        "category": "NewLife AI"
+      }
+    ],
+    "configuration": {
+      "title": "NewLife AI Provider",
+      "properties": {
+        "newlife-ai-provider.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "在状态栏显示今日用量摘要。"
+        },
+        "newlife-ai-provider.usageRetentionDays": {
+          "type": "number",
+          "default": 90,
+          "minimum": 0,
+          "description": "用量账本保留天数；启动时清理早于该天数的整月文件。0 表示永久保留。"
+        },
+        "newlife-ai-provider.logLevel": {
+          "type": "string",
+          "enum": [
+            "off",
+            "error",
+            "warn",
+            "info",
+            "debug"
+          ],
+          "default": "info",
+          "description": "输出面板日志级别。debug 会记录请求快照，可能包含提示词内容，仅在排查问题时开启。"
+        },
+        "newlife-ai-provider.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "zh-cn",
+            "en"
+          ],
+          "default": "auto",
+          "description": "界面语言。auto 跟随 VS Code 显示语言。"
+        },
+        "newlife-ai-provider.allowInsecureHttp": {
+          "type": "boolean",
+          "default": false,
+          "description": "允许连接非本机的明文 HTTP 端点。默认只允许 HTTPS，本机 localhost/127.0.0.1 始终允许。"
+        },
+        "newlife-ai-provider.experimentalPriceHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "实验性：向模型选择器附带价格提示（使用非公开字段）。VS Code 升级后可能失效，不影响对话。"
+        },
+        "newlife-ai-provider.deepseekWebSearch": {
+          "type": "boolean",
+          "default": false,
+          "description": "DeepSeek 联网搜索（仅 deepseek-flash）：由 DeepSeek 服务端搜索网页并在回答中给出引用。会关闭思考，额外计费按官方规则。"
+        },
+        "newlife-ai-provider.deepseekWebFetch": {
+          "type": "boolean",
+          "default": false,
+          "description": "DeepSeek 网页抓取（仅 deepseek-flash）：模型可读取回答中引用的网页正文。与联网搜索可分别开启。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "pnpm run build",
+    "check": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "build": "node esbuild.js --production",
+    "mkdir": "node -e \"require('fs').mkdirSync('out',{recursive:true})\"",
+    "package": "pnpm run build && pnpm run mkdir && pnpm run package:vsix",
+    "package:vsix": "npx --yes @vscode/vsce@4 package --no-dependencies --out out/newlife-ai-provider.vsix",
+    "test": "vitest run --passWithNoTests",
+    "test:unit": "vitest run test/unit --passWithNoTests",
+    "test:integration": "vitest run test/integration --passWithNoTests",
+    "test:e2e": "node test/e2e/runTests.cjs",
+    "test:e2e:real": "node test/e2e/real/run.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/vscode": "^1.104.0",
+    "@vscode/test-electron": "^3.1.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

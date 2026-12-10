@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Операция, отличная от запроса, [{0}] запрещена (QuerySqlAllowedOperations пуст); разрешены только запросы SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Операция, отличная от запроса, [{0}] не разрешена. Разрешённые операции: {1}; разрешены только запросы SELECT/WITH"
 "SQL execution failed: {0}": "Ошибка выполнения SQL: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Найдено таблиц: {0} (после фильтрации: {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Найдено таблиц: {0} (разрешено: {1}, заблокировано: {2})"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] В результате строк: {0}, усечено до {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Возвращено строк: {0}, столбцов: {1}"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Выполнено, затронуто строк: {0}"

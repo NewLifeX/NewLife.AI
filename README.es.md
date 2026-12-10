@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ Esta traducción puede estar desactualizada; la versión autorizada es el [English README](README.md).
-
 
 ## Introducción
 
@@ -32,7 +31,7 @@
 
 ## Características Principales
 
-- **Listo para NativeAOT**: `IsAotCompatible` en net8.0/net10.0/net11.0, matriz de humo NativeAOT de 38 escenarios en Windows / Linux / macOS y x64 / arm64 / loongarch64
+- **Listo para NativeAOT**: `IsAotCompatible` en net8.0/net10.0/net11.0, matriz de humo NativeAOT de 41 escenarios en Windows / Linux / macOS y x64 / arm64 / loongarch64
 - **31 idiomas en tiempo de ejecución**: texto fuente en inglés + tablas de idioma en tiempo de compilación, las traducciones faltantes vuelven al inglés y añadir un idioma no requiere código
 - **46 Proveedores de IA, 6 Protocolos**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — cambia con una línea de código
 - **Interfaz unificada `IChatClient`**: Alineada con la especificación MEAI — turno único, streaming, llamadas a funciones, multimodal, todo con una sola API
@@ -233,6 +232,26 @@ NewLife.ChatAI incluye una puerta de enlace AI multi-protocolo integrada. Los si
 **Autenticación**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Características**: Reintento con retroceso exponencial 429 (jitter aleatorio, máximo 5 intentos); registro automático de uso de tokens; estadísticas bidimensionales por AppKey + Usuario
+
+---
+
+## Extensión de VS Code
+
+Integra DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, una **puerta de enlace NewLife AI** (endpoint ChatAI compatible con OpenAI) y hasta 3 endpoints personalizados compatibles con OpenAI en **VS Code Chat / Copilot Chat**. Usa tu propia clave de API, elige modelos desde un selector agrupado y consulta el **uso y el coste estimado por solicitud** en un panel local — sin proxy, sin telemetría, las claves permanecen en `SecretStorage`.
+
+- **Varios proveedores, un solo selector**: cada proveedor es un grupo aparte; los modelos compartidos (p. ej. DeepSeek en varias nubes) muestran su origen.
+- **Descubrimiento automático de modelos**: `GET /models`, tres formatos de respuesta (OpenAI / array plano / Ollama); los modelos desconocidos se marcan como «necesita parámetros» en lugar de adivinarse.
+- **Registro por solicitud**: una fila JSONL por solicitud (por mes y por ventana); se prioriza el uso real y los datos faltantes se muestran como *desconocidos*, no como 0.
+- **Precio en hora pico / valle**: DeepSeek se factura según las horas de máxima demanda de Pekín; la hora valle cuesta la mitad y se aplica en el momento de la solicitud.
+- **Análisis de sesiones**: lee el almacén local de sesiones de Copilot (solo lectura) para mostrar títulos reales, cambios de código (+/-/archivos) y nivel de razonamiento; las solicitudes se atribuyen por id de sesión o ventana de tiempo.
+- **Herramientas web de DeepSeek**: `deepseek_web_search` / `deepseek_read_url` opcionales en el servidor para `deepseek-flash`.
+- **Avisos de presupuesto**: los presupuestos diario/mensual avisan al 80 % / 100 % sin bloquear solicitudes.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+Instálala desde el Marketplace (**editor `NewLife`, extensión `newlife-ai-provider`**) o mediante un VSIX, y ejecuta `NewLife AI: Manage Model Providers` desde la paleta de comandos. Requiere VS Code de escritorio 1.104+ con Copilot Chat. Consulta [el README de la extensión](NewLife.AI.VSCode/README.en.md) para más detalles.
 
 ---
 

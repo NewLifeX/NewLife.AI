@@ -1,0 +1,7 @@
+node_modules/
+Bin/
+out/
+*.vsix
+.vscode-test/
+test/config/
+.tmp/

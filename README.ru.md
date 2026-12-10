@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [한국어](README.ko.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ Этот перевод может отставать от актуальной версии; основным является [English README](README.md).
-
 
 ## Введение
 
@@ -29,10 +28,9 @@
 **NewLife.ChatAI** — это **полноценное веб-приложение для чата**, построенное на NewLife.AI (ASP.NET Core), предлагающее готовый к использованию мультимодельный фронтенд чата, единый AI-шлюз и автоматическую эволюцию памяти. Может быть развернуто самостоятельно или встроено в существующие проекты ASP.NET Core.
 
 ---
-
 ## Ключевые возможности
 
-- **Готовность к NativeAOT**: `IsAotCompatible` для net8.0/net10.0/net11.0, матрица smoke-тестов NativeAOT из 38 сценариев на Windows / Linux / macOS и x64 / arm64 / loongarch64
+- **Готовность к NativeAOT**: `IsAotCompatible` для net8.0/net10.0/net11.0, матрица smoke-тестов NativeAOT из 41 сценариев на Windows / Linux / macOS и x64 / arm64 / loongarch64
 - **31 язык во время выполнения**: английский исходный текст + таблицы языков на этапе компиляции, отсутствующие переводы откатываются на английский, добавление языка не требует изменений кода
 - **46 ИИ-провайдеров, 6 протоколов**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — переключение одной строкой кода
 - **Единый интерфейс `IChatClient`**: Соответствует спецификации MEAI — одиночный раунд, потоковая передача, вызовы функций, мультимодальность — всё через единый API
@@ -233,6 +231,28 @@ NewLife.ChatAI включает встроенный мультипротоко�
 **Аутентификация**: `Authorization: Bearer sk-xxxx` (AppKey)
 
 **Особенности**: Экспоненциальная повторная попытка при ошибке 429 (случайный джиттер, до 5 попыток); автоматическая запись использования токенов; двумерная статистика по AppKey + Пользователь
+
+---
+
+## 袪邪褋褕懈褉械薪懈械 VS Code: NewLife AI Provider
+
+袩芯写泻谢褞褔懈褌械 DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, **褕谢褞蟹 NewLife AI** (褋芯胁屑械褋褌懈屑褘泄 褋 OpenAI endpoint ChatAI) 懈 写芯 3 褋芯斜褋褌胁械薪薪褘褏 endpoint, 褋芯胁屑械褋褌懈屑褘褏 褋 OpenAI, 泻 **VS Code Chat / Copilot Chat**. 袠褋锌芯谢褜蟹褍泄褌械 褋胁芯泄 API-泻谢褞褔, 胁褘斜懈褉邪泄褌械 屑芯写械谢懈 胁 褋谐褉褍锌锌懈褉芯胁邪薪薪芯屑 褋械谢械泻褌芯褉械 懈 锌褉芯褋屑邪褌褉懈胁邪泄褌械 **褉邪褋褏芯写 锌芯 蟹邪锌褉芯褋邪屑 懈 芯褑械薪泻褍 褋褌芯懈屑芯褋褌懈** 薪邪 谢芯泻邪谢褜薪芯泄 锌邪薪械谢懈 鈥?斜械蟹 锌褉芯泻褋懈, 斜械蟹 褌械谢械屑械褌褉懈懈, 泻谢褞褔懈 褏褉邪薪褟褌褋褟 胁 `SecretStorage`.
+
+- **袧械褋泻芯谢褜泻芯 锌褉芯胁邪泄写械褉芯胁, 芯写懈薪 褋械谢械泻褌芯褉**: 泻邪卸写褘泄 锌褉芯胁邪泄写械褉 鈥?芯褌写械谢褜薪邪褟 谐褉褍锌锌邪; 芯斜褖懈械 屑芯写械谢懈 (薪邪锌褉懈屑械褉, DeepSeek 褍 薪械褋泻芯谢褜泻懈褏 芯斜谢邪泻芯胁) 锌芯泻邪蟹褘胁邪褞褌 褋胁芯泄 懈褋褌芯褔薪懈泻.
+- **袗胁褌芯芯斜薪邪褉褍卸械薪懈械 屑芯写械谢械泄**: `GET /models`, 褌褉懈 褎芯褉屑邪褌邪 芯褌胁械褌邪 (OpenAI / 锌褉芯褋褌芯泄 屑邪褋褋懈胁 / Ollama); 薪械懈蟹胁械褋褌薪褘械 屑芯写械谢懈 锌芯屑械褔邪褞褌褋褟 泻邪泻 芦褌褉械斜褍褞褌褋褟 锌邪褉邪屑械褌褉褘禄, 邪 薪械 褍谐邪写褘胁邪褞褌褋褟.
+- **袩芯卸褍褉薪邪谢褜薪褘泄 褍褔褢褌**: 芯写薪邪 褋褌褉芯泻邪 JSONL 薪邪 蟹邪锌褉芯褋 (锌芯 屑械褋褟褑邪屑, 锌芯 芯泻薪邪屑); 胁 锌褉懈芯褉懈褌械褌械 褉械邪谢褜薪褘泄 褉邪褋褏芯写, 芯褌褋褍褌褋褌胁褍褞褖懈械 写邪薪薪褘械 锌芯泻邪蟹褘胁邪褞褌褋褟 泻邪泻 *薪械懈蟹胁械褋褌薪芯*, 邪 薪械 0.
+- **孝邪褉懈褎褘 锌懈泻 / 薪械锌懈泻**: DeepSeek 褌邪褉懈褎懈褑懈褉褍械褌褋褟 锌芯 锌械泻懈薪褋泻芯屑褍 胁褉械屑械薪懈 锌懈泻芯胁芯泄 薪邪谐褉褍蟹泻懈; 胁 薪械锌懈泻芯胁褘械 褔邪褋褘 写械泄褋褌胁褍械褌 锌芯谢芯胁懈薪薪邪褟 褑械薪邪, 锌褉懈屑械薪褟械屑邪褟 薪邪 屑芯屑械薪褌 蟹邪锌褉芯褋邪.
+- **袗薪邪谢懈蟹 褋械褋褋懈泄**: 褔懈褌邪械褌 谢芯泻邪谢褜薪芯械 褏褉邪薪懈谢懈褖械 褋械褋褋懈泄 Copilot (褌芯谢褜泻芯 褔褌械薪懈械), 锌芯泻邪蟹褘胁邪褟 褉械邪谢褜薪褘械 蟹邪谐芯谢芯胁泻懈 褋械褋褋懈泄, 懈蟹屑械薪械薪懈褟 泻芯写邪 (+/-/褎邪泄谢褘) 懈 褍褉芯胁械薪褜 屑褘褕谢械薪懈褟; 蟹邪锌褉芯褋褘 锌褉懈胁褟蟹褘胁邪褞褌褋褟 锌芯 id 褋械褋褋懈懈 懈谢懈 胁褉械屑械薪薪芯屑褍 芯泻薪褍.
+- **袙械斜-懈薪褋褌褉褍屑械薪褌褘 DeepSeek**: 芯锌褑懈芯薪邪谢褜薪褘械 褋械褉胁械褉薪褘械 `deepseek_web_search` / `deepseek_read_url` 写谢褟 `deepseek-flash`.
+- **袨锌芯胁械褖械薪懈褟 芯 斜褞写卸械褌械**: 写薪械胁薪芯泄/屑械褋褟褔薪褘泄 斜褞写卸械褌 锌褉械写褍锌褉械卸写邪械褌 薪邪 80% / 100%, 薪械 斜谢芯泻懈褉褍褟 蟹邪锌褉芯褋褘.
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.en.png)
+
+![Manage model providers](Doc/vscode-manage-models.en.png)
+
+校褋褌邪薪芯胁懈褌械 懈蟹 Marketplace (**懈蟹写邪褌械谢褜 `NewLife`, 褉邪褋褕懈褉械薪懈械 `newlife-ai-provider`**) 懈谢懈 褔械褉械蟹 VSIX, 蟹邪褌械屑 胁褘锌芯谢薪懈褌械 `NewLife AI: Manage Model Providers` 懈蟹 泻芯屑邪薪写薪芯泄 锌邪谢懈褌褉褘. 孝褉械斜褍械褌褋褟 薪邪褋褌芯谢褜薪褘泄 VS Code 1.104+ 褋 Copilot Chat. 袩芯写褉芯斜薪芯褋褌懈 鈥?胁 [README 褉邪褋褕懈褉械薪懈褟](NewLife.AI.VSCode/README.en.md).
+
+---
 
 ---
 

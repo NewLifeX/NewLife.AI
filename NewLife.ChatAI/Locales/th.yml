@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "การดำเนินการที่ไม่ใช่ query [{0}] ถูกห้าม (QuerySqlAllowedOperations ว่างเปล่า) อนุญาตเฉพาะ query แบบ SELECT/WITH เท่านั้น"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "การดำเนินการที่ไม่ใช่ query [{0}] ไม่ได้รับอนุญาต การดำเนินการที่อนุญาต: {1} อนุญาตเฉพาะ query แบบ SELECT/WITH เท่านั้น"
 "SQL execution failed: {0}": "การเรียกใช้ SQL ล้มเหลว: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] พบ {0} ตาราง (เหลือ {1} รายการหลังกรอง)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] พบ {0} ตาราง (อนุญาต {1} รายการ, บล็อก {2} รายการ)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] ผลลัพธ์มี {0} แถว ถูกตัดเหลือ {1} แถว"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] ส่งคืน {0} แถว {1} คอลัมน์"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] เรียกใช้เสร็จสิ้น กระทบ {0} แถว"

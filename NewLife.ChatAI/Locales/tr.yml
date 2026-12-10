@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Sorgu dışı işlem [{0}] yasaktır (QuerySqlAllowedOperations boş); yalnızca SELECT/WITH sorgularına izin verilir"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Sorgu dışı işlem [{0}] izin verilmiyor. İzin verilen işlemler: {1}; yalnızca SELECT/WITH sorgularına izin verilir"
 "SQL execution failed: {0}": "SQL yürütme başarısız: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} tablo eşleşti (filtrelemeden sonra {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} tablo eşleşti (izin verilen {1}, engellenen {2})"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Sonuç {0} satır, {1} satıra kısaltıldı"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0} satır, {1} sütun döndürüldü"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Yürütüldü, {0} satır etkilendi"

@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Операцію, відмінну від запиту, [{0}] заборонено (QuerySqlAllowedOperations порожній); дозволені лише запити SELECT/WITH"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Операцію, відмінну від запиту, [{0}] не дозволено. Дозволені операції: {1}; дозволені лише запити SELECT/WITH"
 "SQL execution failed: {0}": "Не вдалося виконати SQL: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] Знайдено таблиць: {0} (після фільтрування: {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] Знайдено таблиць: {0} (дозволено: {1}, заблоковано: {2})"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] У результаті рядків: {0}, обрізано до {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Повернено рядків: {0}, стовпців: {1}"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Виконано, зачеплено рядків: {0}"

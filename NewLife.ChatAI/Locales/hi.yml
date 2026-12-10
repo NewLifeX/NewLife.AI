@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "गैर-query संचालन [{0}] निषिद्ध है (QuerySqlAllowedOperations खाली है); केवल SELECT/WITH query की अनुमति है"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "गैर-query संचालन [{0}] की अनुमति नहीं है। अनुमत संचालन: {1}; केवल SELECT/WITH query की अनुमति है"
 "SQL execution failed: {0}": "SQL निष्पादन विफल: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} तालिकाएँ मिलीं (फ़िल्टर के बाद {1})"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} तालिकाएँ मिलीं ({1} अनुमत, {2} अवरुद्ध)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] परिणाम में {0} पंक्तियाँ हैं, {1} तक सीमित किया गया"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0} पंक्तियाँ, {1} स्तंभ लौटाए गए"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] निष्पादित, {0} पंक्तियाँ प्रभावित"

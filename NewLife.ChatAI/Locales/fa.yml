@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "عملیات غیرپرسوجو [{0}] ممنوع است (QuerySqlAllowedOperations خالی است)؛ فقط پرسوجوهای SELECT/WITH مجاز هستند"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "عملیات غیرپرسوجو [{0}] مجاز نیست. عملیات مجاز: {1}؛ فقط پرسوجوهای SELECT/WITH مجاز هستند"
 "SQL execution failed: {0}": "اجرای SQL ناموفق بود: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} جدول مطابقت یافت ({1} مورد پس از فیلتر)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} جدول مطابقت یافت ({1} مجاز، {2} مسدود)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] نتیجه {0} سطر دارد و به {1} سطر کوتاه شد"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] {0} سطر و {1} ستون بازگردانده شد"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] اجرا شد، {0} سطر تحت تأثیر قرار گرفت"

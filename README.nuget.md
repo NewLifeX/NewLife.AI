@@ -9,7 +9,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -18,7 +18,7 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-CN.md) | [繁體中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-TW.md) | [Español](https://github.com/NewLifeX/NewLife.AI/blob/master/README.es.md) | [Deutsch](https://github.com/NewLifeX/NewLife.AI/blob/master/README.de.md) | [日本語](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ja.md) | [Français](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fr.md) | [Português](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pt.md) | [Русский](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ru.md) | [한국어](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ko.md) | [العربية](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ar.md)
+🌐 [简体中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-CN.md) | [繁體中文](https://github.com/NewLifeX/NewLife.AI/blob/master/README.zh-TW.md) | [Español](https://github.com/NewLifeX/NewLife.AI/blob/master/README.es.md) | [Deutsch](https://github.com/NewLifeX/NewLife.AI/blob/master/README.de.md) | [日本語](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ja.md) | [Français](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fr.md) | [Português](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pt.md) | [Русский](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ru.md) | [Italiano](https://github.com/NewLifeX/NewLife.AI/blob/master/README.it.md) | [Nederlands](https://github.com/NewLifeX/NewLife.AI/blob/master/README.nl.md) | [Polski](https://github.com/NewLifeX/NewLife.AI/blob/master/README.pl.md) | [Türkçe](https://github.com/NewLifeX/NewLife.AI/blob/master/README.tr.md) | [Bahasa Indonesia](https://github.com/NewLifeX/NewLife.AI/blob/master/README.id.md) | [فارسی](https://github.com/NewLifeX/NewLife.AI/blob/master/README.fa.md) | [한국어](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ko.md) | [Tiếng Việt](https://github.com/NewLifeX/NewLife.AI/blob/master/README.vi.md) | [العربية](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ar.md) | [ไทย](https://github.com/NewLifeX/NewLife.AI/blob/master/README.th.md) | [Bahasa Melayu](https://github.com/NewLifeX/NewLife.AI/blob/master/README.ms.md)
 <!-- lang:end -->
 
 
@@ -34,7 +34,7 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 ## Core Features
 
-- **NativeAOT Ready**: `IsAotCompatible` on net8.0/net10.0/net11.0, 38-scenario NativeAOT smoke matrix across Windows / Linux / macOS and x64 / arm64 / loongarch64
+- **NativeAOT Ready**: `IsAotCompatible` on net8.0/net10.0/net11.0, 41-scenario NativeAOT smoke matrix across Windows / Linux / macOS and x64 / arm64 / loongarch64
 - **31 Runtime Languages**: English source messages with compiled locale tables; missing translations fall back to English, no code changes needed for new languages
 - **46 AI Providers, 6 Protocols**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — switch with a single line of code
 - **Unified `IChatClient` Interface**: Aligned with MEAI specification — single-turn, streaming, function calling, multimodal all via a single API
@@ -240,6 +240,26 @@ NewLife.ChatAI includes a built-in multi-protocol AI gateway. Third-party system
 
 ---
 
+## VS Code Extension: NewLife AI Provider
+
+Bring DeepSeek, Alibaba Cloud Bailian, Tencent Hunyuan, Volcengine Ark, SiliconFlow, Moonshot, Zhipu, a **NewLife AI Gateway** (OpenAI-compatible ChatAI endpoint) and up to 3 custom OpenAI-compatible endpoints into **VS Code Chat / Copilot Chat**. Use your own API key, pick models from a grouped picker, and review **request-level usage and estimated cost** in a local dashboard — no proxy, no telemetry, keys stay in `SecretStorage`.
+
+- **Multi-provider, one picker**: each provider is a separate group; shared models (e.g. DeepSeek on several clouds) show their source.
+- **Auto model discovery**: `GET /models`, three response shapes (OpenAI / bare array / Ollama); unknown models are marked "needs parameters" instead of guessed.
+- **Request-level ledger**: one JSONL row per request (by month, per window); real usage first, missing data shown as *unknown*, not 0.
+- **Peak / off-peak pricing**: DeepSeek is charged by Beijing-time busy hours; off-peak is half price and applied at request time.
+- **Session analysis**: reads the local Copilot session store (read-only) to show real session titles, code changes (+/-/files) and thinking level; requests are attributed by session id or time window.
+- **DeepSeek web tools**: optional server-side `deepseek_web_search` / `deepseek_read_url` for `deepseek-flash`.
+- **Budget alerts**: daily/monthly budgets warn at 80% / 100% without blocking requests.
+
+![NewLife AI Provider usage dashboard](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/vscode-dashboard.en.png)
+
+![Manage model providers](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/vscode-manage-models.en.png)
+
+Install from the Marketplace (**publisher `NewLife`, extension `newlife-ai-provider`**) or a VSIX, then run `NewLife AI: Manage Model Providers` from the command palette. Requires desktop VS Code 1.104+ with Copilot Chat. See [the extension README](https://github.com/NewLifeX/NewLife.AI/blob/master/NewLife.AI.VSCode/README.en.md) for details.
+
+---
+
 ## Extension Development
 
 ### Adding a New AI Provider
@@ -341,6 +361,7 @@ public class AuditFilter : IChatFilter
 | [AOT Compatibility](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/AOT兼容性分析.md) | NativeAOT support boundary, smoke matrix and platform/architecture coverage |
 | [Runtime Localization](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/多语言本地化.md) | 31 runtime languages, locale tables and contribution workflow |
 | [Feature Module List](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/功能清单.md) | Complete feature inventory |
+| [VS Code Extension Design](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/Copilot多服务商模型提供商.md) | Multi-provider Copilot Chat extension, usage ledger and session analysis |
 
 ---
 
@@ -372,6 +393,7 @@ NewLife is a layered ecosystem of independently versioned open-source projects. 
 | [AntJob](https://github.com/NewLifeX/AntJob) | Distributed task and real-time data scheduling platform with sharding, retries and backfill. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AntJob?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AntJob) |
 | **AI & Vision** | | |
 | [NewLife.AI](https://github.com/NewLifeX/NewLife.AI) | Unified client for 46 LLM providers plus ChatAI, a ready-to-run web chat application. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AI?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AI) |
+| [NewLife AI Provider](https://marketplace.visualstudio.com/items?itemName=NewLife.newlife-ai-provider) | VS Code extension: multi-provider models in Copilot Chat plus a local usage/cost dashboard. | [![Marketplace](https://img.shields.io/visual-studio-marketplace/v/NewLife.newlife-ai-provider?style=flat-square&logo=visualstudiocode&label=marketplace)](https://marketplace.visualstudio.com/items?itemName=NewLife.newlife-ai-provider) |
 | [NewLife.Imaging](https://github.com/NewLifeX/NewLife.Imaging) | Pure managed imaging foundation: pixel model, codec contracts, drawing and metadata with zero native dependencies. | — |
 | [NewLife.Vision](https://github.com/NewLifeX/NewLife.Vision) | Vision algorithms: OCR, barcodes, object detection and face recognition on top of NewLife.Imaging. | — |
 | [NewLife.ML](https://github.com/NewLifeX/NewLife.ML) | Tabular machine learning for .NET: turn database tables and Excel sheets into deployable prediction and classification models. | — |

@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "Icke-frågeoperationen [{0}] är förbjuden (QuerySqlAllowedOperations är tom); endast SELECT/WITH-frågor tillåts"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "Icke-frågeoperationen [{0}] är inte tillåten. Tillåtna operationer: {1}; endast SELECT/WITH-frågor tillåts"
 "SQL execution failed: {0}": "SQL-körningen misslyckades: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] {0} tabeller matchade ({1} efter filtrering)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] {0} tabeller matchade ({1} tillåtna, {2} blockerade)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] Resultatet har {0} rader, trunkerat till {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] Returnerade {0} rader och {1} kolumner"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] Utförd, {0} rader påverkade"

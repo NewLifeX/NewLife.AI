@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-38%2F38-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -16,11 +16,10 @@
 [![contributors](https://img.shields.io/github/contributors/NewLifeX/NewLife.AI?logo=github)](https://github.com/NewLifeX/NewLife.AI/graphs/contributors)
 
 <!-- lang:start -->
-🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [한국어](README.ko.md) | [العربية](README.ar.md)
+🌐 [English](README.md) | [简体中文](README.zh-CN.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [日本語](README.ja.md) | [Français](README.fr.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Italiano](README.it.md) | [Nederlands](README.nl.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [Bahasa Indonesia](README.id.md) | [فارسی](README.fa.md) | [한국어](README.ko.md) | [Tiếng Việt](README.vi.md) | [العربية](README.ar.md) | [ไทย](README.th.md) | [Bahasa Melayu](README.ms.md)
 <!-- lang:end -->
 
 > ⚠️ 本譯文可能落後於最新版本；以 [English README](README.md) 為準。
-
 
 ## 專案介紹
 
@@ -39,7 +38,7 @@
 
 ## 核心特色
 
-- **原生 AOT 就緒**：net8.0/net10.0/net11.0 啟用 `IsAotCompatible`，38 情境 NativeAOT 冒煙矩陣涵蓋 Windows / Linux / macOS 與 x64 / arm64 / loongarch64
+- **原生 AOT 就緒**：net8.0/net10.0/net11.0 啟用 `IsAotCompatible`，41 情境 NativeAOT 冒煙矩陣涵蓋 Windows / Linux / macOS 與 x64 / arm64 / loongarch64
 - **31 種執行階段語言**：英文源文 + 編譯期語言表，缺少譯文時自動退回英文，新增語言無需修改程式碼
 - **46 家 AI 服務商、6 種協定**：OpenAI / Anthropic / Gemini / 通義 DashScope / Ollama / AWS Bedrock，一行程式碼任意切換
 - **統一 `IChatClient` 介面**：對齊 MEAI 規範，單輪、串流、函式呼叫、多模態全部統一 API
@@ -249,6 +248,26 @@ NewLife.ChatAI 內建多協定 AI 閘道，第三方系統無需改造即可接�
 **驗證**：`Authorization: Bearer sk-xxxx`（AppKey）
 
 **特性**：上游 429 指數退避重試（隨機抖動，最多 5 次）、Token 用量自動記錄、依 AppKey + 使用者雙維度統計
+
+---
+
+## VS Code 擴充功能
+
+將 DeepSeek、阿里雲百煉、騰訊混元、火山引擎方舟、矽基流動、月之暗面、智譜、**NewLife AI 閘道**（OpenAI 相容的 ChatAI 端點）以及最多 3 個自訂 OpenAI 相容端點接入 **VS Code Chat / Copilot Chat**。使用自己的 API 金鑰，透過分組選擇器挑選模型，並在本機儀表板檢視**請求級用量與估算成本** —— 不中轉、不上報，金鑰只存放於 `SecretStorage`。
+
+- **多服務商、單一選擇器**：每家服務商各自分組；跨雲共用的模型會標註來源。
+- **自動探索模型**：`GET /models`，支援三種回應格式（OpenAI / 純陣列 / Ollama）；未知模型標記為「待補全」，不做猜測。
+- **請求級帳本**：每個請求一行 JSONL（依月份與時間窗分檔）；優先採用真實用量，缺失資料顯示為*未知*，而非 0。
+- **閒忙時段計價**：DeepSeek 依北京時間的忙時計費；空閒時段半價，並以請求發生時刻為準。
+- **工作階段分析**：唯讀讀取本機 Copilot 工作階段資料庫，顯示真實標題、程式碼變更（+/-/檔案數）與思考檔位；請求依工作階段 id 或時間窗歸屬。
+- **DeepSeek 聯網工具**：為 `deepseek-flash` 提供選用的伺服器端 `deepseek_web_search` / `deepseek_read_url`。
+- **預算提醒**：日 / 月預算達 80% / 100% 時提醒，但不攔截請求。
+
+![NewLife AI Provider usage dashboard](Doc/vscode-dashboard.zh.png)
+
+![Manage model providers](Doc/vscode-manage-models.zh.png)
+
+可從 Marketplace 安裝（**發行者 `NewLife`，擴充功能 `newlife-ai-provider`**）或使用 VSIX，接著從命令面板執行 `NewLife AI: Manage Model Providers`。需要桌面版 VS Code 1.104+ 與 Copilot Chat，詳情請參閱[擴充功能 README](NewLife.AI.VSCode/README.md)。
 
 ---
 

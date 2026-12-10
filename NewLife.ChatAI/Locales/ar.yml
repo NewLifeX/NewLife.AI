@@ -22,7 +22,7 @@
 "Non-query operation [{0}] is forbidden (QuerySqlAllowedOperations is empty); only SELECT/WITH queries are allowed": "العملية غير الاستعلامية [{0}] محظورة (QuerySqlAllowedOperations فارغ)؛ يُسمح باستعلامات SELECT/WITH فقط"
 "Non-query operation [{0}] is not allowed. Allowed operations: {1}; only SELECT/WITH queries are allowed": "العملية غير الاستعلامية [{0}] غير مسموح بها. العمليات المسموح بها: {1}؛ يُسمح باستعلامات SELECT/WITH فقط"
 "SQL execution failed: {0}": "فشل تنفيذ SQL: {0}"
-"[SearchTable] Matched {0} tables ({1} after filtering)": "[SearchTable] تمت مطابقة {0} جدولًا ({1} بعد التصفية)"
+"[SearchTable] Matched {0} tables ({1} allowed, {2} blocked)": "[SearchTable] تمت مطابقة {0} جدولًا ({1} مسموح، {2} محظور)"
 "[QuerySql] Result has {0} rows, truncated to {1}": "[QuerySql] النتيجة تحتوي على {0} صفًا، وتم اقتطاعها إلى {1}"
 "[QuerySql] Returned {0} rows, {1} columns": "[QuerySql] تم إرجاع {0} صفًا و{1} عمودًا"
 "[QuerySql] Executed, {0} rows affected": "[QuerySql] تم التنفيذ، {0} صفًا متأثرًا"
