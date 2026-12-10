@@ -142,6 +142,8 @@ public class MessageFlowForGateway : MessageFlow
     /// <summary>覆盖：网关始终不装配 ToolChatClient（纯透传模式）。
     /// 客户端传入的 tools 已通过 <see cref="CreateGatewayFlowContext"/> 写入 <c>ChatOptions.Tools</c>，
     /// 由原始 IChatClient 直接传给 LLM；tool_calls 由 LLM 返回后原样透传给客户端。
+    /// 模型 Settings 配置了 TextToolProtocol 时，额外套一层文本工具协议适配（见 <see cref="TextToolProtocolChatClient"/>），
+    /// 用于华为 MindIE 等不支持原生 tool_calls 的上游。
     /// 派生类（如 StarChatMessageFlowForGateway）可覆盖以按 AppKey 条件启用工具调用。</summary>
     /// <param name="rawClient">原始模型客户端</param>
     /// <param name="context">对话上下文</param>
@@ -152,8 +154,12 @@ public class MessageFlowForGateway : MessageFlow
         foreach (var filter in ChatFilters)
             clientBuilder = clientBuilder.UseFilters(filter);
 
-        // ChatAI 社区版：网关始终透传，不装配 ToolChatClient
-        return clientBuilder.Build();
+        var client = clientBuilder.Build();
+
+        if (context.ModelConfig is ModelConfig model && TextToolProtocol.IsEnabled(model))
+            client = new TextToolProtocolChatClient(client) { LeaveOpen = true };
+
+        return client;
     }
 
     /// <summary>构建网关对话上下文</summary>
