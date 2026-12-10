@@ -58,6 +58,7 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatLocationResolver, ChatLocationResolver>();
         services.AddSingleton<SkillService>();
         services.AddSingleton<UsageService>();
+        services.AddSingleton<CaptchaService>();
         services.AddSingleton<ModelService>();
         services.AddSingleton<IChatErrorExplainer>(sp => new ChatErrorExplainService(
             sp.GetRequiredService<ModelService>(),
