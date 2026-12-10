@@ -45,3 +45,7 @@ TestResults
 
 # 脚本临时目录（打包消费验证等）
 .tmp/
+
+# 本地发布输出与浏览器调试截图
+/publish/
+.playwright-mcp/
