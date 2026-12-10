@@ -203,13 +203,20 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
         return all.OrderByDescending(q => q.UpdateTime).Take(top).ToList();
     }
 
-    /// <summary>从实体缓存中查找今日匹配指定问题且已关联助手消息的推荐问题。用于命中缓存时直接返回</summary>
+    /// <summary>从实体缓存中查找今日匹配指定问题且缓存仍有效的推荐问题。用于命中缓存时直接返回</summary>
     /// <param name="question">问题内容</param>
     /// <returns>匹配的推荐问题，未命中返回 null</returns>
     public static SuggestedQuestion? FindCachedTodayByQuestion(String question)
     {
         var now = DateTime.Now;
-        return Meta.Cache.FindAll(q => q.Enable && q.Question == question && q.MessageId > 0 && IsCacheValid(q, now)).FirstOrDefault();
+        foreach (var q in Meta.Cache.FindAll(q => q.Enable && q.Question == question && q.MessageId > 0))
+        {
+            // 有效性以绑定助手消息的创建时间为准；行 UpdateTime 会被后台编辑（如启用、改缓存时长）刷新，
+            // 不能代表缓存内容的录制时间，否则旧回复会被重新判为有效
+            if (IsCacheValid(DbChatMessage.FindById(q.MessageId), q.CacheDuration, now)) return q;
+        }
+
+        return null;
     }
 
     /// <summary>从实体缓存中查找启用且匹配指定问题的推荐问题。用于回写缓存时定位目标记录</summary>
@@ -218,15 +225,16 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
     public static SuggestedQuestion? FindCachedByQuestion(String question)
         => Meta.Cache.FindAll(q => q.Enable && q.Question == question).FirstOrDefault();
 
-    /// <summary>判断推荐问题的缓存是否仍然有效。CacheDuration=-1永不缓存；0=当天有效；正数=从更新时间起N分钟内有效</summary>
-    /// <param name="q">推荐问题实体</param>
+    /// <summary>判断推荐问题的缓存是否仍然有效。CacheDuration=-1永不缓存；0=录制当天有效；正数=从录制时间起N分钟内有效</summary>
+    /// <param name="message">绑定的助手消息（缓存内容来源）</param>
+    /// <param name="cacheDuration">缓存时长（分钟）</param>
     /// <param name="now">当前时间</param>
     /// <returns>缓存是否有效</returns>
-    private static Boolean IsCacheValid(SuggestedQuestion q, DateTime now) => q.CacheDuration switch
+    private static Boolean IsCacheValid(DbChatMessage? message, Int32 cacheDuration, DateTime now) => cacheDuration switch
     {
         -1 => false,
-        0 => q.UpdateTime.Date == now.Date,
-        _ => now < q.UpdateTime.AddMinutes(q.CacheDuration),
+        0 => message != null && message.CreateTime.Date == now.Date,
+        _ => message != null && now < message.CreateTime.AddMinutes(cacheDuration),
     };
     #endregion
 

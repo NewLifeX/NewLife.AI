@@ -87,11 +87,11 @@ public partial class SuggestedQuestion
     public Boolean Enable { get => _Enable; set { if (OnPropertyChanging("Enable", value)) { _Enable = value; OnPropertyChanged("Enable"); } } }
 
     private Int32 _CacheDuration;
-    /// <summary>缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟</summary>
+    /// <summary>缓存时长（分钟）。0=录制当天有效，-1=不缓存，正数=从录制时间起缓存N分钟</summary>
     [DisplayName("缓存时长（分钟）")]
-    [Description("缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟")]
+    [Description("缓存时长（分钟）。0=录制当天有效，-1=不缓存，正数=从录制时间起缓存N分钟")]
     [DataObjectField(false, false, false, 0)]
-    [BindColumn("CacheDuration", "缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟", "")]
+    [BindColumn("CacheDuration", "缓存时长（分钟）。0=录制当天有效，-1=不缓存，正数=从录制时间起缓存N分钟", "")]
     public Int32 CacheDuration { get => _CacheDuration; set { if (OnPropertyChanging("CacheDuration", value)) { _CacheDuration = value; OnPropertyChanged("CacheDuration"); } } }
 
     private Int32 _HitCount;
@@ -298,7 +298,7 @@ public partial class SuggestedQuestion
         /// <summary>启用</summary>
         public static readonly Field Enable = FindByName("Enable");
 
-        /// <summary>缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟</summary>
+        /// <summary>缓存时长（分钟）。0=录制当天有效，-1=不缓存，正数=从录制时间起缓存N分钟</summary>
         public static readonly Field CacheDuration = FindByName("CacheDuration");
 
         /// <summary>命中次数。累计被用户提问的总次数</summary>
@@ -358,7 +358,7 @@ public partial class SuggestedQuestion
         /// <summary>启用</summary>
         public const String Enable = "Enable";
 
-        /// <summary>缓存时长（分钟）。0=当天有效，-1=不缓存，正数=从更新时间起缓存N分钟</summary>
+        /// <summary>缓存时长（分钟）。0=录制当天有效，-1=不缓存，正数=从录制时间起缓存N分钟</summary>
         public const String CacheDuration = "CacheDuration";
 
         /// <summary>命中次数。累计被用户提问的总次数</summary>
