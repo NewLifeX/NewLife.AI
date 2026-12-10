@@ -550,17 +550,29 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                     yield return new ChatResponse { Usage = accumulatedUsage.Add(iterUsage!) };
             }
 
-            // 跨轮 Token 累加：将本轮 Usage 加到全局累加值（缺失时回退字符估算）
+            // 跨轮 Token 累加：将本轮 Usage 加到全局累加值。
+            // 部分本地 OpenAI 兼容网关不支持 stream_options.include_usage，整轮无 Usage，
+            // 此时按请求消息与输出文本估算，保证前端仍能展示 Token 消耗（标记 Estimated）
+            var usageEstimated = false;
+            if (iterUsage == null)
+            {
+                iterUsage = EstimateRoundUsage(workMessages, toolsTokens, contentSb, reasoningSb, toolCalls);
+                usageEstimated = iterUsage != null;
+            }
             accumulatedUsage = AccumulateUsage(accumulatedUsage, iterUsage, workMessages, state);
 
-            var isToolRound = finishReason.EqualIgnoreCase("tool_calls") || (toolCalls.Count > 0 && finishReason.IsNullOrEmpty());
+            // 已流式累积到工具调用即为工具回合：少数网关整个回合只补发 finish_reason=stop（从不发送 tool_calls），
+            // 若再按 finish_reason 判定，会把该轮的中间叙述误当最终答案提前收尾，工具也不会执行。
+            // 与非流式路径一致：只看是否收到工具调用
+            var isToolRound = toolCalls.Count > 0 || finishReason.EqualIgnoreCase("tool_calls");
 
             if (!isToolRound || toolCalls.Count == 0)
             {
                 contentSb.Return();
                 reasoningSb.Return();
+                // 估算兜底：本轮没有真实 Usage chunk，补发累计总量，否则上层收不到 Token 统计。
                 // 兜底：最终轮无 Usage chunk 但存在历史轮（极少见），补发累计总量
-                if (iterUsage == null && accumulatedUsage != null)
+                if ((usageEstimated || iterUsage == null) && accumulatedUsage != null)
                     yield return new ChatResponse { Usage = accumulatedUsage };
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
@@ -584,7 +596,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                     yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, args)] };
                     yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("done", tc.Id, tc.Function.Name, args)] };
                 }
-                if (iterUsage == null && accumulatedUsage != null)
+                if ((usageEstimated || iterUsage == null) && accumulatedUsage != null)
                     yield return new ChatResponse { Usage = accumulatedUsage };
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
@@ -982,6 +994,29 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
         state.FallbackEstimatedTokens += TokenEstimator.EstimateTokens(workMessages);
         return accumulated;
+    }
+
+    /// <summary>整轮未返回 Usage 时按请求消息、工具定义与本轮输出文本估算消耗。
+    /// 估算结果标记 <see cref="UsageDetails.Estimated"/>，仅供界面展示，不代表计费数据</summary>
+    private static UsageDetails? EstimateRoundUsage(List<ChatMessage> workMessages, Int32 toolsTokens, System.Text.StringBuilder contentSb, System.Text.StringBuilder reasoningSb, List<ToolCall> toolCalls)
+    {
+        if (workMessages.Count == 0) return null;
+
+        var input = TokenEstimator.EstimateTokens(workMessages) + toolsTokens;
+        var output = TokenEstimator.EstimateTokens(contentSb.ToString()) + TokenEstimator.EstimateTokens(reasoningSb.ToString());
+        foreach (var tc in toolCalls)
+        {
+            var args = tc.Function?.Arguments;
+            if (!args.IsNullOrEmpty()) output += TokenEstimator.EstimateTokens(args);
+        }
+
+        return new UsageDetails
+        {
+            InputTokens = input,
+            OutputTokens = output,
+            TotalTokens = input + output,
+            Estimated = true,
+        };
     }
 
     /// <summary>构建流式单轮聚合响应。流式下每轮由多个 chunk 拼合，供工具方法通过 <see cref="ToolCallContext.Response"/> 访问本轮模型输出</summary>
