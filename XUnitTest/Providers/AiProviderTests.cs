@@ -21,9 +21,9 @@ public class AiProviderTests
     [Fact]
     public void Default_RegistersExpectedCount()
     {
-        // 46 个扫描注册的内置服务商 + 1 个手工注册的 LiteLLM（工厂按协议分支，无法用单类型特性表达）
+        // 47 个扫描注册的内置服务商 + 1 个手工注册的 LiteLLM（工厂按协议分支，无法用单类型特性表达）
         // 不含 OllamaCloud，OllamaCloud 是 InitData 动态生成的
-        Assert.Equal(47, AiClientRegistry.Default.Descriptors.Count);
+        Assert.Equal(48, AiClientRegistry.Default.Descriptors.Count);
     }
 
     [Fact]
@@ -371,7 +371,7 @@ public class AiProviderTests
     public void CloudDescriptors_UseHttps()
     {
         var localCodes = new HashSet<String>(StringComparer.OrdinalIgnoreCase)
-            { "Ollama", "LMStudio", "vLLM", "OneAPI", "LiteLLM" };
+            { "Ollama", "LMStudio", "vLLM", "OneAPI", "LiteLLM", "TEI" };
 
         foreach (var d in AiClientRegistry.Default.Descriptors.Values)
         {
