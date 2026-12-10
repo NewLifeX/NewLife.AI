@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using NewLife.AI.Models;
 using NewLife.Data;
@@ -37,6 +39,23 @@ public class ChatMessageTests
         msg.Items = null!;
 
         Assert.Null(msg["Signature"]);
+    }
+
+    [Fact]
+    [DisplayName("解析 input_text/output_text 片段为文本")]
+    public void ParseMultimodalContent_InputOutputText()
+    {
+        var content = new List<Object>
+        {
+            new Dictionary<String, Object> { ["type"] = "input_text", ["text"] = "第一段" },
+            new Dictionary<String, Object> { ["type"] = "output_text", ["text"] = "第二段" },
+        };
+
+        var contents = ChatMessage.ParseMultimodalContent(content);
+
+        Assert.Equal(2, contents!.Count);
+        Assert.Equal("第一段", ((TextContent)contents[0]).Text);
+        Assert.Equal("第二段", ((TextContent)contents[1]).Text);
     }
 
     [Fact]
