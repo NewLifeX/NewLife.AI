@@ -350,16 +350,19 @@ public class ChatFlowCore(
                         context.HasError = true;
                         yield return ev;
                         break;
+                    // 工具调用按编号归并：start 与 done 是同一个调用的两个阶段，各记一行会产生
+                    // 「有参数无结果」「无名称有结果」两条孤立记录，历史回放时可能取到空名空结果的那条，
+                    // 卡片因此退化为「生成中」占位。统一交给 UpsertToolCall 合并到唯一一条
                     case "tool_call_start":
-                        context.ToolCalls.Add(new ToolCallDto(ev.ToolCallId + "", ev.Name + "", ToolCallStatus.Calling, ev.Arguments));
+                        UpsertToolCall(context.ToolCalls, ev.ToolCallId, ev.Name, ev.Arguments, ToolCallStatus.Calling, null, context[$"ToolCallLlm/{ev.ToolCallId}"] as String);
                         yield return ev;
                         break;
                     case "tool_call_done":
-                        context.ToolCalls.Add(new ToolCallDto(ev.ToolCallId + "", ev.Name + "", ToolCallStatus.Done, null, ev.Result));
+                        UpsertToolCall(context.ToolCalls, ev.ToolCallId, ev.Name, ev.Arguments, ToolCallStatus.Done, ev.Result, context[$"ToolCallLlm/{ev.ToolCallId}"] as String);
                         yield return ev;
                         break;
                     case "tool_call_error":
-                        context.ToolCalls.Add(new ToolCallDto(ev.ToolCallId + "", ev.Name + "", ToolCallStatus.Error, null, ev.Error, IsError: true));
+                        UpsertToolCall(context.ToolCalls, ev.ToolCallId, ev.Name, ev.Arguments, ToolCallStatus.Error, ev.Error, null);
                         yield return ev;
                         break;
                     default:
@@ -376,6 +379,45 @@ public class ChatFlowCore(
         }
     }
 
+    #endregion
+
+    #region 工具调用归并
+    /// <summary>按调用编号归并工具调用。同一调用会先后到达 start（名称+参数）与 done/error（结果），
+    /// 两条都记会产生「有参数无结果」「无名称有结果」的孤立记录，历史回放取到空记录时卡片退化为「生成中」。
+    /// 因此同编号只保留一条：新值非空时覆盖旧值，结果一经写入不被后续空值抹掉，状态按 Calling → Done/Error 单向推进</summary>
+    /// <param name="collector">工具调用收集器</param>
+    /// <param name="toolCallId">调用编号</param>
+    /// <param name="name">工具名称，可为空</param>
+    /// <param name="arguments">调用参数，可为空</param>
+    /// <param name="status">目标状态</param>
+    /// <param name="value">结果或错误信息，可为空</param>
+    /// <param name="llmResult">LLM 侧结果（历史回放用），可为空</param>
+    protected static void UpsertToolCall(List<ToolCallDto> collector, String? toolCallId, String? name, String? arguments,
+        ToolCallStatus status, String? value, String? llmResult)
+    {
+        if (toolCallId.IsNullOrEmpty()) return;
+
+        for (var i = collector.Count - 1; i >= 0; i--)
+        {
+            if (collector[i].Id != toolCallId) continue;
+
+            var orig = collector[i];
+            // Calling 不倒退：先到 done 再补一条 start（乱序）时保持终态
+            var newStatus = orig.Status == ToolCallStatus.Calling ? status : orig.Status;
+            collector[i] = new ToolCallDto(orig.Id,
+                name.IsNullOrEmpty() ? orig.Name : name,
+                newStatus,
+                arguments.IsNullOrEmpty() ? orig.Arguments : arguments,
+                value ?? orig.Result,
+                llmResult ?? orig.LlmResult,
+                newStatus == ToolCallStatus.Error ? true : orig.IsError,
+                orig.ContentOffset, orig.ThinkingOffset, orig.Round);
+            return;
+        }
+
+        collector.Add(new ToolCallDto(toolCallId, name + "", status, arguments, value, llmResult,
+            status == ToolCallStatus.Error ? true : null));
+    }
     #endregion
 
     #region 模型调用
@@ -412,12 +454,21 @@ public class ChatFlowCore(
                             yield return ChatStreamEvent.ToolCallStart(evt.ToolCallId, evt.Name, evt.Value);
                             break;
                         case "done":
+                        {
                             if (evt.LlmResult != null) context[$"ToolCallLlm/{evt.ToolCallId}"] = evt.LlmResult;
-                            yield return ChatStreamEvent.ToolCallDone(evt.ToolCallId, evt.Value);
+                            // done 事件补工具名：下游按名称选择渲染器，缺失名称的终态记录会被当成未知工具
+                            var cEvt = ChatStreamEvent.ToolCallDone(evt.ToolCallId, evt.Value);
+                            cEvt.Name = evt.Name;
+                            yield return cEvt;
                             break;
+                        }
                         case "error":
-                            yield return ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? "");
+                        {
+                            var cEvt = ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? "");
+                            cEvt.Name = evt.Name;
+                            yield return cEvt;
                             break;
+                        }
                     }
                 }
                 continue;
@@ -516,7 +567,7 @@ public class ChatFlowCore(
             {
                 foreach (var tc in calls)
                 {
-                    context.ToolCalls.Add(new ToolCallDto(tc.Id, tc.Function?.Name ?? "", ToolCallStatus.Done, tc.Function?.Arguments));
+                    UpsertToolCall(context.ToolCalls, tc.Id, tc.Function?.Name, tc.Function?.Arguments, ToolCallStatus.Done, null, null);
                 }
             }
         }

@@ -140,19 +140,22 @@ public class BackgroundGenerationService(ILog log)
                         break;
                     case "tool_call_start":
                         // 去重：流式 earlyStart（无参预览）与 Step1 完整参数 start 按 toolCallId 合并，
-                        // 已存在则仅更新 Arguments，避免持久化重复条目（与 MessageFlow.CoreStreamAsync 保持一致）
+                        // 已存在则仅更新名称与参数，避免持久化重复条目（与 MessageFlow.CoreStreamAsync 保持一致）
                         var tcId = ev.ToolCallId + "";
                         var existingTc = task.ToolCalls.FirstOrDefault(t => t.Id == tcId);
                         if (existingTc != null)
-                            existingTc.Arguments = ev.Arguments;
+                        {
+                            if (!ev.Name.IsNullOrEmpty()) existingTc.Name = ev.Name;
+                            if (!ev.Arguments.IsNullOrEmpty()) existingTc.Arguments = ev.Arguments;
+                        }
                         else
                             task.ToolCalls.Add(new BackgroundToolCall(tcId, ev.Name + "", ev.Arguments));
                         break;
                     case "tool_call_done":
-                        UpdateToolCall(task.ToolCalls, ev.ToolCallId, true, ev.Result);
+                        UpdateToolCall(task.ToolCalls, ev.ToolCallId, ev.Name, true, ev.Result);
                         break;
                     case "tool_call_error":
-                        UpdateToolCall(task.ToolCalls, ev.ToolCallId, false, ev.Error);
+                        UpdateToolCall(task.ToolCalls, ev.ToolCallId, ev.Name, false, ev.Error);
                         break;
                     case "message_done":
                         task.Usage = ev.Usage;
@@ -213,19 +216,24 @@ public class BackgroundGenerationService(ILog log)
         }
     }
 
-    /// <summary>更新工具调用列表中指定 id 的结果</summary>
-    private static void UpdateToolCall(List<BackgroundToolCall> calls, String? id, Boolean success, String? value)
+    /// <summary>更新工具调用列表中指定 id 的结果；名称缺失时补名，缺失记录时补建（done 先于 start 到达的乱序场景）</summary>
+    private static void UpdateToolCall(List<BackgroundToolCall> calls, String? id, String? name, Boolean success, String? value)
     {
         for (var i = calls.Count - 1; i >= 0; i--)
         {
             if (calls[i].Id == id)
             {
+                if (calls[i].Name.IsNullOrEmpty() && !name.IsNullOrEmpty()) calls[i].Name = name;
                 calls[i].Done = true;
                 calls[i].Success = success;
                 calls[i].Result = value;
-                break;
+                return;
             }
         }
+
+        if (id.IsNullOrEmpty()) return;
+
+        calls.Add(new BackgroundToolCall(id, name + "", null) { Done = true, Success = success, Result = value });
     }
     #endregion
 }
