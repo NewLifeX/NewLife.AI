@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace NewLife.AI.Tools;
@@ -96,17 +97,69 @@ public static class ToolHelper
     public static HttpClient CreateDefaultHttpClient(Boolean allowRedirect = true)
     {
         var key = allowRedirect ? "Redirect" : "NoRedirect";
-        var handler = _handlers.GetOrAdd(key, _ => new HttpClientHandler
+        var handler = _handlers.GetOrAdd(key, _ => new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             AllowAutoRedirect = allowRedirect,
             MaxAutomaticRedirections = 5,
+            ConnectCallback = ConnectAsync,
         });
         var client = new HttpClient(handler, disposeHandler: false);
         client.Timeout = TimeSpan.FromSeconds(30);
         // 使用拟真浏览器 UA，降低百度/知乎/CSDN 等站点对机器人标识的拦截概率
         client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
         return client;
+    }
+
+    /// <summary>单地址连接超时（毫秒）。IPv6 黑洞环境靠它快速跳出，转向下一个地址</summary>
+    private const Int32 AddressConnectTimeoutMs = 3000;
+
+    /// <summary>建立 TCP 连接。按 IPv4 优先逐个尝试地址并设短超时</summary>
+    /// <remarks>
+    /// 部分网络的 IPv6 路由不可达（AAAA 可取但 SYN 无响应，如 www.bing.com），
+    /// curl 依靠 Happy Eyeballs 回落 IPv4 不受影响，而 .NET 默认会卡在 IPv6 上直到整体超时，
+    /// 表现为 bing/duckduckgo 等搜索源"全部失败"。
+    /// </remarks>
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false);
+        if (addresses.Length == 0) throw new SocketException((Int32)SocketError.HostNotFound);
+
+        Exception? last = null;
+        foreach (var address in OrderByIpv4(addresses))
+        {
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cts.CancelAfter(AddressConnectTimeoutMs);
+                await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), cts.Token).ConfigureAwait(false);
+                return new NetworkStream(socket, true);
+            }
+            catch (Exception ex)
+            {
+                socket.Dispose();
+                if (cancellationToken.IsCancellationRequested) throw;
+                last = ex;
+            }
+        }
+
+        throw last ?? new SocketException((Int32)SocketError.HostUnreachable);
+    }
+
+    /// <summary>IPv4 地址排在 IPv6 之前，同族内保持原有顺序</summary>
+    /// <param name="addresses">DNS 解析地址</param>
+    /// <returns>重排后的地址数组</returns>
+    internal static IPAddress[] OrderByIpv4(IPAddress[] addresses)
+    {
+        var result = new IPAddress[addresses.Length];
+        var count = 0;
+        foreach (var address in addresses)
+            if (address.AddressFamily == AddressFamily.InterNetwork) result[count++] = address;
+        foreach (var address in addresses)
+            if (address.AddressFamily != AddressFamily.InterNetwork) result[count++] = address;
+
+        return result;
     }
 
     /// <summary>尝试修复 LLM 生成的可疑 JSON 文本（JSON-in-JSON 转义错误）。仅应在原样解析失败后调用</summary>

@@ -1482,14 +1482,18 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
                 if (config.ReasoningEfforts.IsNullOrEmpty() && !md.ReasoningEfforts.IsNullOrEmpty())
                     config.ReasoningEfforts = md.ReasoningEfforts;
                 if (md.ContextLength is > 0) config.ContextLength = md.ContextLength.Value;
-
-                // 嵌入向量模型且 Settings 为空时，自动写入默认设置项
-                if (config.SupportEmbedding && config.Settings.IsNullOrEmpty())
-                {
-                    var defaultSettings = new EmbeddingModelSetting();
-                    config.Settings = defaultSettings.ToJson(false, false, false);
-                }
             }
+
+            // 上游列表自带能力位（如 TEI /info 的嵌入/重排）补元数据链未声明项
+            if (isNew || !config.Locked)
+            {
+                if (model.SupportEmbedding) config.SupportEmbedding = true;
+                if (model.SupportRerank) config.SupportRerank = true;
+            }
+
+            // 嵌入向量模型且 Settings 为空时，自动写入默认设置项
+            if (config.SupportEmbedding && config.Settings.IsNullOrEmpty())
+                config.Settings = new EmbeddingModelSetting().ToJson(false, false, false);
 
             // API 返回的上下文长度优先（如 OpenRouter）
             if (model.ContextLength > 0) config.ContextLength = model.ContextLength;

@@ -49,6 +49,12 @@ public class AttachmentsController(ChatSetting chatSetting) : ChatApiControllerB
         return Ok(new UploadAttachmentResult(att.Id, att.FileName, BuildUrl(att), att.Size));
     }
 
+    /// <summary>获取附件上传限制配置</summary>
+    /// <remarks>对话输入框据此提示最大附件大小与可选类型，普通登录用户可访问</remarks>
+    [HttpGet("config")]
+    public ActionResult<AttachmentConfigResult> GetConfig()
+        => Ok(new AttachmentConfigResult(chatSetting.MaxAttachmentSize, chatSetting.AllowedExtensions ?? ""));
+
     /// <summary>批量获取附件元信息</summary>
     /// <param name="ids">附件编号列表，逗号分隔</param>
     /// <returns></returns>

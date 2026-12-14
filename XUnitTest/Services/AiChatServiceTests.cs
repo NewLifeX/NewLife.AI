@@ -129,6 +129,50 @@ public class AiChatServiceTests
     }
 
     [Fact]
+    [DisplayName("流式对话—正文内联 think 标签拆分到 thinking_delta，正文不泄露标签")]
+    public async Task ChatAsync_Stream_InlineThinkTag_Split()
+    {
+        var client = new CapturingChatClient();
+        client.StreamChunks.Enqueue(TextChunk("<thi"));
+        client.StreamChunks.Enqueue(TextChunk("nk>先想</think>结论"));
+
+        var ai = new AiChatService(client);
+        var events = await RunAsync(ai, "s1", "分析一下");
+
+        var thinking = String.Concat(events.Where(e => e.Type == "thinking_delta").Select(e => e.Content));
+        var content = String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content));
+        Assert.Equal("先想", thinking);
+        Assert.Equal("结论", content);
+
+        // 会话历史只保存正文，标签残片不进入下一轮上下文
+        var history = ai.Sessions.GetHistory("s1")!;
+        Assert.Contains(history, m => m.Role == "assistant" && m.Content as String == "结论");
+        Assert.DoesNotContain(history, m => (m.Content as String)?.Contains("<think") == true);
+    }
+
+    [Fact]
+    [DisplayName("非流式对话—内联 think 标签拆分")]
+    public async Task ChatAsync_NonStream_InlineThinkTag_Split()
+    {
+        var client = new CapturingChatClient
+        {
+            NonStreamResponse = _ => { var r = new ChatResponse(); r.Add("<think>推理</think>答复", finishReason: FinishReason.Stop); return r; },
+        };
+
+        var ai = new AiChatService(client);
+        var req = new AiChatRequest { Message = "问题", Stream = false };
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in ai.ChatAsync(req, "你是助手"))
+        {
+            events.Add(ev);
+        }
+
+        Assert.Contains(events, e => e.Type == "thinking_delta" && e.Content == "推理");
+        Assert.Contains(events, e => e.Type == "content_delta" && e.Content == "答复");
+        Assert.DoesNotContain(events, e => e.Type == "content_delta" && (e.Content ?? "").Contains("<think"));
+    }
+
+    [Fact]
     [DisplayName("非流式对话—单块返回完整文本与完成原因")]
     public async Task ChatAsync_NonStream_EmitsFullText()
     {

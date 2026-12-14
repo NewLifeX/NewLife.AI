@@ -89,4 +89,77 @@ public class TokenBudgetCalculatorTests
         Assert.Equal(1024, budget.InputBudget);
         Assert.True(budget.InputBudget >= 1);
     }
+
+    [Fact]
+    [DisplayName("小窗口思考模型_默认 64K 输出封顶为半窗口并保留可用输入")]
+    public void Calculate_ThinkingDefault_SmallWindow_CapsToHalfWindow()
+    {
+        // 32K 窗口 + 思考默认 64K：若按窗口−输出钳制，输入只剩 1K，工具 schema 都放不下
+        var budget = TokenBudgetCalculator.Calculate(32_768, 0, null, 65_536);
+
+        Assert.Equal(16_384, budget.MaxTokens);
+        Assert.Equal(16_384, budget.InputBudget);
+    }
+
+    [Fact]
+    [DisplayName("小窗口默认 8K 输出不受半窗口封顶影响")]
+    public void Calculate_DefaultOutput_SmallWindow_Unchanged()
+    {
+        var budget = TokenBudgetCalculator.Calculate(32_768, 0, null, 8192);
+
+        Assert.Equal(8192, budget.MaxTokens);
+        Assert.Equal(24_576, budget.InputBudget);
+    }
+
+    [Fact]
+    [DisplayName("显式请求的大输出不受半窗口封顶影响")]
+    public void Calculate_RequestedBigOutput_SmallWindow_NotCappedByHalf()
+    {
+        var budget = TokenBudgetCalculator.Calculate(32_768, 0, 24_576, 8192);
+
+        Assert.Equal(24_576, budget.MaxTokens);
+        Assert.Equal(8192, budget.InputBudget);
+    }
+
+    [Fact]
+    [DisplayName("输入优先_客户端 31K 输出请求遇到 50K 输入时输出退让到 1/8 窗口")]
+    public void FitToInput_HugeOutput_HugeInput_GivesInputPriority()
+    {
+        // WorkBuddy 场景：窗口 32768、请求 max_tokens 31744、实际输入估算 50632
+        var budget = TokenBudgetCalculator.FitToInput(32_768, 31_744, 50_632);
+
+        Assert.Equal(4096, budget.MaxTokens);
+        Assert.Equal(28_672, budget.InputBudget);
+    }
+
+    [Fact]
+    [DisplayName("输入优先_输入略超时输出收缩到刚好容纳")]
+    public void FitToInput_OutputShrinksToFitInput()
+    {
+        var budget = TokenBudgetCalculator.FitToInput(32_768, 31_744, 20_000);
+
+        Assert.Equal(12_768, budget.MaxTokens);
+        Assert.Equal(20_000, budget.InputBudget);
+        Assert.Equal(32_768, budget.InputBudget + budget.MaxTokens);
+    }
+
+    [Fact]
+    [DisplayName("输入优先_输入与输出本可共存时维持原输出上限")]
+    public void FitToInput_Fits_KeepsOriginalOutput()
+    {
+        var budget = TokenBudgetCalculator.FitToInput(32_768, 8192, 1024);
+
+        Assert.Equal(8192, budget.MaxTokens);
+        Assert.Equal(24_576, budget.InputBudget);
+    }
+
+    [Fact]
+    [DisplayName("输入优先_不主动设置输出时输入预算按窗口")]
+    public void FitToInput_NoOutput_UsesFullWindow()
+    {
+        var budget = TokenBudgetCalculator.FitToInput(32_768, 0, 40_000);
+
+        Assert.Equal(0, budget.MaxTokens);
+        Assert.Equal(32_768, budget.InputBudget);
+    }
 }
