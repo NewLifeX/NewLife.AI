@@ -191,7 +191,8 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 | `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`; `debug` logs request snapshots that may include prompts |
 | `newlife-ai-provider.language` | `auto` | `auto` follows VS Code; or fix `zh-cn` / `en` |
 | `newlife-ai-provider.allowInsecureHttp` | `false` | Allow plain HTTP to non-local endpoints; localhost is always allowed |
-| `newlife-ai-provider.experimentalPriceHints` | `false` | Experimental: attach price hints to the model picker (non-public field) |
+| `newlife-ai-provider.pricingCurrency` | `CNY` | Currency of built-in prices (`CNY` / `USD`); the model picker cost table always shows USD per million tokens |
+| `newlife-ai-provider.usdToCnyRate` | `7.2` | USD→CNY rate used to convert CNY prices into the picker's USD/1M numbers |
 | `newlife-ai-provider.deepseekWebSearch` | `false` | DeepSeek web search (only `deepseek-flash`, server-side) |
 | `newlife-ai-provider.deepseekWebFetch` | `false` | DeepSeek web fetch (only `deepseek-flash`, reads cited pages) |
 
@@ -210,6 +211,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 - **DeepSeek busy/off-peak pricing**: Beijing-time weekdays (Mon–Fri, excluding Chinese public holidays) 09:00–12:00 and 14:00–18:00 are peak; all other times, including weekends/holidays, are off-peak at half price. The extension picks the price at each request's start time on new records; historical price snapshots are not recalculated.
 - Missing cache detail is estimated at the miss price and marked `estimated`; missing price or usage shows *unknown*, never 0.
 - Currencies are summarized separately; no automatic FX.
+- **Model picker price hints**: models are declared as BYOK, so VS Code shows them as your own-key models (no Copilot plan credits). The picker cost table uses USD per million tokens converted with `usdToCnyRate`; the badge shows the cost tier (low / medium / high / very high). These are display-only fields; ledger pricing above stays in the original currency.
 
 ## Known limitations
 
@@ -218,7 +220,7 @@ Daily and monthly budgets, each with a currency. Warnings fire at 80% and 100% a
 - **Remote / browser build**: unverified, not promised.
 - **Multi-window**: each window writes its own JSONL file, de-duplicated by request id on read; clearing a month may remove records other windows are writing.
 - **Proxy**: uses Node's built-in `fetch`; proxy behavior follows the host.
-- **Non-public fields**: price hints and similar are off by default and may break after VS Code upgrades without affecting basic chat.
+- **Non-public fields**: model-picker hints (reasoning effort navigation and price `pricing` / `priceCategory` / `category`) are optional; unrecognized ones are ignored and never affect chat. The `isBYOK` and `configuration` declarations follow VS Code's documented provider contract.
 - **Formal Copilot sessions (agent-host)**: models reach the picker via VS Code's BYOK bridge, which reads the resolved model cache; the extension warms all providers on startup. Reload the window once after install/upgrade.
 - **Multiple protocols**: Responses / Anthropic / Gemini are enabled per provider or by automatic fallback; DeepSeek web tools, `stream_options` and reasoning effort only apply to the Chat protocol. Re-check model limits after switching protocols.
 

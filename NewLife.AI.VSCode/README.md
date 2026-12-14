@@ -192,7 +192,8 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 | `newlife-ai-provider.logLevel` | `info` | `off`/`error`/`warn`/`info`/`debug`；`debug` 会记录请求快照，可能含提示词 |
 | `newlife-ai-provider.language` | `auto` | `auto` 跟随 VS Code 显示语言，也可固定 `zh-cn` / `en` |
 | `newlife-ai-provider.allowInsecureHttp` | `false` | 是否允许非本机的明文 HTTP 端点；本机地址始终允许 |
-| `newlife-ai-provider.experimentalPriceHints` | `false` | 实验性：向模型选择器附带价格提示（非公开字段） |
+| `newlife-ai-provider.pricingCurrency` | `CNY` | 内置价格的计价币种（`CNY` / `USD`）；模型选择器成本表统一按美元/百万 token 展示 |
+| `newlife-ai-provider.usdToCnyRate` | `7.2` | 美元兑人民币汇率，用于把人民币单价换算成选择器里的美元/百万 token |
 | `newlife-ai-provider.deepseekWebSearch` | `false` | DeepSeek 联网搜索（仅 `deepseek-flash`，服务端执行，按官方规则计费） |
 | `newlife-ai-provider.deepseekWebFetch` | `false` | DeepSeek 网页抓取（仅 `deepseek-flash`，读取引用页面正文） |
 
@@ -213,6 +214,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 - 缓存明细缺失时默认按未命中价估算并标注 `estimated`；价格或用量缺失时显示未知，不伪装成 0。
 - 不同币种分开汇总；不做自动汇率折算。
 - 价格可通过“参数与价格覆盖”或 `globalStorage/state.json` 的 `pricingOverrides` 修正。
+- **模型选择器价格提示**：模型按 BYOK（自带 Key）声明，不再被当作 Copilot 套餐模型，也不会显示套餐额度；成本表按美元/百万 token 展示（人民币价格按 `usdToCnyRate` 换算），徽标显示成本档（低 / 中 / 高 / 很高）。这些都是展示用字段，账本计价仍按原币种。
 
 ## 已知限制
 
@@ -221,7 +223,7 @@ DeepSeek Flash（`deepseek-flash`）提供两个**服务端**工具，由 DeepSe
 - **远程 / 浏览器版**：未验证，不承诺可用。
 - **多窗口**：每个窗口写独立的 JSONL 文件，读取时按请求 id 去重；清空某月时其它窗口正在写入的记录可能一并被清理。
 - **代理**：使用 Node 内置 `fetch`，不额外打包代理库；是否走代理取决于宿主网络能力。
-- **非公开字段**：价格提示等能力默认关闭；VS Code 升级后可能失效，失效不影响基础对话。
+- **非公开字段**：模型选择器的推理档位按钮与价格提示（`pricing` / `priceCategory` / `category`）都是可选字段，宿主不认识就忽略，不影响对话；`isBYOK` 与 `configuration` 声明遵循 VS Code 公开的提供方约定。
 - **正式 Copilot 会话（agent-host）**：模型经 VS Code 的 BYOK 桥进入选择器，桥只读取已解析的模型缓存；扩展启动时会预热全部服务商（含原 DeepSeek 扩展），首次安装或升级后请重载一次窗口。
 - **多协议**：Responses / Anthropic / Gemini 三套协议按服务商配置或自动回落启用；DeepSeek 联网工具、`stream_options` 与思考档位只对 Chat 协议生效。切换协议后需要重新确认模型参数（上下文与输出上限）。
 
