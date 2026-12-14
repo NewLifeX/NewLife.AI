@@ -301,7 +301,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<Develo
       }
       if (
         event.affectsConfiguration('newlife-ai-provider.allowInsecureHttp') ||
-        event.affectsConfiguration('newlife-ai-provider.experimentalPriceHints')
+        event.affectsConfiguration('newlife-ai-provider.pricingCurrency') ||
+        event.affectsConfiguration('newlife-ai-provider.usdToCnyRate')
       ) {
         registry.fireAllChange();
       }
