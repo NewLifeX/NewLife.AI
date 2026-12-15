@@ -73,6 +73,156 @@ public class SqlGuardTests
     }
 
     [Fact]
+    [DisplayName("switch按单一参数值选出整条SQL")]
+    public void ResolveBranches_SwitchWholeSql()
+    {
+        var sql = "${#switch @level}${#case 'city'}select city as name, sum(amount) as amount from orders group by city${#case 'province'}select province as name, sum(amount) as amount from orders group by province${#default}select order_no, city, amount from orders${/switch}";
+
+        Assert.Equal("select city as name, sum(amount) as amount from orders group by city", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "city" }));
+        Assert.Equal("select province as name, sum(amount) as amount from orders group by province", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "province" }));
+        Assert.Equal("select order_no, city, amount from orders", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "detail" }));
+    }
+
+    [Fact]
+    [DisplayName("if按条件选出整条SQL")]
+    public void ResolveBranches_IfWholeSql()
+    {
+        var sql = "${#if @level == 'city'}select city as name from orders${#else if @level == 'province'}select province as name from orders${#else}select order_no from orders${/if}";
+
+        Assert.Equal("select city as name from orders", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "city" }));
+        Assert.Equal("select province as name from orders", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "province" }));
+        Assert.Equal("select order_no from orders", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "detail" }));
+    }
+
+    [Fact]
+    [DisplayName("if支持in与not in集合判断")]
+    public void ResolveBranches_InAndNotIn()
+    {
+        var sql = "${#if @level in ('city','town')}select 'city' as kind${#else if @level not in 'city,town'}select 'other' as kind${/if}";
+        Assert.Contains("city", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "town" }));
+        Assert.Contains("other", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "province" }));
+        Assert.Contains("other", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "city2" }));
+    }
+
+    [Fact]
+    [DisplayName("if支持服务端变量真值与取反")]
+    public void ResolveBranches_AdminAndNegation()
+    {
+        var sql = "${#if isAdmin}select 'admin' as role${#else}select 'user' as role${/if}";
+        Assert.Contains("admin", SqlGuard.ResolveBranches(sql, null, new Dictionary<String, Object?> { ["isAdmin"] = true }));
+        Assert.Contains("user", SqlGuard.ResolveBranches(sql, null, new Dictionary<String, Object?> { ["isAdmin"] = false }));
+
+        var neg = "${#if !isAdmin}select 'limited' as role${/if}";
+        Assert.Contains("limited", SqlGuard.ResolveBranches(neg, null, new Dictionary<String, Object?> { ["isAdmin"] = false }));
+        Assert.Equal("", SqlGuard.ResolveBranches(neg, null, new Dictionary<String, Object?> { ["isAdmin"] = true }));
+    }
+
+    [Fact]
+    [DisplayName("switch支持多值与变量作为case值")]
+    public void ResolveBranches_SwitchMultiAndVariableCase()
+    {
+        var sql = "${#switch @level}${#case 'city','town'}select 'city' as kind${#case @alias}select 'alias' as kind${#default}select 'other' as kind${/switch}";
+        Assert.Contains("city", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "town" }));
+        Assert.Contains("alias", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "province", ["alias"] = "province" }));
+        Assert.Contains("other", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "x", ["alias"] = "y" }));
+    }
+
+    [Fact]
+    [DisplayName("嵌套分支与局部语句分支不被支持")]
+    public void ValidateBranches_RejectsNestedAndInline()
+    {
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("select ${#if @level == 'city'}city${/if} from t"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#if a}${#if b}select 1${/if}${/if}"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#if a}select 1${/if}${#if b}select 2${/if}"));
+    }
+
+    [Fact]
+    [DisplayName("分支指令不成对时报错")]
+    public void ValidateBranches_RejectsUnbalanced()
+    {
+        SqlGuard.ValidateBranches("${#if @level == 'city'}select 1${/if}");
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#if @level == 'city'}select 1"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("select 1${/if}"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#switch @level}select 1"));
+    }
+
+    [Fact]
+    [DisplayName("剥离分支指令保留全部分支SQL，供生成参数Schema")]
+    public void StripBranches_KeepsAllBranchBodies()
+    {
+        var sql = "${#if @level == 'city'}select city, @cityFilter from t${#else}select province, @provinceFilter from t${/if}";
+
+        var stripped = SqlGuard.StripBranches(sql);
+
+        Assert.Contains("@cityFilter", stripped);
+        Assert.Contains("@provinceFilter", stripped);
+        Assert.DoesNotContain("${#if", stripped);
+        Assert.DoesNotContain("${/if}", stripped);
+    }
+
+    [Fact]
+    [DisplayName("FindAllBranchVariables覆盖if与switch指令")]
+    public void FindAllBranchVariables_CoversBothKinds()
+    {
+        var sql = "${#if @flag}select 1${#else if @deptId == 1}select 2${/if}";
+        var names = SqlGuard.FindAllBranchVariables(sql);
+        Assert.Contains("flag", names);
+        Assert.Contains("deptId", names);
+
+        var sw = "${#switch @level}${#case 'city'}select 1${/switch}";
+        Assert.Contains("level", SqlGuard.FindAllBranchVariables(sw));
+    }
+
+    [Fact]
+    [DisplayName("整条SQL分支最后展开后仍通过只读校验")]
+    public void WholeSqlBranch_IsReadOnly()
+    {
+        var sql = "${#switch @level}${#case 'city'}select city, sum(amount) as amount from orders group by city${#default}select order_no from orders${/switch}";
+        var city = SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?> { ["level"] = "city" });
+        Assert.True(SqlGuard.IsReadOnlyQuery(city));
+
+        var bad = "${#if @level == 'x'}delete from orders${/if}";
+        var expanded = SqlGuard.ResolveBranches(bad, new Dictionary<String, Object?> { ["level"] = "x" });
+        Assert.False(SqlGuard.IsReadOnlyQuery(expanded));
+    }
+
+    [Fact]
+    [DisplayName("分支条件变量缺失时与空串不相等")]
+    public void ResolveBranches_MissingVariableNotEqualToEmpty()
+    {
+        var sql = "${#if @level == ''}select 'empty' as v${#else if @level == 'city'}select 'city' as v${#else}select 'other' as v${/if}";
+        Assert.Contains("other", SqlGuard.ResolveBranches(sql, new Dictionary<String, Object?>()));
+
+        // switch 值是特殊标记字符串时不影响默认分支判断
+        var sw = "${#switch @level}${#case '__default__'}select 'literal' as v${#default}select 'default' as v${/switch}";
+        Assert.Contains("literal", SqlGuard.ResolveBranches(sw, new Dictionary<String, Object?> { ["level"] = "__default__" }));
+        Assert.Contains("default", SqlGuard.ResolveBranches(sw, new Dictionary<String, Object?> { ["level"] = "x" }));
+    }
+
+    [Fact]
+    [DisplayName("if缺少条件或switch缺少变量时校验报错")]
+    public void ValidateBranches_RequiresCondition()
+    {
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#if}select 1${/if}"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#switch}select 1${/switch}"));
+        Assert.Throws<InvalidOperationException>(() => SqlGuard.ValidateBranches("${#if @a}select 1${#else if}select 2${/if}"));
+    }
+
+    [Fact]
+    [DisplayName("FindBranchVariables包含条件与case中的变量")]
+    public void FindBranchVariables_CoversElseIfAndCase()
+    {
+        var sql = "${#if @level == 'city'}select 1${#else if @flag}select 2${/if}";
+        var names = SqlGuard.FindBranchVariables(sql);
+        Assert.Contains("level", names);
+        Assert.Contains("flag", names);
+
+        var sw = "${#switch @level}${#case @alias}select 1${/switch}";
+        Assert.Contains("level", SqlGuard.FindBranchVariables(sw));
+        Assert.Contains("alias", SqlGuard.FindBranchVariables(sw));
+    }
+
+    [Fact]
     [DisplayName("空语句被拒绝")]
     public void RejectEmpty()
     {
