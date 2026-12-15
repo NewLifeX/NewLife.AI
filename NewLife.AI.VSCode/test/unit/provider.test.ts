@@ -121,7 +121,8 @@ async function setup(
   captured?: { begin?: { sdk?: string; thinkLevel?: string } },
   respond?: Responder,
   testProtocol: 'chat' | 'responses' | 'anthropic' | 'gemini' = 'chat',
-  modelId?: string
+  modelId?: string,
+  pricing = { catalogCurrency: 'CNY', usdToCny: 7.2 }
 ) {
   const baseUrl = await startServer(respond);
   const activeModel = (modelId ? { ...model, id: modelId } : model) as typeof resolved;
@@ -156,7 +157,7 @@ async function setup(
       dataPart: true,
       chatParticipant: false,
       languageModelProvider: true,
-    });
+    }, pricing);
   const resolve = async () => {
     const provider = createProvider();
     const info = (await provider.provideLanguageModelChatInformation({ silent: true } as never, token as never))[0];
@@ -169,6 +170,42 @@ async function setup(
 const userMessage = { role: 1, content: [new LanguageModelTextPart('ping')] };
 
 describe('DeepSeek 推理档位映射', () => {
+  it('模型信息声明 BYOK 与成本档，推理档位进入模型卡片', async () => {
+    const { info } = await setup();
+    const extended = info as unknown as {
+      isBYOK?: boolean;
+      priceCategory?: string;
+      category?: string;
+      pricing?: string;
+      inputCost?: number;
+      infoText?: unknown;
+      configurationSchema?: { properties: { reasoningEffort?: { group?: string; enum?: string[] } } };
+    };
+    expect(extended.isBYOK).toBe(true);
+    expect(extended.priceCategory).toBe('medium');
+    expect(extended.infoText).toEqual(expect.objectContaining({ 'newlife-ai': expect.any(String) }));
+    if (extended.category !== undefined) expect(['lightweight', 'versatile', 'powerful']).toContain(extended.category);    expect(extended.configurationSchema?.properties.reasoningEffort?.group).toBe('navigation');
+    expect(extended.configurationSchema?.properties.reasoningEffort?.enum).toEqual(['none', 'low', 'high', 'max']);
+  });
+
+  it("有价格时按汇率换算成本表并给出价格文案", async () => {
+    const priced = {
+      ...resolved,
+      pricing: { currency: "CNY", perTokens: 1_000_000, cacheHitInput: 0.5, cacheMissInput: 2, output: 8 },
+    };
+    const { info } = await setup(priced as typeof resolved, undefined, undefined, "chat", undefined, {
+      catalogCurrency: "CNY",
+      usdToCny: 7.2,
+    });
+    const extended = info as unknown as { pricing?: string; inputCost?: number; outputCost?: number; priceCategory?: string; category?: string };
+    expect(extended.pricing).toBe("¥2/1M");
+    expect(extended.inputCost).toBeCloseTo(2 / 7.2, 4);
+    expect(extended.outputCost).toBeCloseTo(8 / 7.2, 4);
+    // 每百万输入 2 元（约 0.28 美元）、输出 8 元（约 1.1 美元）→ 平均约 0.69 美元，低档成本
+    expect(extended.priceCategory).toBe('low');
+    expect(extended.category).toBe('versatile');
+  });
+
   it('无工具时按 modelConfiguration 开启思考并传 reasoning_effort', async () => {
     const { provider, info } = await setup();
     expect((info as unknown as { configurationSchema: unknown }).configurationSchema).toBeDefined();

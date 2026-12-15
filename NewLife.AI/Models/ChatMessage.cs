@@ -119,7 +119,8 @@ public class ChatMessage : IExtend
             if (item is not IDictionary<String, Object> dic) continue;
 
             var type = dic.TryGetValue("type", out var t) ? t + "" : null;
-            if (type == "text")
+            // input_text/output_text 为 OpenAI Responses 及 Codex 系客户端的文本片段，语义与 text 一致
+            if (type == "text" || type == "input_text" || type == "output_text")
             {
                 var text = dic.TryGetValue("text", out var v) ? v + "" : "";
                 result.Add(new TextContent(text));
@@ -134,6 +135,12 @@ public class ChatMessage : IExtend
                         img.Detail = d + "";
                     result.Add(img);
                 }
+            }
+            else if (type == "input_image")
+            {
+                // OpenAI Responses 的图片片段：image_url 直接为字符串
+                var url = dic.TryGetValue("image_url", out var u) ? u + "" : null;
+                if (!url.IsNullOrEmpty()) result.Add(new ImageContent { Uri = url });
             }
         }
 

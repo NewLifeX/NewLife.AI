@@ -22,6 +22,8 @@ export interface ModelPricing {
   perTokens: number;
   /** 缓存命中输入单价 */
   cacheHitInput?: number;
+  /** 缓存写入单价（Anthropic 等按写入计费的服务商） */
+  cacheWriteInput?: number;
   /** 缓存未命中输入单价 */
   cacheMissInput?: number;
   /** 输出单价 */

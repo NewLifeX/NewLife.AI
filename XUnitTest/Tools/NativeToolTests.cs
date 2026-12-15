@@ -921,6 +921,20 @@ public class NativeToolTests
         Assert.Contains("Mozilla", ua);
     }
 
+    [Fact]
+    [DisplayName("OrderByIpv4 IPv4 地址排在 IPv6 之前且同族保序")]
+    public void OrderByIpv4_PutsIpv4First()
+    {
+        var v6a = System.Net.IPAddress.Parse("2600:1400::1");
+        var v4a = System.Net.IPAddress.Parse("184.24.154.168");
+        var v6b = System.Net.IPAddress.Parse("2600:1400::2");
+        var v4b = System.Net.IPAddress.Parse("184.24.154.181");
+
+        var sorted = ToolHelper.OrderByIpv4([v6a, v4a, v6b, v4b]);
+
+        Assert.Equal(new[] { v4a, v4b, v6a, v6b }, sorted);
+    }
+
     // ── ToolError 结构化错误返回测试 ──────────────────────────────────────────
 
     [Fact]
@@ -1432,6 +1446,102 @@ public class NativeToolTests
         }
 
         // 工具被真实执行（进入第 2 轮产出最终文本），stop 未把工具回合误判为普通文本回合
+        Assert.Contains("计算结果是 30", texts);
+    }
+
+    /// <summary>流式返回工具调用后再返回最终文本的假客户端；第 1 轮只有 stop 作为 finish_reason（模拟从不发送 tool_calls 的网关）</summary>
+    private sealed class StreamToolCallsStopOnlyClient : IChatClient
+    {
+        private readonly String _toolName;
+        private readonly String _toolArgs;
+        private readonly String _finalReply;
+        private Int32 _callCount;
+
+        public StreamToolCallsStopOnlyClient(String toolName, String toolArgs, String finalReply)
+        {
+            _toolName = toolName;
+            _toolArgs = toolArgs;
+            _finalReply = finalReply;
+        }
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken ct = default)
+            => throw new NotImplementedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            _callCount++;
+            if (_callCount == 1)
+            {
+                // 第 1 轮：工具调用增量不含 finish_reason，整轮唯一 finish_reason 为 stop
+                yield return new ChatResponse
+                {
+                    Messages =
+                    [
+                        new ChatChoice
+                        {
+                            Delta = new ChatMessage
+                            {
+                                Role = "assistant",
+                                Content = "我来计算一下。",
+                                ToolCalls =
+                                [
+                                    new ToolCall
+                                    {
+                                        Id = "call_001",
+                                        Type = "function",
+                                        Function = new FunctionCall { Name = _toolName, Arguments = _toolArgs }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                };
+                yield return new ChatResponse
+                {
+                    Messages = [new ChatChoice { FinishReason = FinishReason.Stop, Delta = new ChatMessage() }]
+                };
+            }
+            else
+            {
+                // 第 2 轮（工具已执行）：最终文本
+                yield return new ChatResponse
+                {
+                    Messages =
+                    [
+                        new ChatChoice
+                        {
+                            FinishReason = FinishReason.Stop,
+                            Delta = new ChatMessage { Role = "assistant", Content = _finalReply }
+                        }
+                    ]
+                };
+            }
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    [Fact]
+    [DisplayName("ToolChatClient 防御：整个工具回合只补发 stop 时仍执行工具")]
+    public async Task ToolChatClient_ToolCallsWithStopOnly_KeepsToolRound()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new MathToolService());
+
+        // 模拟从不发送 tool_calls finish_reason、只补发 stop 的网关：
+        // 若按 finish_reason 判定回合性质，"我来计算一下。" 会被当成最终答案提前结束，工具永不执行
+        var innerClient = new StreamToolCallsStopOnlyClient("add_numbers", "{\"a\":10,\"b\":20}", "计算结果是 30");
+        var nativeClient = new ToolChatClient(innerClient, (IToolProvider)registry);
+
+        var request = ChatRequest.Create([new ChatMessage { Role = "user", Content = "10 + 20 等于多少？" }], stream: true);
+        List<String> texts = [];
+        await foreach (var chunk in nativeClient.GetStreamingResponseAsync(request, default))
+        {
+            var content = chunk.Messages?.FirstOrDefault()?.Delta?.Content as String;
+            if (!content.IsNullOrEmpty()) texts.Add(content);
+        }
+
         Assert.Contains("计算结果是 30", texts);
     }
 

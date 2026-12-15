@@ -436,6 +436,24 @@ public class ChatCompletionRequest : IChatRequest
         if (contents.Count == 1 && contents[0] is TextContent singleText && singleText.CacheControl.IsNullOrEmpty())
             return singleText.Text;
 
+        // 多段纯文本同样折叠为字符串。部分服务端（如华为 MindIE）无法解析数组形态的 content，
+        // 会把整段消息判定为 0 token 并报 “Messages token length must be in (0, ...], but got 0”
+        var textOnly = true;
+        foreach (var item in contents)
+        {
+            if (item is not TextContent text || !text.CacheControl.IsNullOrEmpty())
+            {
+                textOnly = false;
+                break;
+            }
+        }
+        if (textOnly)
+        {
+            var texts = new String[contents.Count];
+            for (var i = 0; i < contents.Count; i++) texts[i] = ((TextContent)contents[i]).Text ?? "";
+            return String.Join("\n", texts);
+        }
+
         var parts = new List<Object>(contents.Count);
         foreach (var item in contents)
         {

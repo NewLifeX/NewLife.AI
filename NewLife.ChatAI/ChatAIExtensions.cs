@@ -58,6 +58,7 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatLocationResolver, ChatLocationResolver>();
         services.AddSingleton<SkillService>();
         services.AddSingleton<UsageService>();
+        services.AddSingleton<CaptchaService>();
         services.AddSingleton<ModelService>();
         services.AddSingleton<IChatErrorExplainer>(sp => new ChatErrorExplainService(
             sp.GetRequiredService<ModelService>(),
@@ -248,17 +249,20 @@ public static class ChatAIExtensions
         {
             switch (name)
             {
-                case "pconline": services.AddSingleton<IIpLocationService, IpLocationPconlineService>(); break;
+                case "pconline": services.AddSingleton<IIpLocationService>(_ => new IpLocationPconlineService()); break;
             }
         }
 
+        // 注意：以下服务均通过显式工厂构造，强制使用 ToolHelper 的共享 HttpClient。
+        // 若按类型注册，DI 会把 AddHttpClient 注册的默认 HttpClient 注入可选构造参数，
+        // 绕过 ToolHelper 的 IPv4 优先连接（部分站点首个解析地址不可达时默认栈会一直卡到超时）。
         // 天气
         foreach (var name in SplitProviders(weatherProviders))
         {
             switch (name)
             {
-                case "nmc": services.AddSingleton<IWeatherService, WeatherNmcService>(); break;
-                case "wttr": services.AddSingleton<IWeatherService, WeatherWttrService>(); break;
+                case "nmc": services.AddSingleton<IWeatherService>(_ => new WeatherNmcService()); break;
+                case "wttr": services.AddSingleton<IWeatherService>(_ => new WeatherWttrService()); break;
             }
         }
 
@@ -267,7 +271,7 @@ public static class ChatAIExtensions
         {
             switch (name)
             {
-                case "mymemory": services.AddSingleton<ITranslateService, TranslateMyMemoryService>(); break;
+                case "mymemory": services.AddSingleton<ITranslateService>(_ => new TranslateMyMemoryService()); break;
             }
         }
 
@@ -277,10 +281,10 @@ public static class ChatAIExtensions
             switch (name)
             {
                 case "bing": services.AddSingleton<ISearchService>(sp => new SearchBingService(searchKey)); break;
-                case "bing_rss": services.AddSingleton<ISearchService, SearchBingRssService>(); break;
+                case "bing_rss": services.AddSingleton<ISearchService>(_ => new SearchBingRssService()); break;
                 case "serper": services.AddSingleton<ISearchService>(sp => new SearchSerperService(searchKey)); break;
-                case "duckduckgo": services.AddSingleton<ISearchService, SearchDuckDuckGoService>(); break;
-                case "sogou": services.AddSingleton<ISearchService, SearchSogouService>(); break;
+                case "duckduckgo": services.AddSingleton<ISearchService>(_ => new SearchDuckDuckGoService()); break;
+                case "sogou": services.AddSingleton<ISearchService>(_ => new SearchSogouService()); break;
             }
         }
 
@@ -289,7 +293,7 @@ public static class ChatAIExtensions
         {
             switch (name)
             {
-                case "direct": services.AddSingleton<IWebFetchService, WebFetchDirectService>(); break;
+                case "direct": services.AddSingleton<IWebFetchService>(_ => new WebFetchDirectService()); break;
             }
         }
     }

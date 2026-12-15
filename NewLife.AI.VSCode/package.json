@@ -44,47 +44,157 @@
     "languageModelChatProviders": [
       {
         "vendor": "newlife-ai-deepseek",
-        "displayName": "DeepSeek 官方"
+        "displayName": "DeepSeek 官方",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-aliyun-bailian",
-        "displayName": "阿里云百炼"
+        "displayName": "阿里云百炼",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-tencent-hunyuan",
-        "displayName": "腾讯混元"
+        "displayName": "腾讯混元",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-volcengine-ark",
-        "displayName": "火山引擎方舟"
+        "displayName": "火山引擎方舟",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-siliconflow",
-        "displayName": "硅基流动"
+        "displayName": "硅基流动",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-moonshot",
-        "displayName": "月之暗面"
+        "displayName": "月之暗面",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-zhipu",
-        "displayName": "智谱"
+        "displayName": "智谱",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-newlife-ai",
-        "displayName": "NewLife AI"
+        "displayName": "NewLife AI",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-custom-1",
-        "displayName": "自定义 1"
+        "displayName": "自定义 1",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-custom-2",
-        "displayName": "自定义 2"
+        "displayName": "自定义 2",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       },
       {
         "vendor": "newlife-ai-custom-3",
-        "displayName": "自定义 3"
+        "displayName": "自定义 3",
+        "managementCommand": "newlife-ai-provider.manageModels",
+        "configuration": {
+          "properties": {
+            "apiKey": {
+              "type": "string",
+              "secret": true,
+              "description": "服务商的 API Key。也可使用命令“NewLife AI: 管理模型服务商”统一配置。"
+            }
+          }
+        }
       }
     ],
     "chatParticipants": [
@@ -193,11 +303,6 @@
           "default": false,
           "description": "允许连接非本机的明文 HTTP 端点。默认只允许 HTTPS，本机 localhost/127.0.0.1 始终允许。"
         },
-        "newlife-ai-provider.experimentalPriceHints": {
-          "type": "boolean",
-          "default": false,
-          "description": "实验性：向模型选择器附带价格提示（使用非公开字段）。VS Code 升级后可能失效，不影响对话。"
-        },
         "newlife-ai-provider.deepseekWebSearch": {
           "type": "boolean",
           "default": false,
@@ -207,6 +312,20 @@
           "type": "boolean",
           "default": false,
           "description": "DeepSeek 网页抓取（仅 deepseek-flash）：模型可读取回答中引用的网页正文。与联网搜索可分别开启。"
+        },
+        "newlife-ai-provider.pricingCurrency": {
+          "type": "string",
+          "enum": [
+            "CNY",
+            "USD"
+          ],
+          "default": "CNY",
+          "description": "模型选择器成本表所用币种：内置价格按该币种读出，再换算成美元/百万 token 展示。"
+        },
+        "newlife-ai-provider.usdToCnyRate": {
+          "type": "number",
+          "default": 7.2,
+          "description": "美元兑人民币汇率，仅用于把人民币单价换算成模型选择器的美元/百万 token；币种选 USD 时不换算。"
         }
       }
     }

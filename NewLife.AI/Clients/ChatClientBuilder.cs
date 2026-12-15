@@ -115,6 +115,21 @@ public sealed class ChatClientBuilder
 /// <summary>ChatClientBuilder 扩展方法。提供常用中间件的快捷注册入口</summary>
 public static class ChatClientBuilderExtensions
 {
+    /// <summary>沿委托链向内查找指定类型的客户端。用于从管道外层读取中间件状态（如工具循环停止原因），
+    /// 避免过滤器/统计层包裹后 <c>client is ToolChatClient</c> 类型判断失效</summary>
+    /// <typeparam name="T">目标客户端类型</typeparam>
+    /// <param name="client">管道最外层客户端</param>
+    /// <returns>找到的客户端实例；不存在返回 null</returns>
+    public static T? FindInner<T>(this IChatClient? client) where T : class
+    {
+        while (client != null)
+        {
+            if (client is T target) return target;
+            client = client is DelegatingChatClient delegating ? delegating.Inner : null;
+        }
+        return null;
+    }
+
     /// <summary>添加过滤器链中间件。按注册顺序在 CompleteAsync 前后执行 IChatFilter 列表</summary>
     /// <param name="builder">构建器</param>
     /// <param name="filters">过滤器列表（顺序执行）</param>

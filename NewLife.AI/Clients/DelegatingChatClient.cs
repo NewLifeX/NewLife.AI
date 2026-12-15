@@ -15,6 +15,9 @@ public abstract class DelegatingChatClient : IChatClient
     /// <summary>内层客户端。所有方法的默认转发目标</summary>
     protected IChatClient InnerClient { get; }
 
+    /// <summary>内层客户端实例。供管道外层沿委托链定位中间件（如 ToolChatClient）</summary>
+    public IChatClient Inner => InnerClient;
+
     /// <summary>是否保留内层客户端。为 true 时 <see cref="Dispose()"/> 不释放 <see cref="InnerClient"/>，适用于只借用调用方客户端的包装器</summary>
     public Boolean LeaveOpen { get; set; }
 

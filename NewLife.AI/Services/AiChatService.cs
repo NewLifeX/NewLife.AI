@@ -199,6 +199,10 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
         ToolChatClient toolClient, IList<ChatMessage> messages, ChatOptions options, FlowState state,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // 内联思考标签拆分：部分本地模型不走 reasoning_content，思考过程以 <think>…</think> 混在正文流里
+        var inlineThink = new ThinkTagSplitter();
+        var segments = new List<ThinkSegment>();
+
         await foreach (var chunk in toolClient.GetStreamingResponseAsync(ChatRequest.Create(messages, options, true), cancellationToken).ConfigureAwait(false))
         {
             // 工具调用事件：由 ToolChatClient 完成工具执行后的聚合事件
@@ -206,6 +210,8 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
             {
                 foreach (var ev in events)
                 {
+                    // 轮次边界：上一轮未闭合的内联思考块到此结束，避免吞掉下一轮正文
+                    if (ev.Type is "done" or "error") inlineThink.Reset();
                     yield return ToToolEvent(ev);
                 }
                 continue;
@@ -228,7 +234,23 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
 
             var text = delta.Content as String;
             if (!String.IsNullOrEmpty(text))
-                yield return ChatStreamEvent.ContentDelta(text);
+            {
+                segments.Clear();
+                inlineThink.Push(text, segments);
+                foreach (var seg in segments)
+                {
+                    if (seg.Thinking) yield return ChatStreamEvent.ThinkingDelta(seg.Text);
+                    else yield return ChatStreamEvent.ContentDelta(seg.Text);
+                }
+            }
+        }
+
+        segments.Clear();
+        inlineThink.Flush(segments);
+        foreach (var seg in segments)
+        {
+            if (seg.Thinking) yield return ChatStreamEvent.ThinkingDelta(seg.Text);
+            else yield return ChatStreamEvent.ContentDelta(seg.Text);
         }
     }
 
@@ -260,7 +282,18 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
 
         var text = response?.Text;
         if (!text.IsNullOrEmpty())
-            yield return ChatStreamEvent.ContentDelta(text);
+        {
+            // 与流式路径一致：正文里的内联思考标签拆分到思考通道
+            var inlineThink = new ThinkTagSplitter();
+            var segments = new List<ThinkSegment>();
+            inlineThink.Push(text, segments);
+            inlineThink.Flush(segments);
+            foreach (var seg in segments)
+            {
+                if (seg.Thinking) yield return ChatStreamEvent.ThinkingDelta(seg.Text);
+                else yield return ChatStreamEvent.ContentDelta(seg.Text);
+            }
+        }
     }
 
     /// <summary>组装对话消息：system + 会话历史（裁剪到上限）+ 当前用户消息</summary>

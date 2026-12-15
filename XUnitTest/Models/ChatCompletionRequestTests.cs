@@ -456,6 +456,20 @@ public class ChatCompletionRequestTests
     }
 
     [Fact]
+    [DisplayName("BuildContent—多段纯文本折叠为字符串")]
+    public void BuildContent_MultiText_ReturnsJoinedString()
+    {
+        var contents = new List<AIContent>
+        {
+            new TextContent("第一段"),
+            new TextContent("第二段"),
+        };
+        var result = ChatCompletionRequest.BuildContent(contents);
+
+        Assert.Equal("第一段\n第二段", Assert.IsType<String>(result));
+    }
+
+    [Fact]
     [DisplayName("BuildBody—跳过空assistant占位消息")]
     public void BuildBody_SkipsEmptyAssistantPlaceholder()
     {

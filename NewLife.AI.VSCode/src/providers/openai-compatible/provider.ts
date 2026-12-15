@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { HttpError, validateBaseUrl } from '../../shared/http';
-import { t } from '../../shared/i18n';
+import { getLanguage, t } from '../../shared/i18n';
 import { LogLevel, type Logger } from '../../shared/logger';
 import { probeFeatures, type FeatureSupport } from '../../shared/featureProbe';
 import type { NormalizedUsage } from '../../shared/types';
@@ -17,6 +17,7 @@ import { effectiveProtocol } from '../endpoints';
 import { buildProtocolRequest, type RequestBuildResult } from '../protocolRequest';
 import { openWithProtocolFallback, type OpenedStream } from '../protocolFallback';
 import type { ProviderRuntime } from '../registry';
+import { buildPricingHints, type PricingOptions } from '../pricing';
 import { ResponsesAccumulator } from '../responses/stream';
 import { AnthropicAccumulator } from '../anthropic/stream';
 import { GeminiAccumulator } from '../gemini/stream';
@@ -43,6 +44,8 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
   private readonly reasoning = new ReasoningStore();
   /** 宿主能力探测结果；缺省视为不支持数据部件 */
   private readonly features: FeatureSupport;
+  /** 价格换算设置；初始化时读一次，配置变更后由宿主重新拉取模型信息 */
+  private readonly pricing: PricingOptions;
 
   /** 模型列表变化事件 */
   readonly onDidChangeLanguageModelChatInformation = this.changeEmitter.event;
@@ -52,9 +55,11 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
     private readonly registry: ProviderRegistry,
     private readonly logger: Logger,
     private readonly recorder: UsageRecorder,
-    features: FeatureSupport = probeFeatures()
+    features: FeatureSupport = probeFeatures(),
+    pricing: PricingOptions = readPricingOptions()
   ) {
     this.features = features;
+    this.pricing = pricing;
   }
 
   /** 通知宿主重新拉取模型列表 */
@@ -234,8 +239,11 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       toolCalling: model.capabilities.toolCalling,
     };
     const tooltip = this.buildTooltip(model);
+    const hints = buildPricingHints(model.pricing, this.pricing);
     // isUserSelectable 尚未进入 VS Code 公开类型；各版本判定为 !== false，这里显式声明避免语义漂移
-    const info: ResolvedModelInformation = {
+    // isBYOK / pricing / priceCategory 等可选字段同样是非公开约定：宿主认识就展示，不认识就忽略，
+    // 但 isBYOK 必须声明，否则新版宿主会把自建 Key 的模型当成 Copilot 套餐模型渲染
+    const info = {
       id: model.id,
       name: model.name,
       family: model.family,
@@ -246,21 +254,23 @@ export class OpenAICompatibleProvider implements vscode.LanguageModelChatProvide
       maxOutputTokens: model.maxOutputTokens,
       capabilities,
       isUserSelectable: true,
+      isBYOK: true,
+      pricing: hints.pricing,
+      inputCost: hints.inputCost,
+      outputCost: hints.outputCost,
+      cacheCost: hints.cacheCost,
+      cacheWriteCost: hints.cacheWriteCost,
+      priceCategory: hints.priceCategory,
+      category: hints.category,
+      infoText: { 'newlife-ai': t('由 NewLife AI Provider 提供，Key 由你自己配置', 'Served by NewLife AI Provider with your own API key') },
       resolved: model,
     } as ResolvedModelInformation;
 
-    if (vscode.workspace.getConfiguration('newlife-ai-provider').get<boolean>('experimentalPriceHints', false)) {
-      // 非公开字段：仅在用户显式开启实验开关时附加，失效不影响对话
-      const extended = info as unknown as Record<string, unknown>;
-      extended.priceCategory = model.pricing ? 'medium' : 'unknown';
-      if (model.pricing) {
-        extended.infoText = `${model.pricing.currency}/${model.pricing.perTokens}`;
-      }
-    }
+    const lang = getLanguage();
     // 非公开字段：宿主据此渲染推理档位（configurationSchema）并在请求时通过 modelConfiguration 回传；
     // defaults 决定当前档位，缺了它宿主不展示档位、请求里也读不到档位与上下文大小
     const nonPublic = info as unknown as Record<string, unknown>;
-    nonPublic.configurationSchema = reasoningConfiguration(model);
+    nonPublic.configurationSchema = reasoningConfiguration(model, lang);
     nonPublic.defaults = { reasoningEffort: defaultReasoningEffort(model) };
     return info;
   }
@@ -581,35 +591,57 @@ function readSessionHints(options: unknown): { sdk?: string; thinkLevel?: string
   return hints;
 }
 
-/** VS Code 非公开的配置描述：在模型配置界面渲染推理档位 */
-function reasoningConfiguration(model: ResolvedModel): unknown {  const efforts = model.reasoningEfforts ?? [];
+/** VS Code 非公开的配置描述：在模型卡片/配置界面渲染推理档位 */
+function reasoningConfiguration(model: ResolvedModel, lang: string): unknown {
+  const efforts = model.reasoningEfforts ?? [];
   const values = ['none', ...efforts];
-  const labels: Record<string, string> = {
-    none: t('关闭', 'Off'),
-    low: t('低', 'Low'),
-    high: t('高', 'High'),
-    max: t('最高', 'Max'),
-  };
-  const descriptions: Record<string, string> = {
-    none: t('不启用思考，响应最快', 'Thinking disabled for the fastest response'),
-    low: t('较少思考，适合简单任务', 'Light reasoning for simple tasks'),
-    high: t('默认思考强度', 'Default reasoning effort'),
-    max: t('最大思考强度，可能更慢更贵', 'Maximum reasoning effort; slower and costlier'),
-  };
-  const fallback = values.includes(model.defaultReasoningEffort ?? 'none') ? model.defaultReasoningEffort ?? 'none' : 'none';
+
   return {
     properties: {
       reasoningEffort: {
         type: 'string',
-        title: t('推理强度', 'Reasoning effort'),
+        title: titleOf(lang),
         enum: values,
-        enumItemLabels: values.map((value) => labels[value] ?? value),
-        enumDescriptions: values.map((value) => descriptions[value] ?? ''),
-        default: fallback,
+        enumItemLabels: values.map((value) => labelOf(value, lang)),
+        enumDescriptions: values.map((value) => descriptionOf(value, lang)),
+        default: defaultReasoningEffort(model),
         group: 'navigation',
       },
     },
   };
+}
+
+/** 同步读取界面语言；auto 跟随已生效的 i18n 状态（启动时按 VS Code 显示语言设置） */
+export function readLanguage(api: typeof vscode = vscode): 'zh-cn' | 'en' {
+  const configured = api.workspace.getConfiguration('newlife-ai-provider').get<string>('language') ?? 'auto';
+  if (configured === 'en' || configured === 'zh-cn') return configured;
+  return getLanguage();
+}
+
+function titleOf(lang: string): string {
+  return lang === 'en' ? 'Reasoning effort' : '推理强度';
+}
+
+function labelOf(value: string, lang: string): string {
+  const zh: Record<string, string> = { none: '关闭', low: '低', high: '高', max: '最高' };
+  const en: Record<string, string> = { none: 'Off', low: 'Low', high: 'High', max: 'Max' };
+  return (lang === 'en' ? en : zh)[value] ?? value;
+}
+
+function descriptionOf(value: string, lang: string): string {
+  const zh: Record<string, string> = {
+    none: '不启用思考，响应最快',
+    low: '较少思考，适合简单任务',
+    high: '默认思考强度',
+    max: '最大思考强度，可能更慢更贵',
+  };
+  const en: Record<string, string> = {
+    none: 'Thinking disabled for the fastest response',
+    low: 'Light reasoning for simple tasks',
+    high: 'Default reasoning effort',
+    max: 'Maximum reasoning effort; slower and costlier',
+  };
+  return (lang === 'en' ? en : zh)[value] ?? '';
 }
 
 /** 当前模型的默认推理档位；必须在条目的 enum 里，否则宿主按第一项处理 */
@@ -617,6 +649,15 @@ function defaultReasoningEffort(model: ResolvedModel): string {
   const values = ['none', ...(model.reasoningEfforts ?? [])];
   const preferred = model.defaultReasoningEffort ?? 'none';
   return values.includes(preferred) ? preferred : 'none';
+}
+
+/** 价格换算设置：内置计价币种、美元兑人民币汇率与界面语言，均在扩展设置里可改 */
+export function readPricingOptions(api: typeof vscode = vscode): PricingOptions {
+  const config = api.workspace.getConfiguration('newlife-ai-provider');
+  const currency = config.get<string>('pricingCurrency') ?? 'CNY';
+  const rate = config.get<number>('usdToCnyRate') ?? 7.2;
+  const language = config.get<string>('language') === 'en' ? 'en' : 'zh-cn';
+  return { catalogCurrency: currency, usdToCny: rate, language };
 }
 
 /** DeepSeek 服务端联网工具的类型名，用于去重 */
