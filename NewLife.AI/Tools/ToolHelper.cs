@@ -97,6 +97,7 @@ public static class ToolHelper
     public static HttpClient CreateDefaultHttpClient(Boolean allowRedirect = true)
     {
         var key = allowRedirect ? "Redirect" : "NoRedirect";
+#if NET5_0_OR_GREATER
         var handler = _handlers.GetOrAdd(key, _ => new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
@@ -104,6 +105,14 @@ public static class ToolHelper
             MaxAutomaticRedirections = 5,
             ConnectCallback = ConnectAsync,
         });
+#else
+        var handler = _handlers.GetOrAdd(key, _ => new HttpClientHandler
+        {
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+            AllowAutoRedirect = allowRedirect,
+            MaxAutomaticRedirections = 5,
+        });
+#endif
         var client = new HttpClient(handler, disposeHandler: false);
         client.Timeout = TimeSpan.FromSeconds(30);
         // 使用拟真浏览器 UA，降低百度/知乎/CSDN 等站点对机器人标识的拦截概率
@@ -120,6 +129,7 @@ public static class ToolHelper
     /// curl 依靠 Happy Eyeballs 回落 IPv4 不受影响，而 .NET 默认会卡在 IPv6 上直到整体超时，
     /// 表现为 bing/duckduckgo 等搜索源"全部失败"。
     /// </remarks>
+#if NET5_0_OR_GREATER
     private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
     {
         var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false);
@@ -146,6 +156,7 @@ public static class ToolHelper
 
         throw last ?? new SocketException((Int32)SocketError.HostUnreachable);
     }
+#endif
 
     /// <summary>IPv4 地址排在 IPv6 之前，同族内保持原有顺序</summary>
     /// <param name="addresses">DNS 解析地址</param>
