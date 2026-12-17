@@ -95,6 +95,7 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
         // reasoner 始终推理且限制较多，保守起见不启用内联标题，继续走轻量模型
         var code = model.GetEffectiveModelCode();
         if (code.Contains("reasoner", StringComparison.OrdinalIgnoreCase)) return false;
+        if (code.Contains("deepseek", StringComparison.OrdinalIgnoreCase) && !code.Contains("flash", StringComparison.OrdinalIgnoreCase)) return false;
 
         var provider = model.ProviderInfo;
         if (provider == null || !provider.Enable) return false;

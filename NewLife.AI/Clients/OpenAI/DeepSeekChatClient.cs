@@ -79,8 +79,10 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
             dic.Remove("parallel_tool_calls");
         }
 
-        // 会话标题：上层仅在本会话首轮请求设置 EnableTitle；标题随回答顺带生成，不额外计费
-        if (request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
+        // 该端点只有 Flash 接受随回答顺带生成标题；禁用后上层仍会走独立标题请求。
+        if (model.Contains("deepseek", StringComparison.OrdinalIgnoreCase) &&
+            model.Contains("flash", StringComparison.OrdinalIgnoreCase) &&
+            request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
             dic["title"] = new Dictionary<String, Object> { ["enabled"] = true };
 
         // 服务端联网工具：仅 deepseek-flash 支持，声明后由模型自行决定搜索或阅读链接

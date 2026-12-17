@@ -18,12 +18,16 @@ namespace XUnitTest.Clients;
 [DisplayName("DeepSeekChatClient 会话标题请求")]
 public class DeepSeekChatClientTitleTests
 {
-    [Fact]
+    [Theory]
+    [InlineData("deepseek-flash")]
+    [InlineData("DEEPSEEK-V4.1-FLASH")]
+    [InlineData("DeepSeek-v4-Flash")]
     [DisplayName("EnableTitle=true 时输出 title.enabled")]
-    public void BuildRequest_EnableTitle_WritesTitleObject()
+    public void BuildRequest_EnableTitle_WritesTitleObject(String model)
     {
-        using var client = new DeepSeekChatClient(new AiClientOptions { ApiKey = "test", Model = "deepseek-flash" });
+        using var client = new DeepSeekChatClient(new AiClientOptions { ApiKey = "test" });
         var request = CreateRequest();
+        request.Model = model;
         request[ChatOptions.EnableTitleKey] = true;
 
         var body = InvokeBuildRequest(client, request);
@@ -31,6 +35,20 @@ public class DeepSeekChatClientTitleTests
         Assert.True(body.TryGetValue("title", out var value));
         var title = Assert.IsAssignableFrom<IDictionary<String, Object>>(value);
         Assert.Equal(true, title["enabled"]);
+    }
+
+    [Fact]
+    [DisplayName("Pro 模型不发送当前端点不支持的内联标题参数")]
+    public void BuildRequest_Pro_OmitsTitle()
+    {
+        using var client = new DeepSeekChatClient(new AiClientOptions { ApiKey = "test", Model = "deepseek-v4-pro" });
+        var request = CreateRequest();
+        request.Model = "deepseek-v4-pro";
+        request[ChatOptions.EnableTitleKey] = true;
+
+        var body = InvokeBuildRequest(client, request);
+
+        Assert.False(body.ContainsKey("title"));
     }
 
     [Fact]
