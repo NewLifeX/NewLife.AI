@@ -57,6 +57,39 @@ public class AttachmentContentBuilderTests
     }
     #endregion
 
+    #region 视觉图片格式
+    [Fact]
+    [DisplayName("视觉图片—按实际字节识别 PNG")]
+    public void VisionImage_SniffPng()
+    {
+        // IHDR：宽高为 1，仅提供签名和尺寸，不解码像素。
+        Byte[] data = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+        Assert.True(AttachmentContentBuilder.IsVisionImage("application/octet-stream", data, out var media, out var bytes));
+        Assert.Equal("image/png", media);
+        Assert.Same(data, bytes);
+    }
+
+    [Fact]
+    [DisplayName("视觉图片—PNG 签名但缺少有效尺寸不发送给模型")]
+    public void VisionImage_IncompletePng_Rejected()
+    {
+        Byte[] data = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0];
+        Assert.False(AttachmentContentBuilder.IsVisionImage("image/png", data, out _, out var bytes));
+        Assert.Null(bytes);
+    }
+
+    [Theory]
+    [InlineData("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")]
+    [InlineData("image/gif", "GIF89a000000000000")]
+    [InlineData("image/png", "<p>document not an image</p>")]
+    [DisplayName("视觉图片—SVG、损坏的图片及不全的 GIF 不发送给视觉模型")]
+    public void VisionImage_Unsupported_Rejected(String media, String text)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        Assert.False(AttachmentContentBuilder.IsVisionImage(media, bytes, out _, out _));
+    }
+    #endregion
+
     #region 消息组装
     [Fact]
     [DisplayName("组装消息—纯文本无附件退化为文本消息")]

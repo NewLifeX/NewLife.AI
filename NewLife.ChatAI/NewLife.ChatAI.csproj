@@ -81,6 +81,7 @@
     <PackageReference Include="NewLife.Holiday" Version="1.6.2026.1201" />
     <PackageReference Include="NewLife.MySql" Version="1.7.2026.1201" />
     <PackageReference Include="NewLife.Office" Version="1.6.2026.1201" />
+    <PackageReference Include="NewLife.Imaging" Version="1.0.2026.1215-beta0135" />
     <PackageReference Include="NewLife.XCode" Version="12.4.2026.1201" />
   </ItemGroup>
 
