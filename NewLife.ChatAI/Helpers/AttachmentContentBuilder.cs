@@ -182,10 +182,11 @@ public static class AttachmentContentBuilder
         // 上传器/浏览器给出的 MIME 不可靠，以实际字节签名选择模型的图片编码。
         if (data.AsSpan().StartsWith((ReadOnlySpan<Byte>)[137, 80, 78, 71, 13, 10, 26, 10]))
         {
-            if (data.Length < 33 || !data.AsSpan(12, 4).SequenceEqual("IHDR"u8) || data[8] != 13 || data[16] == 0 || data[20] == 0) return false;
+            if (data.Length < 33 || !data.AsSpan(12, 4).SequenceEqual("IHDR"u8)) return false;
+            var chunkLength = (data[8] << 24) | (data[9] << 16) | (data[10] << 8) | data[11];
             var width = (data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19];
             var height = (data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23];
-            if (width <= 0 || height <= 0) return false;
+            if (chunkLength != 13 || width <= 0 || height <= 0) return false;
             mediaType = "image/png";
             visionData = data;
             return true;
