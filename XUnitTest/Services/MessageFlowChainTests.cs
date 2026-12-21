@@ -85,20 +85,19 @@ public class MessageFlowChainTests
     }
 
     [Fact]
-    [DisplayName("关闭可选插件—持久化与用量核心处理器仍被保留")]
-    public void MandatoryChain_KeepsBuiltInPersistenceAndUsage()
+    [DisplayName("关闭可选插件—持久化核心处理器保留，用量已迁出旧链")]
+    public void MandatoryChain_KeepsPersistenceWhileUsageMovedToCompleted()
     {
         var handlers = new IChatHandler[]
         {
             new PersistMessageHandler(new ChatSetting()),
-            new UsageRecordHandler(null),
         };
 
         var chain = ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.Web);
 
-        Assert.Equal(2, chain.Handlers.Count);
+        Assert.Single(chain.Handlers);
         Assert.Contains(chain.Handlers, h => h is PersistMessageHandler);
-        Assert.Contains(chain.Handlers, h => h is UsageRecordHandler);
+        Assert.False(new UsageRecordHandler(null) is IChatHandler);
     }
 
     private sealed class TestFlow(IServiceProvider services, ChatSetting setting) : MessageFlow(null!, null, setting, null, null, services)
