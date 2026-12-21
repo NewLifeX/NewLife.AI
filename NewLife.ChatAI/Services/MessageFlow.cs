@@ -95,7 +95,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     protected IReadOnlyList<ITurnCompletedHandler> CompletedHandlers = services?.GetServices<ITurnCompletedHandler>().ToArray() ?? [];
 
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
-    private readonly ITurnHost _turnHost = new InMemoryTurnHost();
+    private readonly ITurnHost _turnHost = services?.GetService<ITurnHost>() ?? new InMemoryTurnHost();
 
     /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
     private static readonly KeyedAsyncLock _requestGates = new();
@@ -799,6 +799,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="messageId">助手消息编号</param>
     /// <returns>运行记录，不存在或已清理返回 null</returns>
     public virtual TurnRun? GetTurnRun(Int64 messageId) => _turnHost.GetRun(messageId) ?? backgroundService?.GetRun(messageId);
+
+    /// <summary>从指定位置订阅前台轮次事件；供跨请求续看使用，后台任务请走原有后台续看通道</summary>
+    /// <param name="messageId">助手消息编号</param>
+    /// <param name="fromIndex">起始事件位置，从 0 开始</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>事件序列；轮次不存在时为空</returns>
+    public virtual IAsyncEnumerable<ChatStreamEvent> AttachTurnAsync(Int64 messageId, Int32 fromIndex = 0, CancellationToken cancellationToken = default)
+        => _turnHost.AttachAsync(messageId, fromIndex, cancellationToken);
 
     /// <summary>后台生成完成回调。确保消息内容已持久化到数据库，作为 PersistMessageHandler.OnAfter 的兜底</summary>
     /// <param name="task">已完成的后台任务</param>

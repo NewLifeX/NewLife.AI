@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
 using NewLife.AI.Turns;
@@ -89,5 +90,31 @@ public class InMemoryTurnHostTests
         Assert.Same(background.GetRun(5001), run);
         release.TrySetResult(true);
         await Task.Delay(50);
+    }
+
+    [Fact]
+    [DisplayName("MessageFlow.AttachTurnAsync 通过共享宿主回放前台事件并支持从位置订阅")]
+    public async Task MessageFlow_AttachTurnAsync_ReplaysSharedHostEvents()
+    {
+        var host = new InMemoryTurnHost();
+        var services = new ServiceCollection();
+        services.AddSingleton<ITurnHost>(host);
+        using var provider = services.BuildServiceProvider();
+        var flow = new NewLife.ChatAI.Services.MessageFlow(null!, null, new ChatSetting(), null, Logger.Null, provider);
+        var run = host.GetOrCreateRun(6001, 7);
+        run.Append(ChatStreamEvent.ContentDelta("A"));
+        run.Append(ChatStreamEvent.ContentDelta("B"));
+        Assert.True(run.TryComplete());
+
+        var all = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.AttachTurnAsync(6001))
+            all.Add(ev);
+        var tail = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.AttachTurnAsync(6001, 1))
+            tail.Add(ev);
+
+        Assert.Equal("AB", String.Concat(all.ConvertAll(e => e.Content)));
+        Assert.Equal("B", String.Concat(tail.ConvertAll(e => e.Content)));
+        Assert.Same(run, flow.GetTurnRun(6001));
     }
 }
