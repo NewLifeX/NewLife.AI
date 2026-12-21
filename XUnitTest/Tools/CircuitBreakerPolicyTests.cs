@@ -126,4 +126,23 @@ public class CircuitBreakerPolicyTests
         Assert.Equal(0, cb.FailureCount);
         Assert.True(cb.TryAcquire());
     }
+
+    [Fact]
+    [DisplayName("ReleaseProbe 释放半开探测权但不改变失败计数")]
+    public void ReleaseProbe_AllowsAnotherProbe()
+    {
+        var cb = new CircuitBreakerPolicy(2, 1);
+        cb.RecordFailure();
+        cb.RecordFailure();
+        Thread.Sleep(1100);
+
+        Assert.True(cb.TryAcquire());
+        Assert.Equal(CircuitBreakerState.HalfOpen, cb.State);
+
+        cb.ReleaseProbe();
+
+        Assert.True(cb.TryAcquire());
+        Assert.Equal(CircuitBreakerState.HalfOpen, cb.State);
+        Assert.Equal(2, cb.FailureCount);
+    }
 }

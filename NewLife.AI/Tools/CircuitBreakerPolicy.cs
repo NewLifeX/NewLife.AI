@@ -108,6 +108,12 @@ public sealed class CircuitBreakerPolicy
         Interlocked.Exchange(ref _halfOpenSlot, 0);
     }
 
+    /// <summary>释放半开状态占用的探测权，不改变成功/失败计数。用于参数错误、业务异常、取消等不代表服务健康的调用</summary>
+    internal void ReleaseProbe()
+    {
+        Interlocked.Exchange(ref _halfOpenSlot, 0);
+    }
+
     /// <summary>记录一次失败。连续失败达到阈值时转为 Open；HalfOpen 探测失败时重置冷却计时</summary>
     public void RecordFailure()
     {

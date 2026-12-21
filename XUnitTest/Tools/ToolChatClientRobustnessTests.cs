@@ -272,4 +272,115 @@ public class ToolChatClientRobustnessTests
         Assert.Single(inner.Requests);
         Assert.DoesNotContain(inner.Requests[0].Messages, m => String.Equals(m.Role, "tool", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    [DisplayName("错型参数：返回可修正的INVALID_ARGUMENTS且不触发熔断")]
+    public async Task InvalidArguments_ReturnedToModel_WithoutTrippingCircuit()
+    {
+        var provider = new RegistryProvider();
+        var inner = new FakeInnerClient();
+        var first = BuildToolRound(("c1", "sum_numbers"));
+        first.Messages![0].Message!.ToolCalls![0].Function!.Arguments = "{\"numbers\":5}";
+        inner.EnqueueResponse(first);
+        var second = BuildToolRound(("c2", "sum_numbers"));
+        second.Messages![0].Message!.ToolCalls![0].Function!.Arguments = "{\"numbers\":[1,2]}";
+        inner.EnqueueResponse(second);
+        var final = new ChatResponse { Object = "chat.completion" };
+        final.Add("最终回答", null, FinishReason.Stop);
+        inner.EnqueueResponse(final);
+        using var client = new ToolChatClient(inner, provider)
+        {
+            FailureThreshold = 1,
+            CooldownSeconds = 60,
+        };
+
+        var response = await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "test",
+            Messages = [new ChatMessage { Role = "user", Content = "求和" }],
+        });
+
+        Assert.Equal("最终回答", response.Text);
+        Assert.Equal(2, provider.Calls);
+        var run = Assert.IsType<ChatResponse>(response).ToolRun;
+        Assert.NotNull(run);
+        Assert.Equal([true, false], run!.Steps.Select(e => e.IsError).ToArray());
+        var toolText = String.Join("\n", inner.Requests[1].Messages.Where(m => m.Role == "tool").Select(m => m.Content?.ToString() ?? ""));
+        Assert.Contains("INVALID_ARGUMENTS", toolText);
+    }
+
+    [Fact]
+    [DisplayName("工具参数异常不触发熔断：修正后同一工具仍可执行")]
+    public async Task ToolException_DoesNotTripCircuitBreaker()
+    {
+        var provider = new StructuredFailureProvider();
+        var inner = new FakeInnerClient();
+        var first = BuildToolRound(("c1", "guarded_tool"));
+        first.Messages![0].Message!.ToolCalls![0].Function!.Arguments = "{\"attempt\":1}";
+        inner.EnqueueResponse(first);
+        var second = BuildToolRound(("c2", "guarded_tool"));
+        second.Messages![0].Message!.ToolCalls![0].Function!.Arguments = "{\"attempt\":2}";
+        inner.EnqueueResponse(second);
+        var final = new ChatResponse { Object = "chat.completion" };
+        final.Add("最终回答", null, FinishReason.Stop);
+        inner.EnqueueResponse(final);
+        using var client = new ToolChatClient(inner, provider)
+        {
+            FailureThreshold = 1,
+            CooldownSeconds = 60,
+        };
+
+        var response = await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "test",
+            Messages = [new ChatMessage { Role = "user", Content = "重试" }],
+        });
+
+        Assert.Equal("最终回答", response.Text);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    /// <summary>把 ToolRegistry 包成可记录调用次数的工具提供者</summary>
+    private sealed class RegistryProvider : IToolProvider
+    {
+        private readonly ToolRegistry _registry = new();
+
+        public Int32 Calls { get; private set; }
+
+        public RegistryProvider() => _registry.AddTools(new ArrayToolService());
+
+        IList<ChatTool> IToolProvider.GetTools(ISet<String>? filterNames) => ((IToolProvider)_registry).GetTools(filterNames);
+
+        async Task<IToolResult> IToolProvider.CallToolAsync(String toolName, String? arguments, ToolCallContext? context, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return await ((IToolProvider)_registry).CallToolAsync(toolName, arguments, context, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>数组参数测试工具</summary>
+    private sealed class ArrayToolService
+    {
+        [ToolDescription("sum_numbers")]
+        [Description("数组求和")]
+        public String SumNumbers([Description("数值列表")] Int32[] numbers) => numbers.Sum().ToString();
+    }
+
+    /// <summary>始终抛出结构化参数异常的工具提供者</summary>
+    private sealed class StructuredFailureProvider : IToolProvider
+    {
+        public Int32 Calls { get; private set; }
+
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            =>
+            [
+                new ChatTool { Type = "function", Function = new FunctionDefinition { Name = "guarded_tool", Description = "参数校验失败工具" } },
+            ];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            throw new ToolException("参数不合法", "请按参数说明修正");
+        }
+    }
 }

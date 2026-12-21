@@ -393,6 +393,18 @@ public class ToolRegistryExtendedTests
         Assert.Equal("AI,Chat,Tool", result);
     }
 
+    [Fact]
+    [DisplayName("Int32[] 参数—单个数字不是数组_抛参数异常")]
+    public async Task Int32Array_FromScalar_ThrowsToolParameterException()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new ArrayParamToolService());
+
+        var ex = await Assert.ThrowsAsync<ToolParameterException>(() => registry.InvokeAsync("sum_numbers", "{\"numbers\":5}"));
+
+        Assert.Equal("Int32[]", ex.TypeName);
+    }
+
     // ── 工具特性继承（ToolDescriptionAttribute Inherited=true）────────────
 
     /// <summary>抽象工具基类：标注 ToolDescription，验证子类继承注册</summary>
