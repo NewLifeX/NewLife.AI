@@ -246,7 +246,7 @@ public class TitleGenerationHandlerTests
         flow[TitleGenerationHandler.InlineTitlePendingKey] = true;
         flow[TitleGenerationHandler.InlineTitleKey] = "已有标题";
 
-        await handler.OnAfter(flow, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = flow });
 
         Assert.Equal(0, handler.GenerateCount);
     }
@@ -263,7 +263,7 @@ public class TitleGenerationHandlerTests
         };
         flow[TitleGenerationHandler.InlineTitlePendingKey] = true;
 
-        await handler.OnAfter(flow, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = flow });
 
         var title = await handler.Generated.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("fallback", title);

@@ -39,7 +39,7 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
         if (completed.Context is MessageFlowContext flow)
-            return new ValueTask(OnAfter(flow, cancellationToken));
+            return new ValueTask(RunAfterAsync(flow, cancellationToken));
         return ValueTask.CompletedTask;
     }
 
@@ -81,7 +81,7 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
     }
 
     /// <inheritdoc/>
-    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+    protected virtual Task RunAfterAsync(IChatContext context, CancellationToken cancellationToken)
     {
         if (context is not MessageFlowContext flow) return Task.CompletedTask;
         if (context[InlineTitlePendingKey] is not true) return Task.CompletedTask;
