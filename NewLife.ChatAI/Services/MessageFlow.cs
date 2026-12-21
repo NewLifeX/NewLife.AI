@@ -442,8 +442,6 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         msg.OutputTokens = 0;
         msg.TotalTokens = 0;
         msg.ElapsedMs = 0;
-        msg.FeedbackType = NewLife.AI.Models.FeedbackType.None;
-        msg.FeedbackReason = null;
         msg.TraceId = null;
         msg.Update();
     }
