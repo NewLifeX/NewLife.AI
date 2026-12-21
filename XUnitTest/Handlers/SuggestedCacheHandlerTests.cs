@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
 using Xunit;
@@ -109,6 +110,14 @@ public class SuggestedCacheHandlerTests
     {
         await Task.Yield();
         yield return new ChatStreamEvent { Type = "content_delta", Content = "from-llm" };
+    }
+
+    [Fact]
+    [DisplayName("完成处理器—没有上下文时直接返回")]
+    public async Task HandleAsync_WithoutContext_NoOp()
+    {
+        var handler = new SuggestedCacheHandler(new TestChatSetting());
+        await handler.HandleAsync(new TurnCompleted());
     }
 
     private sealed class TestChatSetting : IChatSetting

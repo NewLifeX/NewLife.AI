@@ -1,6 +1,7 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using NewLife.AI.Turns;
 using NewLife;
 using NewLife.Log;
 using NewLife.Serialization;
@@ -16,12 +17,23 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>总开关 <see cref="IChatSetting.EnableSuggestedQuestionCache"/> 关闭时整个处理器直接透传：不读缓存、不回放、不回写。</para>
 /// </remarks>
 [ChatHandlerOrder(10)]
-public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHandlerScope
+public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHandlerScope, ITurnCompletedHandler
 {
     private const String HitKey = "SuggestedHit";
 
     /// <inheritdoc/>
-    public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After | ChatHandlerCapabilities.Interceptor;
+    public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.Interceptor;
+
+    /// <summary>轮次完成副作用：仅在推荐列表中的问题回写本次回复，供下次命中回放缓存</summary>
+    /// <param name="completed">本轮完成信息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns></returns>
+    public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+    {
+        if (completed.Context != null)
+            return new ValueTask(OnAfter(completed.Context, cancellationToken));
+        return ValueTask.CompletedTask;
+    }
 
     /// <inheritdoc/>
     /// <remarks>推荐问题缓存按问题内容跨用户共享，仅适用于 Web 对话；重新生成、编辑重发始终回到模型</remarks>
