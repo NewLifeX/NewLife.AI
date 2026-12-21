@@ -5,6 +5,7 @@ using NewLife.AI.Filters;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
+using NewLife.ChatAI.Handlers;
 using NewLife.Log;
 using NewLife.Serialization;
 
@@ -106,8 +107,8 @@ public class ChatFlowCore(
 
         return new ChatFlowResult
         {
-            Content = context.ContentBuilder.Length > 0 ? context.ContentBuilder.ToString() : null,
-            Thinking = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : null,
+            Content = context.ContentBuilder.Length > 0 ? context.ContentBuilder.ToString() : context.Content,
+            Thinking = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : context.ThinkingContent,
             Usage = context.Usage,
             FinishReason = context.FinishReason,
             ToolCalls = context.ToolCalls,
@@ -245,6 +246,7 @@ public class ChatFlowCore(
         var chain = Chain;
         var ranBefore = new HashSet<IChatHandler>();
 
+        // 非流式和流式共用推荐缓存匹配规则；新消息可跳过模型正常调用
         foreach (var handler in chain.BeforeHandlers)
         {
             var name = handler.GetType().Name.TrimSuffix("Handler");
@@ -268,10 +270,25 @@ public class ChatFlowCore(
 
         FlushSystemSegments(context);
 
-        if (context.FlowControl != ChatFlowControl.Cancel)
+        if (context.FlowControl == ChatFlowControl.SkipRemaining && context["SuggestedHit"] is SuggestedQuestion cached)
+        {
+            // 仅回放已存在的源消息；缺失时恢复模型调用
+            if (DbChatMessage.FindById(cached.MessageId) != null)
+                await ReplaySuggestedCacheAsync(context, cached, cancellationToken).ConfigureAwait(false);
+            else
+            {
+                context.FlowControl = ChatFlowControl.Continue;
+                await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        else if (context.FlowControl != ChatFlowControl.Cancel)
+        {
             await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
+        }
         else
+        {
             context.HasError = true;
+        }
 
         foreach (var handler in chain.AfterHandlers)
         {
@@ -662,6 +679,26 @@ public class ChatFlowCore(
                 yield break;
             }
         }
+    }
+
+    /// <summary>非流式缓存回放。复用与流式相同的缓存文本和工具记录，但不发起模型请求</summary>
+    /// <param name="context">对话上下文</param>
+    /// <param name="cached">命中的推荐问题缓存</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private static async Task ReplaySuggestedCacheAsync(MessageFlowContext context, SuggestedQuestion cached, CancellationToken cancellationToken)
+    {
+        var source = DbChatMessage.FindById(cached.MessageId);
+        if (source == null) return;
+
+        context.Content = source.Content;
+        context.ThinkingContent = source.ThinkingContent;
+        context.ToolCalls.AddRange(SuggestedCacheHandler.ParseToolCalls(source.ToolCalls));
+        context["ServerToolCalls"] = source.ServerToolCalls;
+
+        // 以下保持与流式回放一致：缓存回放不发起模型调用、不消耗用量
+        var citations = SuggestedCacheHandler.ExtractWebCitations(source.ServerToolCalls);
+        if (!citations.IsNullOrEmpty()) context["WebCitations"] = citations;
+        await Task.CompletedTask;
     }
 
     /// <summary>非流式模型调用</summary>

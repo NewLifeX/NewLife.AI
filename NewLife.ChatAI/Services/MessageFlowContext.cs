@@ -52,8 +52,14 @@ public class MessageFlowContext : IChatContext
     /// <see cref="IChatHandler"/> 可在此基础上追加/修改/截断，管道执行时据此发起模型调用</summary>
     public IList<AiChatMessage> ContextMessages { get; set; } = [];
 
+    /// <summary>原始正文文本。缓存回放或非流式路径可直接指定，随后内容增量仍写入 <see cref="ContentBuilder"/></summary>
+    public String? Content { get; set; }
+
     /// <summary>正文内容收集器</summary>
     public StringBuilder ContentBuilder { get; } = new();
+
+    /// <summary>原始思考文本。缓存回放或非流式路径可直接指定，随后推理增量仍写入 <see cref="ThinkingBuilder"/></summary>
+    public String? ThinkingContent { get; set; }
 
     /// <summary>思考内容收集器</summary>
     public StringBuilder ThinkingBuilder { get; } = new();

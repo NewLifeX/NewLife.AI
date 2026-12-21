@@ -84,9 +84,12 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             // 助手消息
             if (context.AssistantMessage is DbChatMessage assistantMsg)
             {
-                // 写入消息内容
-                assistantMsg.Content = context.ContentBuilder.ToString();
-                assistantMsg.ThinkingContent = context.ThinkingBuilder.ToString();
+                // 写入消息内容；收集器为空时回退到缓存回放或非流式原始文本
+                var flowContext = context as MessageFlowContext;
+                var content = context.ContentBuilder.Length > 0 ? context.ContentBuilder.ToString() : flowContext?.Content;
+                var thinking = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : flowContext?.ThinkingContent;
+                assistantMsg.Content = content;
+                assistantMsg.ThinkingContent = thinking;
 
                 // 拒答：流式下发的文本无法撤回，但落库内容必须清空并替换为合规提示，
                 // 否则刷新页面或分享会话时会重新展示被拦截的内容
