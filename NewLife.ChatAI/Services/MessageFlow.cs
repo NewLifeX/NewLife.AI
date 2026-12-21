@@ -88,6 +88,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>回答来源。由 DI 解析，在调用模型前尝试直接给出完整答案</summary>
     protected IReadOnlyList<IAnswerSource> AnswerSources = services?.GetServices<IAnswerSource>().ToArray() ?? [];
 
+    /// <summary>轮次校验器。由 DI 解析，在内容生成后、事后持久化前补充告警或元数据</summary>
+    protected IReadOnlyList<ITurnValidator> Validators = services?.GetServices<ITurnValidator>().ToArray() ?? [];
+
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
     private readonly ITurnRunRegistry _turnRuns = new InMemoryTurnRunRegistry();
 
@@ -116,7 +119,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         outputGuards: OutputGuards,
         turnGates: TurnGates,
         contributors: Contributors,
-        answerSources: AnswerSources)
+        answerSources: AnswerSources,
+        validators: Validators)
     {
         Tracer = tracer,
         ConfigureToolClient = ConfigureToolClient,

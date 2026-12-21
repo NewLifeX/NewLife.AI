@@ -28,6 +28,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="turnGates">轮次门禁；在处理器链和模型调用之前依次检查</param>
 /// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
 /// <param name="answerSources">回答来源；在调用模型前尝试直接给出完整答案</param>
+/// <param name="validators">轮次校验器；在内容生成后、事后持久化前补充告警或元数据</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
@@ -38,7 +39,8 @@ public class ChatFlowCore(
     IEnumerable<IOutputGuard>? outputGuards = null,
     IEnumerable<ITurnGate>? turnGates = null,
     IEnumerable<ITurnContributor>? contributors = null,
-    IEnumerable<IAnswerSource>? answerSources = null)
+    IEnumerable<IAnswerSource>? answerSources = null,
+    IEnumerable<ITurnValidator>? validators = null)
 {
     #region 属性
 
@@ -62,6 +64,9 @@ public class ChatFlowCore(
 
     /// <summary>回答来源。在调用模型前尝试直接给出完整答案</summary>
     public IList<IAnswerSource> AnswerSources { get; } = answerSources?.ToList() ?? [];
+
+    /// <summary>轮次校验器。在内容生成后、事后持久化前补充告警或元数据</summary>
+    public IList<ITurnValidator> Validators { get; } = validators?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -307,6 +312,44 @@ public class ChatFlowCore(
         }
     }
 
+    /// <summary>把本轮结果整理成 TurnOutcome 交给校验器；校验器异常只追加告警，不改变正文或轮次结果。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns></returns>
+    private async Task ValidateOutcomeAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (Validators.Count == 0) return;
+
+        var outcome = new TurnOutcome
+        {
+            MessageId = context.AssistantMessage?.Id ?? 0,
+            ConversationId = context.Conversation?.Id ?? 0,
+            Content = context.ContentBuilder.ToString(),
+            ThinkingContent = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : null,
+            FinishReason = context.FinishReason,
+            Usage = context.Usage,
+            HasError = context.HasError,
+        };
+        foreach (var validator in Validators)
+        {
+            try
+            {
+                await validator.ValidateAsync(outcome, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                outcome.Warnings.Add(L.T("Validator {0} failed: {1}", validator.GetType().Name, ex.Message));
+                Log.Error("Validator [{0}] failed: {1}", validator.GetType().Name, ex.Message);
+            }
+        }
+
+        context[TurnOutcome.ContextKey] = outcome;
+    }
+
     /// <summary>对可见增量依次执行输出守卫；改写直接写回事件内容，拦截或异常返回错误事件。</summary>
     /// <param name="context">消息流上下文</param>
     /// <param name="ev">待下发的增量事件</param>
@@ -491,6 +534,9 @@ public class ChatFlowCore(
             yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "CANCELED", context.CancelMessage ?? "请求已取消");
         }
 
+        if (!context.HasError && !cancellationToken.IsCancellationRequested)
+            await ValidateOutcomeAsync(context, cancellationToken).ConfigureAwait(false);
+
         // 4. OnAfter
         foreach (var handler in chain.AfterHandlers)
         {
@@ -576,6 +622,9 @@ public class ChatFlowCore(
         {
             context.HasError = true;
         }
+
+        if (!context.HasError && !cancellationToken.IsCancellationRequested)
+            await ValidateOutcomeAsync(context, cancellationToken).ConfigureAwait(false);
 
         foreach (var handler in chain.AfterHandlers)
         {

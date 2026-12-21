@@ -566,6 +566,47 @@ public class ChatFlowCoreTests
         Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
     }
 
+    [Fact]
+    [DisplayName("轮次校验器_拿到完整结果并可写告警与元数据")]
+    public async Task ChatAsync_TurnValidator_WritesOutcome()
+    {
+        var validator = new DelegateTurnValidator(outcome =>
+        {
+            outcome.Warnings.Add("引用不完整");
+            outcome.Items["checked"] = true;
+        });
+        var core = new ChatFlowCore(new FakeChatClient(), validators: [validator]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("你好", result.Content);
+        Assert.Equal(1, validator.Calls);
+        var outcome = validator.Last!;
+        Assert.Equal("你好", outcome.Content);
+        Assert.Equal(3, outcome.Usage?.TotalTokens);
+        Assert.Contains("引用不完整", outcome.Warnings);
+        Assert.Equal(true, outcome.Items["checked"]);
+    }
+
+    [Fact]
+    [DisplayName("轮次校验器_异常只追加告警且不影响正常完成")]
+    public async Task StreamAsync_TurnValidator_ExceptionDoesNotFailTurn()
+    {
+        var handler = new CaptureOutcomeHandler();
+        var validator = new DelegateTurnValidator(_ => throw new InvalidOperationException("bad check"));
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]), validators: [validator]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.DoesNotContain(events, e => e.Type == "error");
+        Assert.NotNull(handler.Outcome);
+        Assert.Contains(handler.Outcome!.Warnings, w => w.Contains("Validator") && w.Contains("bad check"));
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -632,6 +673,37 @@ public class ChatFlowCoreTests
             Seen.Add(context);
             return new ValueTask<String?>(answer(context));
         }
+    }
+
+    private sealed class DelegateTurnValidator(Action<TurnOutcome> validate) : ITurnValidator
+    {
+        public Int32 Calls { get; private set; }
+        public TurnOutcome? Last { get; private set; }
+
+        public ValueTask ValidateAsync(TurnOutcome outcome, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            Last = outcome;
+            validate(outcome);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class CaptureOutcomeHandler : IChatHandler
+    {
+        public TurnOutcome? Outcome { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+        {
+            Outcome = context[TurnOutcome.ContextKey] as TurnOutcome;
+            return Task.CompletedTask;
+        }
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
     }
 
     private sealed class FakeChatClient : IChatClient
