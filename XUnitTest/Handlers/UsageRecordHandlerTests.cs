@@ -191,6 +191,7 @@ public class UsageRecordHandlerTests
         public String QuerySqlAllowedOperations => "INSERT,UPDATE";
         public String SystemInstruction => "";
         public Boolean EnableUsageStats => true;
+        public Boolean EnableSuggestedQuestionCache => true;
         public Boolean EnableFunctionCalling => true;
         public Boolean EnableMcp => true;
         public Boolean BackgroundGeneration => true;

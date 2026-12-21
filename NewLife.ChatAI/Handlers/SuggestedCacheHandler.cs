@@ -13,9 +13,10 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>核心 (<see cref="InvokeAsync"/>)：检查标记。命中则插入 assistant 消息、流式回放缓存内容（固定节流速度）；
 /// 未命中则透传给下游（最终 LLM 调用）。</para>
 /// <para>事后 (<see cref="OnAfter"/>)：仅在推荐列表中的问题回写本次回复，供下次命中回放缓存；推荐问题由人工维护。</para>
+/// <para>总开关 <see cref="IChatSetting.EnableSuggestedQuestionCache"/> 关闭时整个处理器直接透传：不读缓存、不回放、不回写。</para>
 /// </remarks>
 [ChatHandlerOrder(10)]
-public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
+public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHandlerScope
 {
     private const String HitKey = "SuggestedHit";
 
@@ -32,6 +33,8 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
     /// <inheritdoc/>
     public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
     {
+        if (!setting.EnableSuggestedQuestionCache) return Task.CompletedTask;
+
         // 重新生成和编辑重发必须真正回到模型；命中缓存会把上一次失败回复原样不断回放，用户永远无法恢复
         if (!CanReuseCachedReply(context.Kind)) return Task.CompletedTask;
 
@@ -60,7 +63,7 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
     /// <inheritdoc/>
     public async IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (context[HitKey] is not SuggestedQuestion cached)
+        if (!setting.EnableSuggestedQuestionCache || context[HitKey] is not SuggestedQuestion cached)
         {
             await foreach (var ev in next(cancellationToken).ConfigureAwait(false))
                 yield return ev;
@@ -182,6 +185,7 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
     /// <inheritdoc/>
     public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
     {
+        if (!setting.EnableSuggestedQuestionCache) return Task.CompletedTask;
         if (context.HasError || context.ContentBuilder.Length == 0) return Task.CompletedTask;
         if (context[HitKey] is SuggestedQuestion) return Task.CompletedTask; // 命中场景不回写
 

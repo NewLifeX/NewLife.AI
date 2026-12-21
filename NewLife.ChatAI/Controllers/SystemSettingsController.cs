@@ -59,6 +59,7 @@ public class SystemSettingsController(ChatSetting chatSetting) : ChatApiControll
             QuerySqlAllowedOperations = chatSetting.QuerySqlAllowedOperations,
             // 功能开关
             EnableUsageStats = chatSetting.EnableUsageStats,
+            EnableSuggestedQuestionCache = chatSetting.EnableSuggestedQuestionCache,
             BackgroundGeneration = chatSetting.BackgroundGeneration,
             MaxMessagesPerMinute = chatSetting.MaxMessagesPerMinute,
             // 自学习
@@ -118,6 +119,7 @@ public class SystemSettingsController(ChatSetting chatSetting) : ChatApiControll
         if (dto.QuerySqlAllowedOperations != null) chatSetting.QuerySqlAllowedOperations = dto.QuerySqlAllowedOperations;
         // 功能开关
         if (dto.EnableUsageStats.HasValue) chatSetting.EnableUsageStats = dto.EnableUsageStats.Value;
+        if (dto.EnableSuggestedQuestionCache.HasValue) chatSetting.EnableSuggestedQuestionCache = dto.EnableSuggestedQuestionCache.Value;
         if (dto.BackgroundGeneration.HasValue) chatSetting.BackgroundGeneration = dto.BackgroundGeneration.Value;
         if (dto.MaxMessagesPerMinute.HasValue) chatSetting.MaxMessagesPerMinute = dto.MaxMessagesPerMinute.Value;
         // 自学习

@@ -67,5 +67,8 @@ public interface IChatSetting
     /// <summary>用户隔离。启用后向LLM服务商透传User字段，用于服务商侧KVCache隔离</summary>
     Boolean EnableUserIsolation { get; }
 
+    /// <summary>推荐问题缓存。开启后命中有效的推荐问题缓存时直接回放，不调用模型；关闭后既不读取也不回写缓存</summary>
+    Boolean EnableSuggestedQuestionCache { get; }
+
     #endregion
 }

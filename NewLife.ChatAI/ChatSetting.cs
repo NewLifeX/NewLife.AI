@@ -279,6 +279,11 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("启用可选插件。关闭后只保留必选插件（配额、内容安全等）")]
     public Boolean EnableOptionalPlugins { get; set; } = true;
 
+    /// <summary>推荐问题缓存。开启后命中有效的推荐问题缓存时直接回放，不调用模型；关闭后既不读取也不回写缓存</summary>
+    [Category("功能开关")]
+    [Description("推荐问题缓存。开启=命中有效的推荐问题缓存时直接回放答案，不调用模型；关闭=不读取也不回写缓存，始终调用模型")]
+    public Boolean EnableSuggestedQuestionCache { get; set; } = true;
+
     #endregion
 
     #region 知识进化

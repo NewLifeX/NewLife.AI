@@ -113,6 +113,9 @@ public class SystemSettingsDto
     /// <summary>启用用量统计</summary>
     public Boolean EnableUsageStats { get; set; }
 
+    /// <summary>推荐问题缓存。关闭后既不读取也不回写缓存，始终调用模型</summary>
+    public Boolean EnableSuggestedQuestionCache { get; set; }
+
     /// <summary>后台继续生成</summary>
     public Boolean BackgroundGeneration { get; set; }
 
@@ -250,6 +253,9 @@ public class SystemSettingsUpdateDto
     #region 功能开关
     /// <summary>启用用量统计</summary>
     public Boolean? EnableUsageStats { get; set; }
+
+    /// <summary>推荐问题缓存</summary>
+    public Boolean? EnableSuggestedQuestionCache { get; set; }
 
     /// <summary>后台继续生成</summary>
     public Boolean? BackgroundGeneration { get; set; }

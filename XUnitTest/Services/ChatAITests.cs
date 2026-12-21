@@ -32,6 +32,7 @@ public class ChatAITests
         Assert.True(setting.EnableFunctionCalling);
         Assert.Equal("1024*1024", setting.DefaultImageSize);
         Assert.True(setting.EnableUsageStats);
+        Assert.True(setting.EnableSuggestedQuestionCache);
         Assert.True(setting.BackgroundGeneration);
         Assert.Equal(50, setting.ToolSlotLimit);
         Assert.Equal(SupportPosition.None, setting.SupportPosition);
