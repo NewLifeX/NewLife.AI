@@ -569,6 +569,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             if (!hasError && !cancellationToken.IsCancellationRequested)
             {
                 var bgTask = backgroundService.GetTask(messageId);
+                // 已被停止的轮次不再发送完成事件，避免把取消显示成正常完成
+                if (bgTask?.Run.Status == TurnStatus.Cancelled) yield break;
                 yield return new ChatStreamEvent
                 {
                     Type = "message_done",
