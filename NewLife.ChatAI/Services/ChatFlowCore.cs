@@ -199,6 +199,7 @@ public class ChatFlowCore(
         {
             UserId = context.UserId,
             ConversationId = context.Conversation?.Id ?? 0,
+            Conversation = context.Conversation,
             Input = GetTurnInput(context),
         };
         foreach (var gate in TurnGates)
