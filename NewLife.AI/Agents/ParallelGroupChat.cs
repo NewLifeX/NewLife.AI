@@ -82,6 +82,7 @@ public sealed class ParallelGroupChat
         }
 
         // 构造聚合输入：初始消息 + 各工作代理的文本结果
+        cancellationToken.ThrowIfCancellationRequested();
         var aggregatorHistory = BuildAggregatorHistory(initial, workerResults, MaxWorkerConclusionLength);
 
         // 调用聚合代理
@@ -142,6 +143,11 @@ public sealed class ParallelGroupChat
             // 工作代理超时，降级跳过
             XTrace.WriteLine("[ParallelGroupChat] Worker agent {0} timed out ({1}s); skipped", worker.GetType().Name, WorkerTimeoutSeconds);
             return (worker, new List<AgentMessage>());
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 调用方取消不是工作代理失败，不能降级吞掉
+            throw;
         }
         catch (Exception ex)
         {

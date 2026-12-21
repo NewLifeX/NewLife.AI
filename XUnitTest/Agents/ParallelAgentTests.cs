@@ -215,6 +215,25 @@ public class ParallelAgentTests
         Assert.Throws<ArgumentNullException>(() => new ParallelGroupChat([new EchoAgent("w", "w")], null!));
     }
 
+    [Fact]
+    [DisplayName("ParallelGroupChat 调用方取消：向上抛出且不调用聚合代理")]
+    public async Task ParallelGroupChat_CallerCancellation_Propagates()
+    {
+        var aggregator = new CountingAgent("agg");
+        var chat = new ParallelGroupChat([new WaitForCancelAgent("slow")], aggregator);
+        using var cts = new CancellationTokenSource();
+        var readTask = Task.Run(async () =>
+        {
+            await foreach (var _ in chat.RunAsync(new TextMessage { Source = "user", Role = "user", Content = "go" }, cts.Token)) { }
+        });
+        await Task.Delay(50);
+
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => readTask.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0, aggregator.Calls);
+    }
+
     // ── AgentAsTool 测试 ─────────────────────────────────────────────────────
 
     [Fact]
@@ -399,6 +418,36 @@ public class ParallelAgentTests
             var userMsg = history.OfType<TextMessage>().LastOrDefault(m => m.Role == "user");
             if (userMsg != null) ReceivedContent = userMsg.Content ?? String.Empty;
             yield return new TextMessage { Source = Name, Role = "assistant", Content = "ok" };
+        }
+    }
+
+    /// <summary>一直等待取消的工作代理</summary>
+    private sealed class WaitForCancelAgent(String name) : IAgent
+    {
+        public String Name { get; } = name;
+        public String? Description => null;
+
+        public async IAsyncEnumerable<AgentMessage> HandleAsync(
+            IList<AgentMessage> history, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            yield break;
+        }
+    }
+
+    /// <summary>记录调用次数的聚合代理</summary>
+    private sealed class CountingAgent(String name) : IAgent
+    {
+        public Int32 Calls { get; private set; }
+        public String Name { get; } = name;
+        public String? Description => null;
+
+        public async IAsyncEnumerable<AgentMessage> HandleAsync(
+            IList<AgentMessage> history, [EnumeratorCancellation] CancellationToken ct = default)
+        {
+            Calls++;
+            await Task.Yield();
+            yield return new TextMessage { Source = Name, Role = "assistant", Content = "aggregated" };
         }
     }
 
