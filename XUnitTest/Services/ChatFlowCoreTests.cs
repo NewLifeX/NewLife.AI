@@ -10,6 +10,7 @@ using NewLife.AI.Filters;
 using NewLife.AI.Handlers;
 using NewLife.ChatAI.Entity;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Services;
 using Xunit;
 
@@ -328,6 +329,45 @@ public class ChatFlowCoreTests
         Assert.Equal(handler.WebCitations, result.WebCitations);
     }
 
+    [Fact]
+    [DisplayName("输出守卫_改写正文后才下发并进入收集器")]
+    public async Task StreamAsync_OutputGuard_RewritesBeforeYieldAndCollect()
+    {
+        var client = new FakeChatClient();
+        var handler = new CaptureContentHandler();
+        var guard = new DelegateOutputGuard(chunk => OutputGuardResult.Rewrite((chunk.Content ?? String.Empty).Replace("你", "A").Replace("好", "B")));
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal("AB", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal("AB", handler.Content);
+        Assert.Equal(2, guard.Calls);
+        Assert.All(guard.Seen, c => Assert.Equal("content_delta", c.Type));
+    }
+
+    [Fact]
+    [DisplayName("输出守卫_拦截后停止下发并报输出错误")]
+    public async Task StreamAsync_OutputGuard_BlockStopsAndReportsError()
+    {
+        var client = new FakeChatClient();
+        var handler = new CaptureContentHandler();
+        var guard = new DelegateOutputGuard(chunk => chunk.Content == "好" ? OutputGuardResult.Block() : OutputGuardResult.Allow());
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal("你", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal("你", handler.Content);
+        Assert.DoesNotContain(events, e => e.Type == "message_done");
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("OUTPUT_BLOCKED", error.Code);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -347,6 +387,19 @@ public class ChatFlowCoreTests
     private sealed class TestMessageFlow(IChatClient client) : MessageFlow(null!, null, new ChatSetting(), null, Logger.Null, null)
     {
         protected override IChatClient? CreateClient(ModelConfig model) => client;
+    }
+
+    private sealed class DelegateOutputGuard(Func<OutputChunk, OutputGuardResult> check) : IOutputGuard
+    {
+        public Int32 Calls { get; private set; }
+        public List<OutputChunk> Seen { get; } = [];
+
+        public ValueTask<OutputGuardResult> CheckAsync(OutputChunk chunk, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            Seen.Add(new OutputChunk { Type = chunk.Type, Content = chunk.Content, MessageId = chunk.MessageId });
+            return new ValueTask<OutputGuardResult>(check(chunk));
+        }
     }
 
     private sealed class FakeChatClient : IChatClient
@@ -624,5 +677,3 @@ public class ChatFlowCoreTests
 
     #endregion
 }
-
-

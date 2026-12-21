@@ -5,6 +5,7 @@ using NewLife.AI.Filters;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Handlers;
 using NewLife.Log;
 using NewLife.Serialization;
@@ -23,13 +24,15 @@ namespace NewLife.ChatAI.Services;
 /// <param name="tools">客户端层工具；仅在请求打开时使用</param>
 /// <param name="toolSetting">工具循环配置</param>
 /// <param name="log">日志</param>
+/// <param name="outputGuards">输出守卫；在每个可见增量下发前依次检查</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
     IEnumerable<IChatFilter>? filters = null,
     IEnumerable<IToolProvider>? tools = null,
     IToolSetting? toolSetting = null,
-    ILog? log = null)
+    ILog? log = null,
+    IEnumerable<IOutputGuard>? outputGuards = null)
 {
     #region 属性
 
@@ -41,6 +44,9 @@ public class ChatFlowCore(
 
     /// <summary>客户端层过滤器</summary>
     public IList<IChatFilter> Filters { get; } = filters?.ToList() ?? [];
+
+    /// <summary>输出守卫。在每个可见增量下发前依次检查</summary>
+    public IList<IOutputGuard> OutputGuards { get; } = outputGuards?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -360,6 +366,60 @@ public class ChatFlowCore(
                 if (!moved) break;
 
                 var ev = enumerator.Current;
+                if (OutputGuards.Count > 0 && ev.Content != null && ev.Type is "content_delta" or "thinking_delta")
+                {
+                    var chunk = new OutputChunk
+                    {
+                        Type = ev.Type,
+                        Content = ev.Content,
+                        MessageId = context.AssistantMessage?.Id ?? ev.MessageId,
+                    };
+                    ChatStreamEvent? guardError = null;
+                    var guardCancelled = false;
+                    foreach (var guard in OutputGuards)
+                    {
+                        OutputGuardResult result;
+                        try
+                        {
+                            result = await guard.CheckAsync(chunk, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            guardCancelled = true;
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            context.HasError = true;
+                            context.CancelCode ??= "OUTPUT_GUARD_ERROR";
+                            context.CancelMessage ??= L.T("Output guard failed: {0}", ex.Message);
+                            Log.Error("Output guard [{0}] failed: {1}", guard.GetType().Name, ex.Message);
+                            guardError = ChatStreamEvent.ErrorEvent("OUTPUT_GUARD_ERROR", context.CancelMessage, ex);
+                            break;
+                        }
+
+                        if (!result.Allowed)
+                        {
+                            context.HasError = true;
+                            context.CancelCode ??= "OUTPUT_BLOCKED";
+                            context.CancelMessage ??= L.T("The reply was blocked by an output guard.");
+                            guardError = ChatStreamEvent.ErrorEvent("OUTPUT_BLOCKED", context.CancelMessage);
+                            break;
+                        }
+                        if (result.Content != null)
+                        {
+                            chunk.Content = result.Content;
+                            ev.Content = result.Content;
+                        }
+                    }
+                    if (guardCancelled) break;
+                    if (guardError != null)
+                    {
+                        yield return guardError;
+                        break;
+                    }
+                }
+
                 switch (ev.Type)
                 {
                     case "thinking_delta":
@@ -1054,4 +1114,3 @@ public class ChatFlowCore(
 
     #endregion
 }
-

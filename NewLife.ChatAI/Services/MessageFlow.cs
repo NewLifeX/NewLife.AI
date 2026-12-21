@@ -76,6 +76,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>聊天过滤器链（日志、学习、Agent 触发等），由 DI 解析。供薄通道的客户端管道装配使用</summary>
     protected IReadOnlyList<IChatFilter> ChatFilters = services?.GetServices<IChatFilter>().ToArray() ?? [];
 
+    /// <summary>输出守卫。由 DI 解析，在每个可见增量下发前依次检查</summary>
+    protected IReadOnlyList<IOutputGuard> OutputGuards = services?.GetServices<IOutputGuard>().ToArray() ?? [];
+
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
@@ -97,7 +100,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         request.EnableFilters ? ChatFilters : [],
         request.EnableTools ? ToolProviders : [],
         setting as IToolSetting,
-        log)
+        log,
+        outputGuards: OutputGuards)
     {
         Tracer = tracer,
         ConfigureToolClient = ConfigureToolClient,
