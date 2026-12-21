@@ -92,6 +92,22 @@ public class OllamaChatClientStreamTests
     #region 思考请求序列化
 
     [Fact]
+    [DisplayName("请求构建_传入OllamaChatRequest_直接复用原实例")]
+    public void BuildRequest_ExistingNativeRequest_ReturnsSameInstance()
+    {
+        using var client = new ExposedOllamaChatClient();
+        var native = new OllamaChatRequest
+        {
+            Model = "qwen3:8b",
+            Messages = [new OllamaChatMessage { Role = "user", Content = "你好" }],
+        };
+
+        var actual = client.Build(native);
+
+        Assert.Same(native, actual);
+    }
+
+    [Fact]
     [DisplayName("请求体_EnableThinking_序列化think参数")]
     public async Task RequestBody_EnableThinking_SerializesThink()
     {
@@ -122,4 +138,13 @@ public class OllamaChatClientStreamTests
     }
 
     #endregion
+
+    /// <summary>暴露受保护 BuildRequest 的测试客户端</summary>
+    private sealed class ExposedOllamaChatClient() : OllamaChatClient(new AiClientOptions { Model = "qwen3:8b" })
+    {
+        /// <summary>调用受保护的请求构建方法</summary>
+        /// <param name="request">请求对象</param>
+        /// <returns>构建结果</returns>
+        public Object Build(IChatRequest request) => BuildRequest(request);
+    }
 }

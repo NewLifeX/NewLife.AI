@@ -238,7 +238,7 @@ public class OllamaChatClient : AiClientBase, IModelListClient
     }
 
     /// <summary>构建 Ollama 原生请求体</summary>
-    protected override Object BuildRequest(IChatRequest request) => request is OllamaChatRequest or ? or : OllamaChatRequest.FromChatRequest(request);
+    protected override Object BuildRequest(IChatRequest request) => request is OllamaChatRequest ollamaRequest ? ollamaRequest : OllamaChatRequest.FromChatRequest(request);
 
     /// <summary>解析 Ollama 非流式响应</summary>
     protected override IChatResponse ParseResponse(String json, IChatRequest request)
