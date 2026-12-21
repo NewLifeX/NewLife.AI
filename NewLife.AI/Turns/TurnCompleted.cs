@@ -1,0 +1,31 @@
+using NewLife.AI.Models;
+
+namespace NewLife.AI.Turns;
+
+/// <summary>一轮完成后的通知信息。只在本轮结果和状态落定后产生。</summary>
+public sealed class TurnCompleted
+{
+    /// <summary>助手消息编号，同时作为本轮编号</summary>
+    public Int64 MessageId { get; set; }
+
+    /// <summary>会话编号</summary>
+    public Int64 ConversationId { get; set; }
+
+    /// <summary>本轮最终状态</summary>
+    public TurnStatus Status { get; set; }
+
+    /// <summary>本轮是否成功完成</summary>
+    public Boolean Succeeded => Status == TurnStatus.Completed;
+
+    /// <summary>最终正文</summary>
+    public String Content { get; set; } = String.Empty;
+
+    /// <summary>最终用量</summary>
+    public UsageDetails? Usage { get; set; }
+
+    /// <summary>错误码（失败或取消时）</summary>
+    public String? ErrorCode { get; set; }
+
+    /// <summary>校验后的结果视图，可能为空</summary>
+    public TurnOutcome? Outcome { get; set; }
+}

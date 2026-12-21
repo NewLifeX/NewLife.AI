@@ -29,6 +29,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
 /// <param name="answerSources">回答来源；在调用模型前尝试直接给出完整答案</param>
 /// <param name="validators">轮次校验器；在内容生成后、事后持久化前补充告警或元数据</param>
+/// <param name="completedHandlers">轮次完成处理器；在旧事后处理器跑完后执行幂等副作用</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
@@ -40,7 +41,8 @@ public class ChatFlowCore(
     IEnumerable<ITurnGate>? turnGates = null,
     IEnumerable<ITurnContributor>? contributors = null,
     IEnumerable<IAnswerSource>? answerSources = null,
-    IEnumerable<ITurnValidator>? validators = null)
+    IEnumerable<ITurnValidator>? validators = null,
+    IEnumerable<ITurnCompletedHandler>? completedHandlers = null)
 {
     #region 属性
 
@@ -67,6 +69,9 @@ public class ChatFlowCore(
 
     /// <summary>轮次校验器。在内容生成后、事后持久化前补充告警或元数据</summary>
     public IList<ITurnValidator> Validators { get; } = validators?.ToList() ?? [];
+
+    /// <summary>轮次完成处理器。在旧事后处理器跑完后执行幂等副作用</summary>
+    public IList<ITurnCompletedHandler> CompletedHandlers { get; } = completedHandlers?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -350,6 +355,42 @@ public class ChatFlowCore(
         context[TurnOutcome.ContextKey] = outcome;
     }
 
+    /// <summary>通知新式完成处理器。此时旧事后处理器已跑完（通常已保存结果）；处理器异常或取消都不影响本轮结果。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">当前调用的取消令牌，用于判断轮次最终状态</param>
+    /// <returns></returns>
+    private async Task NotifyTurnCompletedAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (CompletedHandlers.Count == 0) return;
+
+        var status = context.HasError ? TurnStatus.Failed
+            : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
+            : TurnStatus.Completed;
+        var completed = new TurnCompleted
+        {
+            MessageId = context.AssistantMessage?.Id ?? 0,
+            ConversationId = context.Conversation?.Id ?? 0,
+            Status = status,
+            Content = context.ContentBuilder.ToString(),
+            Usage = context.Usage,
+            ErrorCode = context.CancelCode ?? (status == TurnStatus.Cancelled ? "CANCELLED" : null),
+            Outcome = context[TurnOutcome.ContextKey] as TurnOutcome,
+        };
+
+        foreach (var handler in CompletedHandlers)
+        {
+            try
+            {
+                // 完成副作用不跟随客户端连接取消，避免断线后丢用量或标题
+                await handler.HandleAsync(completed, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Turn completed handler [{0}] failed: {1}", handler.GetType().Name, ex.Message);
+            }
+        }
+    }
+
     /// <summary>对可见增量依次执行输出守卫；改写直接写回事件内容，拦截或异常返回错误事件。</summary>
     /// <param name="context">消息流上下文</param>
     /// <param name="ev">待下发的增量事件</param>
@@ -553,6 +594,7 @@ public class ChatFlowCore(
                 Log.Error("Handler [{0}] OnAfter failed: {1}", name, ex.Message);
             }
         }
+        await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>非流式三段式：OnBefore → 模型 → OnAfter。</summary>
@@ -641,6 +683,7 @@ public class ChatFlowCore(
                 Log.Error("Handler [{0}] OnAfter failed: {1}", name, ex.Message);
             }
         }
+        await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>流式核心。按 Interceptor 倒序包裹模型调用，并把增量写入上下文收集器。</summary>

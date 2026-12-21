@@ -607,6 +607,42 @@ public class ChatFlowCoreTests
         Assert.Contains(handler.Outcome!.Warnings, w => w.Contains("Validator") && w.Contains("bad check"));
     }
 
+    [Fact]
+    [DisplayName("轮次完成处理器_在事后处理器之后收到最终结果与用量")]
+    public async Task ChatAsync_TurnCompletedHandler_ReceivesCompleted()
+    {
+        var capture = new CaptureOutcomeHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([capture]), completedHandlers: [completed]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal(1, completed.Calls);
+        var info = completed.Last!;
+        Assert.Equal(TurnStatus.Completed, info.Status);
+        Assert.True(info.Succeeded);
+        Assert.Equal("你好", info.Content);
+        Assert.Equal(3, info.Usage?.TotalTokens);
+    }
+
+    [Fact]
+    [DisplayName("轮次完成处理器_抛异常不影响本轮结果")]
+    public async Task StreamAsync_TurnCompletedHandler_ExceptionDoesNotFailTurn()
+    {
+        var completed = new DelegateTurnCompletedHandler(_ => throw new InvalidOperationException("hook failed"));
+        var core = new ChatFlowCore(new FakeChatClient(), completedHandlers: [completed]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.DoesNotContain(events, e => e.Type == "error");
+        Assert.Equal(1, completed.Calls);
+        Assert.Equal(TurnStatus.Completed, completed.Last!.Status);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -704,6 +740,20 @@ public class ChatFlowCoreTests
         }
 
         public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class DelegateTurnCompletedHandler(Action<TurnCompleted> handle) : ITurnCompletedHandler
+    {
+        public Int32 Calls { get; private set; }
+        public TurnCompleted? Last { get; private set; }
+
+        public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            Last = completed;
+            handle(completed);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class FakeChatClient : IChatClient
