@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -604,6 +604,101 @@ public class NativeToolTests
             => throw new NotImplementedException();
 
         public void Dispose() { }
+    }
+
+    private sealed class AlwaysPreviousDedupPolicy : IStepDeduplicationPolicy
+    {
+        public Int32 Calls { get; private set; }
+
+        public StepDuplicateKind CheckDuplicate(String toolName, String? arguments, ISet<String> roundKeys, ISet<String> sessionKeys)
+        {
+            Calls++;
+            return StepDuplicateKind.PreviousRound;
+        }
+    }
+
+    private sealed class CountingResultFactory : IStepToolResultFactory
+    {
+        private readonly StepToolResultFactory _inner = new();
+
+        public Int32 DedupCalls { get; private set; }
+        public Int32 ReuseCalls { get; private set; }
+
+        public ToolResult BuildDedupResult(String toolName, String llmText)
+        {
+            DedupCalls++;
+            return _inner.BuildDedupResult(toolName, "CUSTOM:" + llmText);
+        }
+
+        public ToolResult BuildReuseResult(String toolName, IToolResult cached)
+        {
+            ReuseCalls++;
+            return _inner.BuildReuseResult(toolName, cached);
+        }
+
+        public ToolResult BuildRepeatFailureResult(String toolName, String? reason)
+            => _inner.BuildRepeatFailureResult(toolName, reason);
+    }
+
+    [Fact]
+    [DisplayName("自定义结果构造策略被注入后替代默认去重占位与复用结果")]
+    public async Task ToolChatClient_CustomResultFactory_IsUsed()
+    {
+        var toolService = new CountingToolService();
+        var registry = new ToolRegistry();
+        registry.AddTools(toolService);
+        var innerClient = new MultiRoundToolCallClient(
+            "计算结果是 30",
+            [
+                new ToolCall
+                {
+                    Id = "call_factory_001",
+                    Type = "function",
+                    Function = new FunctionCall { Name = "add_numbers", Arguments = "{\"a\":10,\"b\":20}" }
+                },
+                new ToolCall
+                {
+                    Id = "call_factory_002",
+                    Type = "function",
+                    Function = new FunctionCall { Name = "add_numbers", Arguments = "{\"a\":10,\"b\":20}" }
+                }
+            ]);
+        var factory = new CountingResultFactory();
+        var nativeClient = new ToolChatClient(innerClient, (IToolProvider)registry) { ToolResultFactory = factory };
+
+        var response = await nativeClient.GetResponseAsync("10 + 20 等于多少？", cancellationToken: default);
+
+        Assert.Equal("计算结果是 30", response.Messages?.FirstOrDefault()?.Message?.Content as String);
+        Assert.Equal(1, toolService.AddCalls);
+        Assert.Equal(1, factory.DedupCalls);
+        Assert.Equal(1, factory.ReuseCalls);
+    }
+
+    [Fact]
+    [DisplayName("自定义去重策略被注入后替代默认去重判定，工具不执行")]
+    public async Task ToolChatClient_CustomDedupPolicy_IsUsed()
+    {
+        var toolService = new CountingToolService();
+        var registry = new ToolRegistry();
+        registry.AddTools(toolService);
+        var innerClient = new MultiRoundToolCallClient(
+            "完成",
+            [
+                new ToolCall
+                {
+                    Id = "call_custom_dedup",
+                    Type = "function",
+                    Function = new FunctionCall { Name = "add_numbers", Arguments = "{\"a\":1,\"b\":2}" }
+                }
+            ]);
+        var policy = new AlwaysPreviousDedupPolicy();
+        var nativeClient = new ToolChatClient(innerClient, (IToolProvider)registry) { DedupPolicy = policy };
+
+        var response = await nativeClient.GetResponseAsync("测试去重策略", cancellationToken: default);
+
+        Assert.Equal("完成", response.Messages?.FirstOrDefault()?.Message?.Content as String);
+        Assert.Equal(1, policy.Calls);
+        Assert.Equal(0, toolService.AddCalls);
     }
 
     [Fact]

@@ -57,6 +57,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>步骤预算策略。默认按运行时长、模型调用次数与工具调用总数上限判断</summary>
     public IStepBudgetPolicy BudgetPolicy { get; set; } = new StepBudgetPolicy();
 
+    /// <summary>去重结果构造策略。默认生成占位、复用与重复失败三种结果</summary>
+    public IStepToolResultFactory ToolResultFactory { get; set; } = new StepToolResultFactory();
+
+    /// <summary>工具调用去重判定策略。默认同名同参一轮一次，show_* 跨轮一次，ask_user 豁免</summary>
+    public IStepDeduplicationPolicy DedupPolicy { get; set; } = new StepDeduplicationPolicy();
+
     /// <summary>工具审批提供者。设置后在每次工具执行前请求审批，未设置时直接执行</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
@@ -868,7 +874,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         if (!name.EqualIgnoreCase("ask_user") && state.FailedKeys.TryGetValue(failedKey, out var failedReason))
         {
             state.RejectedCalls++;
-            return BuildRepeatFailureResult(name, failedReason);
+            return ToolResultFactory.BuildRepeatFailureResult(name, failedReason);
         }
 
         // 单调用重复上限：同名同参调用次数达到上限时只拒绝本次调用，循环继续
@@ -912,7 +918,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         var key = name + "|" + (tc.Function.Arguments ?? "");
         if (toolResult is ToolResult { IsError: false } tr && tr["DedupPlaceholder"] is true
             && dedupCache.TryGetValue(key, out var cached) && cached != null)
-            toolResult = BuildReuseResult(name, cached);
+            toolResult = ToolResultFactory.BuildReuseResult(name, cached);
         else if (!toolResult.IsError && GetUserContent(toolResult) != null)
         {
             dedupCache[key] = toolResult;
@@ -1238,63 +1244,18 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <returns>去重占位结果，未命中返回 null</returns>
     private IToolResult? TryBuildDedupResult(String toolName, String? arguments, HashSet<String> dedupKeys, HashSet<String> sessionDedupKeys)
     {
-        // ask_user 豁免：它每次调用问题不同
-        if (toolName.EqualIgnoreCase("ask_user")) return null;
-
-        var key = toolName + "|" + (arguments ?? "");
-
-        // 跨轮次去重：show_* 工具在同一用户请求的多轮工具循环中只执行一次。
-        // 占键在首次成功执行后（CollectToolResult）——执行前占键会吞掉失败后的重试（T-4）
-        if (toolName.StartsWith("show_", StringComparison.OrdinalIgnoreCase))
+        var kind = DedupPolicy.CheckDuplicate(toolName, arguments, dedupKeys, sessionDedupKeys);
+        if (kind == StepDuplicateKind.PreviousRound)
         {
-            if (sessionDedupKeys.Contains(key))
-            {
-                WriteLog("Skipped duplicate tool call {0} from a previous round", toolName);
-                return BuildDedupResult(toolName, L.T("Duplicate call from a previous round; execution skipped"));
-            }
+            WriteLog("Skipped duplicate tool call {0} from a previous round", toolName);
+            return ToolResultFactory.BuildDedupResult(toolName, L.T("Duplicate call from a previous round; execution skipped"));
         }
-
-        if (!dedupKeys.Add(key))
+        if (kind == StepDuplicateKind.SameRound)
         {
             WriteLog("Skipped duplicate tool call {0} in the same round (same name and arguments)", toolName);
-            return BuildDedupResult(toolName, L.T("Duplicate of an earlier call; execution skipped"));
+            return ToolResultFactory.BuildDedupResult(toolName, L.T("Duplicate of an earlier call; execution skipped"));
         }
-
         return null;
-    }
-
-    /// <summary>构建去重占位结果。用户受众为 duplicate 标记，LLM 受众为去重说明。
-    /// 占位结果带 <c>DedupPlaceholder</c> 标记，供 Phase 2 顺序 await 时替换为复用结果（覆盖同轮并行竞态）</summary>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="llmText">LLM 受众去重说明</param>
-    private static ToolResult BuildDedupResult(String toolName, String llmText)
-    {
-        var dupInfo = $"{{\"kind\":\"duplicate\",\"for_user\":\"{L.T("Skipped (duplicate call)")}\"}}";
-        var result = ToolResult.ForAudiences(dupInfo, L.T("[Duplicate skipped: {0}] {1}", toolName, llmText));
-        result["DedupPlaceholder"] = true;
-        return result;
-    }
-
-    /// <summary>构建去重复用结果。用户受众复用首次执行结果的完整内容（前端正常渲染图表/文本），
-    /// LLM 受众为简短说明（不重复发送大结果，节省 Token）</summary>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="cached">首次执行结果（请求级去重复用缓存）</param>
-    /// <returns>复用结果</returns>
-    private static ToolResult BuildReuseResult(String toolName, IToolResult cached)
-    {
-        var userContent = GetUserContent(cached) ?? "";
-        return ToolResult.ForAudiences(userContent, L.T("[Reused: {0}] The arguments are identical to an earlier call; the previous result is reused", toolName));
-    }
-
-    /// <summary>构建跨轮重复失败占位结果。同一请求内相同工具+参数已失败过时不再执行，回传失败原因引导模型修改参数或换工具/思路</summary>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="reason">此前失败原因摘要</param>
-    private static ToolResult BuildRepeatFailureResult(String toolName, String? reason)
-    {
-        var dupInfo = $"{{\"kind\":\"repeat_failure\",\"for_user\":\"{L.T("Identical call already failed; duplicate execution skipped")}\"}}";
-        var why = reason.IsNullOrEmpty() ? L.T("Unknown reason") : reason;
-        var llmText = L.T("[Repeated failure: {0}] The same arguments failed earlier: {1}. Do not retry as-is; change the arguments or switch to another tool or approach.", toolName, why);
-        return ToolResult.ForAudiences(dupInfo, llmText, true);
     }
 
     /// <summary>连续失败检测与升级。整轮所有工具均失败时递增计数，任一成功则归零；达到升级阈值时向消息列表注入换思路提示；
