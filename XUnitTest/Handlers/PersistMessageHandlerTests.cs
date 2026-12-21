@@ -275,6 +275,22 @@ public class PersistMessageHandlerTests
         Assert.Equal("CANCELLED", flow.AssistantMessage.ErrorCode);
     }
 
+    [Fact]
+    [DisplayName("OnAfter—轮次校验告警写入用户消息 ContextMeta")]
+    public async Task OnAfter_ValidationWarnings_WrittenToContextMeta()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        flow.UserMessage = new DbChatMessage { Id = 2, Role = "user" };
+        flow[TurnOutcome.ContextKey] = new TurnOutcome { Warnings = { "引用不完整" } };
+
+        try { await handler.OnAfter(flow, CancellationToken.None); }
+        catch { /* DB 未就绪时忽略持久化异常 */ }
+
+        Assert.NotNull(flow.UserMessage.ContextMeta);
+        Assert.Contains("引用不完整", flow.UserMessage.ContextMeta);
+    }
+
     #endregion
 
     // ── 工厂方法 ──────────────────────────────────────────────────────────

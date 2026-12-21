@@ -226,6 +226,8 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             InputBudget = Convert.ToInt32(context[ChatContextKeys.InputBudget] ?? 0),
             EvidenceSetId = context[ChatContextKeys.EvidenceSetId] as String,
         };
+        if (context[TurnOutcome.ContextKey] is TurnOutcome outcome && outcome.Warnings.Count > 0)
+            meta.ValidationWarnings = [.. outcome.Warnings];
 
 #if STARCHAT
         // 分段来源：StarChat 的 PromptAssemblyLog 记录技能/记忆/知识等取舍

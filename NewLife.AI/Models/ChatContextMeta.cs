@@ -52,6 +52,9 @@ public class ChatContextMeta
     /// <summary>知识证据集编号。空表示本轮没有证据集</summary>
     public String? EvidenceSetId { get; set; }
 
+    /// <summary>轮次校验告警。由 ITurnValidator 写入，只记录，不修改回复正文</summary>
+    public IList<String> ValidationWarnings { get; set; } = [];
+
     /// <summary>是否为历史旧数据。true 表示没有新字段，SystemHead 由旧的 ThinkingContent 回退而来</summary>
     public Boolean Legacy { get; set; }
 
