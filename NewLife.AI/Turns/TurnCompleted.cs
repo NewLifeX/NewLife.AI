@@ -1,4 +1,6 @@
 using NewLife.AI.Models;
+using NewLife.AI.Interfaces;
+using NewLife.AI.Handlers;
 
 namespace NewLife.AI.Turns;
 
@@ -11,8 +13,23 @@ public sealed class TurnCompleted
     /// <summary>会话编号</summary>
     public Int64 ConversationId { get; set; }
 
+    /// <summary>入口来源。完成处理器可据此只处理需要的入口</summary>
+    public ChatFlowSource Source { get; set; }
+
+    /// <summary>会话实体，可能为空</summary>
+    public IConversation? Conversation { get; set; }
+
+    /// <summary>助手消息实体，可能为空</summary>
+    public IChatMessage? AssistantMessage { get; set; }
+
+    /// <summary>模型配置，可能为空</summary>
+    public IModelConfig? ModelConfig { get; set; }
+
     /// <summary>本轮最终状态</summary>
     public TurnStatus Status { get; set; }
+
+    /// <summary>完成原因（stop/length/error 等）</summary>
+    public String? FinishReason { get; set; }
 
     /// <summary>本轮是否成功完成</summary>
     public Boolean Succeeded => Status == TurnStatus.Completed;

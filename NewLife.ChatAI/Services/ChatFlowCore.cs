@@ -370,7 +370,12 @@ public class ChatFlowCore(
         {
             MessageId = context.AssistantMessage?.Id ?? 0,
             ConversationId = context.Conversation?.Id ?? 0,
+            Source = context.Source,
+            Conversation = context.Conversation,
+            AssistantMessage = context.AssistantMessage,
+            ModelConfig = context.ModelConfig,
             Status = status,
+            FinishReason = context.FinishReason,
             Content = context.ContentBuilder.ToString(),
             Usage = context.Usage,
             ErrorCode = context.CancelCode ?? (status == TurnStatus.Cancelled ? "CANCELLED" : null),

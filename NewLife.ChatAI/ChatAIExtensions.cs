@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
@@ -81,7 +81,7 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatHandler, ToolContextHandler>();      // 2.5 OnBefore 工具仓位填充与选择 / 超仓工具目录注入
         services.AddSingleton<IChatHandler, TitleGenerationHandler>();  // 3. OnBefore 异步生成标题（与 LLM 并行）
         services.AddSingleton<IChatHandler, LearningHandler>();         // 4. OnBefore 注入记忆 / OnAfter 自学习分析（火焰即忘）
-        services.AddSingleton<IChatHandler, UsageRecordHandler>();      // 5. OnAfter 用量入库
+        services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler, UsageRecordHandler>(); // 5. 轮次完成后写入用量
         services.AddSingleton<IChatHandler, PersistMessageHandler>();   // 6. OnAfter 最后落库消息/会话
 
         // 请求快照过滤器：必须位于过滤器链最后一环，采集工具装配完成后的头/中/尾 system、历史窗口与工具定义

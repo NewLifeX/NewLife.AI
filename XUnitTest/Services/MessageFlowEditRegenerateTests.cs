@@ -11,6 +11,7 @@ using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
+using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
@@ -240,6 +241,40 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         }
     }
 
+    [DatabaseFact]
+    [DisplayName("用量迁移—消息流完成后由 ITurnCompletedHandler 写入一次用量")]
+    public async Task StreamMessage_RecordsUsageThroughCompletedHandler()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        try
+        {
+            var usageService = new CountingUsageService(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<IChatHandler>(new PersistMessageHandler(setting))
+                .AddSingleton<ITurnCompletedHandler>(new UsageRecordHandler(usageService))
+                .BuildServiceProvider();
+            var client = new ScriptedChatClient("用量测试回答");
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = "usage-" + Guid.NewGuid().ToString("N") };
+
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                events.Add(ev);
+
+            AssertNoError(events);
+            Assert.Equal(1, usageService.Count);
+            Assert.Equal("Chat", usageService.LastSource);
+        }
+        finally
+        {
+            Cleanup(conversation.Id);
+        }
+    }
+
     private static ModelConfig FindEnabledModel(ModelService modelService)
     {
         var model = ModelConfig.FindAll().FirstOrDefault(e => e.Enable && modelService.ResolveModel(e.Id) != null);
@@ -354,5 +389,18 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         }
 
         public void Dispose() { }
+    }
+
+    private sealed class CountingUsageService(ChatSetting setting) : UsageService(setting, Logger.Null)
+    {
+        public Int32 Count { get; private set; }
+        public String? LastSource { get; private set; }
+
+        public override UsageRecord? Record(IConversation conversation, IChatMessage? message, IAppKey? appKey, IModelConfig? model, UsageDetails usage, String source)
+        {
+            Count++;
+            LastSource = source;
+            return null;
+        }
     }
 }

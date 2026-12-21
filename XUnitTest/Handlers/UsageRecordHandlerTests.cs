@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
 using Xunit;
@@ -106,6 +107,57 @@ public class UsageRecordHandlerTests
         await handler.OnAfter(flow, CancellationToken.None);
 
         Assert.Equal(1, service.Count);
+    }
+
+    #endregion
+
+    #region ITurnCompletedHandler — 轮次完成后写入用量
+
+    [Fact]
+    [DisplayName("新完成处理器—Web 来源写入一次用量并补齐完成原因")]
+    public async Task HandleAsync_WebSource_RecordsOnce()
+    {
+        var service = new CountingUsageService();
+        var handler = new UsageRecordHandler(service);
+        var usage = new UsageDetails { InputTokens = 10, OutputTokens = 20, TotalTokens = 30 };
+        var completed = new TurnCompleted
+        {
+            Source = ChatFlowSource.Web,
+            Conversation = new Conversation(),
+            ModelConfig = new ModelConfig(),
+            Usage = usage,
+            FinishReason = "stop",
+        };
+
+        await handler.HandleAsync(completed);
+
+        Assert.Equal(1, service.Count);
+        Assert.Equal("Chat", service.LastSource);
+        Assert.Equal("stop", usage.FinishReason);
+    }
+
+    [Fact]
+    [DisplayName("新完成处理器—网关来源不记录，由网关出口统一记录")]
+    public async Task HandleAsync_GatewaySource_Skipped()
+    {
+        var service = new CountingUsageService();
+        var handler = new UsageRecordHandler(service);
+        await handler.HandleAsync(new TurnCompleted
+        {
+            Source = ChatFlowSource.Gateway,
+            Usage = new UsageDetails { TotalTokens = 3 },
+        });
+        Assert.Equal(0, service.Count);
+    }
+
+    [Fact]
+    [DisplayName("新完成处理器—没有用量或没有用量服务时直接返回")]
+    public async Task HandleAsync_MissingUsageOrService_ReturnsImmediately()
+    {
+        var service = new CountingUsageService();
+        await new UsageRecordHandler(service).HandleAsync(new TurnCompleted { Source = ChatFlowSource.Web });
+        Assert.Equal(0, service.Count);
+        await new UsageRecordHandler(null).HandleAsync(new TurnCompleted { Source = ChatFlowSource.Web, Usage = new UsageDetails { TotalTokens = 3 } });
     }
 
     #endregion

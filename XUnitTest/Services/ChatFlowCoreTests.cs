@@ -624,6 +624,10 @@ public class ChatFlowCoreTests
         Assert.True(info.Succeeded);
         Assert.Equal("你好", info.Content);
         Assert.Equal(3, info.Usage?.TotalTokens);
+        Assert.Equal(ChatFlowSource.Web, info.Source);
+        Assert.Equal(1, info.Conversation?.Id);
+        Assert.Equal("test-model", info.ModelConfig?.Code);
+        Assert.Null(info.AssistantMessage);
     }
 
     [Fact]
