@@ -97,6 +97,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
     private readonly ITurnRunRegistry _turnRuns = new InMemoryTurnRunRegistry();
 
+    /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
+    private static readonly KeyedAsyncLock _requestGates = new();
+
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
@@ -485,6 +488,39 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>SSE 事件流，含 message_start / thinking_delta / content_delta / tool_call_* / message_done / error</returns>
     public virtual async IAsyncEnumerable<ChatStreamEvent> StreamMessageAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        IDisposable? gate = null;
+        if (!request.ClientRequestId.IsNullOrEmpty())
+            gate = await _requestGates.LockAsync($"{conversationId}:{request.ClientRequestId}", cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await foreach (var ev in StreamMessageCoreAsync(conversationId, request, userId, cancellationToken).ConfigureAwait(false))
+                yield return ev;
+        }
+        finally
+        {
+            gate?.Dispose();
+        }
+    }
+
+    /// <summary>流式发送的实际执行体，由 <see cref="StreamMessageAsync"/> 在重复请求锁内调用</summary>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="request">发送消息请求</param>
+    /// <param name="userId">当前用户编号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>SSE 事件流</returns>
+    private async IAsyncEnumerable<ChatStreamEvent> StreamMessageCoreAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (!request.ClientRequestId.IsNullOrEmpty())
+        {
+            var existing = DbChatMessage.FindAssistantByClientRequestId(conversationId, request.ClientRequestId);
+            if (existing != null)
+            {
+                await foreach (var ev in ReplayExistingTurnAsync(existing, conversationId, request, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
+                yield break;
+            }
+        }
+
         // Step 1: 验证参数与准备
         var flow = CreateFlowContext(null, null, conversationId, request.ModelId, userId);
         flow.Kind = FlowKind.Stream;
@@ -515,7 +551,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             request.AttachmentIds is { Count: > 0 } ? request.AttachmentIds.ToJson() : null);
 
         // 预分配AI回复消息编号（正文由 PersistMessageHandler/后台兜底事后写入）
-        var assistantMsg = MessageStore.CreateAssistant(conversationId, request.ThinkingMode, model.Code);
+        var assistantMsg = MessageStore.CreateAssistant(conversationId, request.ThinkingMode, model.Code, request.ClientRequestId);
 
         flow.HistoryMessages.Add(userMsg);
         flow.HistoryMessages.Add(assistantMsg);
@@ -555,6 +591,66 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, span, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
+
+    /// <summary>相同客户端请求编号的重复发送：同内容接回已有轮次，内容不同明确拒绝</summary>
+    /// <param name="existing">已存在的助手消息</param>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="request">本次请求</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已有轮次的事件流或错误事件</returns>
+    private async IAsyncEnumerable<ChatStreamEvent> ReplayExistingTurnAsync(DbChatMessage existing, Int64 conversationId, SendMessageRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        DbChatMessage? previousUser = null;
+        foreach (var message in DbChatMessage.FindAllBeforeId(conversationId, existing.Id))
+        {
+            if (message.Role.EqualIgnoreCase("user")) previousUser = message;
+        }
+        if (previousUser != null && !String.Equals(previousUser.Content, request.Content, StringComparison.Ordinal))
+        {
+            yield return ChatStreamEvent.ErrorEvent("REQUEST_ID_CONFLICT", "相同请求编号已用于不同内容");
+            yield break;
+        }
+
+        yield return ChatStreamEvent.MessageStart(existing.Id, existing.ModelName ?? "", previousUser?.Id ?? 0);
+
+        var bgTask = backgroundService?.GetTask(existing.Id);
+        if (bgTask != null)
+        {
+            var hasError = false;
+            await foreach (var ev in backgroundService!.Subscribe(existing.Id, cancellationToken).ConfigureAwait(false))
+            {
+                if (ev.Type == "error") hasError = true;
+                yield return ev;
+                if (hasError) break;
+            }
+
+            var run = bgTask.Run;
+            if (!hasError && !cancellationToken.IsCancellationRequested)
+            {
+                if (run.Status == TurnStatus.Failed)
+                    yield return ChatStreamEvent.ErrorEvent("STREAM_ERROR", bgTask.Error ?? run.ErrorMessage ?? "本轮生成失败");
+                else if (run.Status == TurnStatus.Completed)
+                    yield return new ChatStreamEvent { Type = "message_done", MessageId = existing.Id, Usage = bgTask.Usage ?? CreateUsage(existing), FinishReason = existing.FinishReason };
+            }
+            yield break;
+        }
+
+        if (existing.TurnStatus == TurnStatus.Completed)
+        {
+            if (!existing.Content.IsNullOrEmpty()) yield return ChatStreamEvent.ContentDelta(existing.Content);
+            yield return new ChatStreamEvent { Type = "message_done", MessageId = existing.Id, Usage = CreateUsage(existing), FinishReason = existing.FinishReason };
+        }
+        else if (existing.TurnStatus == TurnStatus.Cancelled)
+            yield return ChatStreamEvent.ErrorEvent("CANCELLED", "本轮已取消");
+        else if (existing.TurnStatus == TurnStatus.Failed)
+            yield return ChatStreamEvent.ErrorEvent(existing.ErrorCode ?? "STREAM_ERROR", existing.Content ?? "本轮生成失败");
+        else
+            yield return ChatStreamEvent.ErrorEvent("TURN_NOT_ATTACHABLE", "该请求正在处理且当前无法续看");
+    }
+
+    private static UsageDetails? CreateUsage(DbChatMessage message) => message.TotalTokens > 0
+        ? new UsageDetails { InputTokens = message.InputTokens, OutputTokens = message.OutputTokens, TotalTokens = message.TotalTokens }
+        : null;
 
     /// <summary>执行调用链并按后台/前台双分支回放事件。统一三个流式入口的 Step3 尾段（后台 Register+Subscribe、前台直跑 + message_done），消除复制粘贴</summary>
     /// <param name="flow">流程上下文</param>

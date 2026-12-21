@@ -1,4 +1,4 @@
-﻿namespace NewLife.AI.Models;
+namespace NewLife.AI.Models;
 
 /// <summary>发送消息请求。前端发起对话/编辑/重生的统一入参</summary>
 /// <param name="Content">用户消息文本（多模态场景为 JSON 编码的内容数组）</param>
@@ -26,6 +26,9 @@ public record SendMessageRequest(String Content, ThinkingMode ThinkingMode, IRea
 
     /// <summary>客户端 IP。由入口从连接信息写入，忽略请求体同名字段</summary>
     public String? ClientIp { get; init; }
+
+    /// <summary>客户端请求编号。同一会话内标识一次发送，用于重复发送去重</summary>
+    public String? ClientRequestId { get; init; }
 
     /// <summary>扩展选项。传递服务商专属参数，最终通过 ChatOptions.Items 注入管道。
     /// 支持的键（DashScope 原生协议）：

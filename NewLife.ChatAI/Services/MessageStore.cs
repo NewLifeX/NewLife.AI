@@ -39,8 +39,9 @@ public static class MessageStore
     /// <param name="conversationId">会话编号</param>
     /// <param name="thinkingMode">思考模式</param>
     /// <param name="modelName">模型代码（可空，重生成/编辑等入口沿用旧消息时不传）</param>
+    /// <param name="clientRequestId">客户端请求编号，用于重复发送去重</param>
     /// <returns>已插入的助手消息实体</returns>
-    public static DbChatMessage CreateAssistant(Int64 conversationId, ThinkingMode thinkingMode, String? modelName = null)
+    public static DbChatMessage CreateAssistant(Int64 conversationId, ThinkingMode thinkingMode, String? modelName = null, String? clientRequestId = null)
     {
         var msg = new DbChatMessage
         {
@@ -51,6 +52,7 @@ public static class MessageStore
             TurnStatus = NewLife.AI.Turns.TurnStatus.Running,
             Enable = true,
         };
+        if (!clientRequestId.IsNullOrEmpty()) msg.ClientRequestId = clientRequestId;
         msg.Insert();
 
         return msg;

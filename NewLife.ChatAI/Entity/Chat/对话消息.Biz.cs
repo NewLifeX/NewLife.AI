@@ -142,6 +142,18 @@ public partial class ChatMessage : Entity<ChatMessage>, IChatMessage
         return list.Count > 0 ? list[0] : null;
     }
 
+    /// <summary>按客户端请求编号查找本轮助手消息</summary>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="clientRequestId">客户端请求编号</param>
+    /// <returns>匹配的助手消息，未找到返回 null</returns>
+    public static ChatMessage? FindAssistantByClientRequestId(Int64 conversationId, String? clientRequestId)
+    {
+        if (conversationId <= 0 || clientRequestId.IsNullOrEmpty()) return null;
+
+        var list = FindAll(_.ConversationId == conversationId & _.ClientRequestId == clientRequestId & _.Role == "assistant", _.Id.Desc(), null, 0, 1);
+        return list.Count > 0 ? list[0] : null;
+    }
+
     /// <summary>根据共享快照查找会话消息，按创建时间升序排列</summary>
     /// <param name="conversationId">会话</param>
     /// <param name="snapshotMessageId">快照截止消息编号，0表示不限制</param>

@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -110,6 +110,136 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         Cleanup(conversation.Id);
     }
 
+    [DatabaseFact]
+    [DisplayName("重复发送—同编号同内容接回已完成轮次且不重复调用模型")]
+    public async Task StreamMessage_SameClientRequestId_ReusesCompletedTurn()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        try
+        {
+            var client = new ScriptedChatClient("第一次回答");
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var key = "idem-" + Guid.NewGuid().ToString("N");
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+
+            var firstEvents = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                firstEvents.Add(ev);
+            AssertNoError(firstEvents);
+            Assert.Single(client.Requests);
+
+            var active = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(2, active.Count);
+            Assert.Equal("第一次回答", active[1].Content);
+            Assert.Equal(key, active[1].ClientRequestId);
+            var assistantId = active[1].Id;
+
+            var secondEvents = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                secondEvents.Add(ev);
+            AssertNoError(secondEvents);
+            Assert.Single(client.Requests);
+            var start = Assert.Single(secondEvents, e => e.Type == "message_start");
+            Assert.Equal(assistantId, start.MessageId);
+            Assert.Contains("第一次回答", String.Concat(secondEvents.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+            Assert.Contains(secondEvents, e => e.Type == "message_done");
+            Assert.Equal(2, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+        }
+        finally
+        {
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("重复发送—同编号不同内容被拒绝且不生成新消息")]
+    public async Task StreamMessage_SameClientRequestId_DifferentContent_Rejected()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        try
+        {
+            var client = new ScriptedChatClient("第一次回答");
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var key = "idem-" + Guid.NewGuid().ToString("N");
+            var firstRequest = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, firstRequest, 1, CancellationToken.None)) { }
+            Assert.Single(client.Requests);
+
+            var secondRequest = new SendMessageRequest("另一个问题", ThinkingMode.Auto, null) { ClientRequestId = key };
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, secondRequest, 1, CancellationToken.None))
+                events.Add(ev);
+
+            var error = Assert.Single(events, e => e.Type == "error");
+            Assert.Equal("REQUEST_ID_CONFLICT", error.Code);
+            Assert.Single(client.Requests);
+            Assert.Equal(2, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+        }
+        finally
+        {
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("重复发送—并发同编号只调用一次模型并共享结果")]
+    public async Task StreamMessage_SameClientRequestId_Concurrent_OnlyOneTurn()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var client = new GatedChatClient("并发回答");
+        try
+        {
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var key = "idem-" + Guid.NewGuid().ToString("N");
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+            var firstEvents = new List<ChatStreamEvent>();
+            var secondEvents = new List<ChatStreamEvent>();
+
+            var firstTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                    firstEvents.Add(ev);
+            });
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var secondTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                    secondEvents.Add(ev);
+            });
+            await Task.Delay(150);
+            client.Release.TrySetResult(true);
+            await Task.WhenAll(firstTask, secondTask).WaitAsync(TimeSpan.FromSeconds(20));
+
+            AssertNoError(firstEvents);
+            AssertNoError(secondEvents);
+            Assert.Equal(1, client.Calls);
+            Assert.Contains("并发回答", String.Concat(secondEvents.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+            Assert.Contains(secondEvents, e => e.Type == "message_done");
+            Assert.Equal(2, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+        }
+        finally
+        {
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
     private static ModelConfig FindEnabledModel(ModelService modelService)
     {
         var model = ModelConfig.FindAll().FirstOrDefault(e => e.Enable && modelService.ResolveModel(e.Id) != null);
@@ -197,6 +327,30 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
             chunk.Usage = new UsageDetails { InputTokens = 1, OutputTokens = 1, TotalTokens = 2 };
             yield return chunk;
             await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class GatedChatClient(String reply) : IChatClient
+    {
+        public Int32 Calls;
+        public TaskCompletionSource<Boolean> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<Boolean> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Calls);
+            Entered.TrySetResult(true);
+            await Release.Task.WaitAsync(cancellationToken);
+
+            var chunk = new ChatResponse { Object = "chat.completion.chunk" };
+            chunk.AddDelta(reply, null, FinishReason.Stop);
+            chunk.Usage = new UsageDetails { InputTokens = 1, OutputTokens = 1, TotalTokens = 2 };
+            yield return chunk;
         }
 
         public void Dispose() { }
