@@ -103,11 +103,13 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
                !model.Contains("-realtime", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>判断是否为 qwen3.5-omni 系列（支持联网搜索）</summary>
+    /// <summary>判断是否为只支持 agent 联网搜索策略的 Omni 模型</summary>
     /// <param name="model">模型标识</param>
     /// <returns>是则返回 true</returns>
-    private static Boolean IsQwen35OmniModel(String? model) =>
-        !model.IsNullOrEmpty() && model!.StartsWith("qwen3.5-omni", StringComparison.OrdinalIgnoreCase);
+    private static Boolean IsAgentOnlySearchModel(String? model) =>
+        !model.IsNullOrEmpty() &&
+        (model!.StartsWith("qwen3.5-omni", StringComparison.OrdinalIgnoreCase) ||
+         model.StartsWith("qwen3.8-omni", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>构建兼容模式请求体。在标准 OpenAI 请求体基础上注入 DashScope 专属字段（联网搜索、内置工具等）</summary>
     /// <param name="request">统一请求</param>
@@ -116,7 +118,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
     {
         var intent = DetectSearchIntent(request);
         var dic = ChatCompletionRequest.BuildBody(request);
-        AppendDashScopeFields(dic, request, intent);
+        AppendDashScopeFields(dic, request, intent, request.Model ?? _options.Model);
         return dic;
     }
 
@@ -124,7 +126,8 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
     /// <param name="dic">已构建的请求字典</param>
     /// <param name="request">统一请求</param>
     /// <param name="intent">联网意图检测结果（本次请求局部，显式设置优先）</param>
-    private static void AppendDashScopeFields(IDictionary<String, Object> dic, IChatRequest request, DashScopeSearchIntent intent)
+    /// <param name="model">本次请求使用的模型标识</param>
+    private static void AppendDashScopeFields(IDictionary<String, Object> dic, IChatRequest request, DashScopeSearchIntent intent, String? model)
     {
         // ===== 联网搜索 =====
         var enableSearch = request["EnableSearch"];
@@ -138,6 +141,8 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
             var enableSource = request["EnableSource"];
             if (enableSource == null && intent.EnableSource) enableSource = true;
             var enableSearchExt = request["EnableSearchExtension"];
+            // qwen3.5-omni / qwen3.8-omni 开启联网搜索时仅支持 agent 策略，未显式指定时补齐默认值，否则服务端返回 invalid_parameter_error
+            if (strategy.IsNullOrEmpty() && IsAgentOnlySearchModel(model)) strategy = "agent";
             if (!strategy.IsNullOrEmpty()) searchOpts["search_strategy"] = strategy!;
             if (forcedSearch != null && forcedSearch.ToBoolean()) searchOpts["forced_search"] = true;
             if (enableSource != null && enableSource.ToBoolean()) searchOpts["enable_source"] = true;
@@ -262,7 +267,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
     {
         var intent = DetectSearchIntent(request);
         var dic = ChatCompletionRequest.BuildBody(request);
-        AppendDashScopeFields(dic, request, intent);
+        AppendDashScopeFields(dic, request, intent, request.Model ?? _options.Model);
 
         // Omni 模型 API 强制要求 stream=true
         dic["stream"] = true;
