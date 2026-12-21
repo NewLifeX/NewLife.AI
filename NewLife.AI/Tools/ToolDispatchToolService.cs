@@ -34,26 +34,38 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
         ToolCallContext? context = null,
         CancellationToken cancellationToken = default)
     {
-        if (name.IsNullOrWhiteSpace()) return new { error = "name is required" }.ToJson();
+        var trimmed = name?.Trim() ?? "";
+        var target = "";
+
+        String Fail(String message)
+        {
+            var json = trimmed.IsNullOrEmpty()
+                ? new { error = message }.ToJson()
+                : new { tool = target, error = message }.ToJson();
+            if (context != null) context.ToolResult = new ToolResult(json) { IsError = true };
+            return json;
+        }
+
+        if (trimmed.IsNullOrEmpty()) return Fail("name is required");
 
         var registry = Registry;
-        if (registry == null) return new { error = "ToolRegistry unavailable" }.ToJson();
+        if (registry == null) return Fail("ToolRegistry unavailable");
 
-        var target = registry.ResolveName(name.Trim());
+        target = registry.ResolveName(trimmed);
         if (target.EqualIgnoreCase("call_tool"))
-            return new { tool = target, error = "call_tool cannot call itself" }.ToJson();
+            return Fail("call_tool cannot call itself");
 
         // 排他契约：目标工具已在模型可见的 tools 段中时必须直接调用。
         // 返回可执行的纠正信息，促使模型下一轮改走直接调用，避免调度器吞掉所有工具调用
         if (context?.DirectToolNames is { Count: > 0 } directToolNames && directToolNames.Contains(target))
-            return new { tool = target, error = $"tool '{target}' is directly available in the current tool list; call it directly instead of using call_tool" }.ToJson();
+            return Fail($"tool '{target}' is directly available in the current tool list; call it directly instead of using call_tool");
 
         var providers = ResolveProviders();
-        if (providers.Length == 0) return new { tool = target, error = "tool providers unavailable" }.ToJson();
+        if (providers.Length == 0) return Fail("tool providers unavailable");
 
         // 以提供者当前暴露的工具清单为准：包含 NativeTool 启用状态、自定义工具用户可见性与 MCP 工具范围
         if (!CollectAvailableTools(providers).Contains(target))
-            return new { tool = target, error = $"tool '{target}' is not registered or unavailable" }.ToJson();
+            return Fail($"tool '{target}' is not registered or unavailable");
 
         var json = arguments switch
         {
@@ -68,7 +80,10 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
             try
             {
                 var result = await provider.CallToolAsync(target, json, context, cancellationToken).ConfigureAwait(false);
-                return new { tool = target, result = GetLlmText(result), isError = result.IsError }.ToJson();
+                var payload = new { tool = target, result = ToolResultProjection.ProjectLlm(result, target), isError = result.IsError }.ToJson();
+                // 通过上下文把目标工具的 IsError 透传给外层工具循环，避免被包装成普通成功结果
+                if (context != null) context.ToolResult = new ToolResult(payload) { IsError = result.IsError };
+                return payload;
             }
             catch (KeyNotFoundException)
             {
@@ -76,11 +91,11 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
             }
             catch (Exception ex)
             {
-                return new { tool = target, error = ex.Message }.ToJson();
+                return Fail(ex.Message);
             }
         }
 
-        return new { tool = target, error = $"tool '{target}' is not registered or unavailable" }.ToJson();
+        return Fail($"tool '{target}' is not registered or unavailable");
     }
 
     /// <summary>解析工具提供者。优先使用 DI 注册的提供者，未注册时回退到 <see cref="ToolRegistry"/></summary>
@@ -117,13 +132,4 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
         return names;
     }
 
-    /// <summary>提取工具结果的 LLM 受众文本</summary>
-    /// <param name="result">工具结果</param>
-    /// <returns>模型可读文本</returns>
-    private static String GetLlmText(IToolResult result)
-    {
-        var content = result.Contents.FirstOrDefault(e => e.Audience.HasFlag(ToolAudience.Llm) && !e.Data.IsNullOrEmpty())
-            ?? result.Contents.FirstOrDefault();
-        return content?.Data ?? "";
-    }
 }

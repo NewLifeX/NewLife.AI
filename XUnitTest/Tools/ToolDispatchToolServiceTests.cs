@@ -149,6 +149,73 @@ public class ToolDispatchToolServiceTests
     }
 
     [Fact]
+    [DisplayName("CallTool—仅用户受众内容不泄漏给模型")]
+    public async Task CallTool_UserOnlyContent_DoesNotLeakToLlm()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTool("visible", static (_, _, _) => Task.FromResult("registry"), "可见工具");
+        var provider = new FixedToolProvider(
+            [new ChatTool { Type = "function", Function = new FunctionDefinition { Name = "visible" } }],
+            _ => new ToolResult(ToolContent.ForUser("<svg>secret</svg>")));
+        using var services = new ServiceCollection()
+            .AddSingleton(registry)
+            .AddSingleton<IToolProvider>(provider)
+            .BuildServiceProvider();
+        var svc = new ToolDispatchToolService(services);
+
+        var result = await svc.CallTool("visible", "{}");
+
+        Assert.DoesNotContain("secret", result);
+        Assert.Contains("visible", result);
+    }
+
+    [Fact]
+    [DisplayName("CallTool—结构化输出优先于内容块")]
+    public async Task CallTool_StructuredOutput_UsedForLlm()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTool("visible", static (_, _, _) => Task.FromResult("registry"), "可见工具");
+        var provider = new FixedToolProvider(
+            [new ChatTool { Type = "function", Function = new FunctionDefinition { Name = "visible" } }],
+            _ => new ToolResult(ToolContent.ForUser("ui-only"))
+            {
+                Output = new ToolOutput("{\"structured\":true}", "{}"),
+            });
+        using var services = new ServiceCollection()
+            .AddSingleton(registry)
+            .AddSingleton<IToolProvider>(provider)
+            .BuildServiceProvider();
+        var svc = new ToolDispatchToolService(services);
+
+        var result = await svc.CallTool("visible", "{}");
+
+        Assert.Contains("structured", result);
+        Assert.DoesNotContain("ui-only", result);
+    }
+
+    [Fact]
+    [DisplayName("CallTool—目标工具错误标记透传到外层结果")]
+    public async Task CallTool_TargetError_PropagatesIsError()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTool("visible", static (_, _, _) => Task.FromResult("registry"), "可见工具");
+        var provider = new FixedToolProvider(
+            [new ChatTool { Type = "function", Function = new FunctionDefinition { Name = "visible" } }],
+            _ => new ToolResult("target failed") { IsError = true });
+        using var services = new ServiceCollection()
+            .AddSingleton(registry)
+            .AddSingleton<IToolProvider>(provider)
+            .BuildServiceProvider();
+        registry.AddTools(new ToolDispatchToolService(services));
+
+        var result = await ((IToolProvider)registry).CallToolAsync(
+            "call_tool", "{\"name\":\"visible\",\"arguments\":{}}", new ToolCallContext());
+
+        Assert.True(result.IsError);
+        Assert.Contains("target failed", ToolResultProjection.ProjectLlm(result, "call_tool"));
+    }
+
+    [Fact]
     [DisplayName("ToolSchemaBuilder—call_tool 是系统工具且参数稳定")]
     public void Schema_CallTool_IsStableSystemTool()
     {
@@ -161,11 +228,11 @@ public class ToolDispatchToolServiceTests
         Assert.NotNull(tool.Function?.Parameters);
     }
 
-    private sealed class FixedToolProvider(IList<ChatTool> tools) : IToolProvider
+    private sealed class FixedToolProvider(IList<ChatTool> tools, Func<String, IToolResult>? factory = null) : IToolProvider
     {
         public IList<ChatTool> GetTools(ISet<String>? filterNames = null) => tools;
 
         public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<IToolResult>(new ToolResult("ok:" + toolName));
+            => Task.FromResult<IToolResult>(factory?.Invoke(toolName) ?? new ToolResult("ok:" + toolName));
     }
 }
