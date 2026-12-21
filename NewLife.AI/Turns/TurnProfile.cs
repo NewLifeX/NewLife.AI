@@ -1,3 +1,5 @@
+using NewLife.AI.Tools;
+
 namespace NewLife.AI.Turns;
 
 /// <summary>一轮对话使用的插件组合快照。入口选择或覆盖配置，插件本身不再判断来源。</summary>
@@ -33,6 +35,29 @@ public sealed class TurnProfile
 
     /// <summary>轮次完成处理器</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = [];
+
+    /// <summary>可选步骤预算策略；为空时使用 <see cref="ToolChatClient"/> 的默认策略</summary>
+    public IStepBudgetPolicy? BudgetPolicy { get; set; }
+
+    /// <summary>可选工具去重判定策略；为空时使用默认策略</summary>
+    public IStepDeduplicationPolicy? DedupPolicy { get; set; }
+
+    /// <summary>可选去重结果构造策略；为空时使用默认实现</summary>
+    public IStepToolResultFactory? ToolResultFactory { get; set; }
+
+    /// <summary>可选上下文折叠策略；为空时使用默认实现</summary>
+    public IStepContextFoldPolicy? ContextFoldPolicy { get; set; }
+
+    /// <summary>把配置中的步骤策略应用到工具循环客户端；未配置的策略保持客户端默认值</summary>
+    /// <param name="client">待配置的工具循环客户端</param>
+    public void ApplyTo(ToolChatClient client)
+    {
+        if (client == null) throw new ArgumentNullException(nameof(client));
+        if (BudgetPolicy != null) client.BudgetPolicy = BudgetPolicy;
+        if (DedupPolicy != null) client.DedupPolicy = DedupPolicy;
+        if (ToolResultFactory != null) client.ToolResultFactory = ToolResultFactory;
+        if (ContextFoldPolicy != null) client.ContextFoldPolicy = ContextFoldPolicy;
+    }
 
     /// <summary>打印配置名称、开关与各插件数量，便于启动或排障时核对</summary>
     /// <returns>可读摘要</returns>

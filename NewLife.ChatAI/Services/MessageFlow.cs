@@ -155,7 +155,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             completedHandlers: profile.CompletedHandlers)
         {
             Tracer = tracer,
-            ConfigureToolClient = ConfigureToolClient,
+            ConfigureToolClient = (client, context) =>
+            {
+                ConfigureToolClient(client, context);
+                profile.ApplyTo(client);
+            },
             BudgetResolver = ResolveTokenBudget,
         };
     }
