@@ -54,6 +54,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>工具循环运行预算。为 null 时使用 <see cref="ToolSetting"/> 中的预算；都为空表示不限制</summary>
     public RunBudget? Budget { get; set; }
 
+    /// <summary>步骤预算策略。默认按运行时长、模型调用次数与工具调用总数上限判断</summary>
+    public IStepBudgetPolicy BudgetPolicy { get; set; } = new StepBudgetPolicy();
+
     /// <summary>工具审批提供者。设置后在每次工具执行前请求审批，未设置时直接执行</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
@@ -781,50 +784,23 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     private RunBudget? ResolveBudget() => Budget ?? (ToolSetting as IToolRunBudgetSetting)?.Budget;
 
     /// <summary>模型调用前的预算检查。超限时把终止原因写进本次运行状态</summary>
-    private static Boolean IsModelBudgetExhausted(RunBudget? budget, LoopState state)
+    private Boolean IsModelBudgetExhausted(RunBudget? budget, LoopState state)
     {
-        if (budget == null || budget.IsEmpty) return false;
-
-        if (budget.MaxDuration > TimeSpan.Zero && state.Watch.Elapsed >= budget.MaxDuration)
-        {
-            state.StopReason = ToolLoopStopReason.BudgetExhausted;
-            state.BudgetExhausted = true;
-            return true;
-        }
-
-        if (budget.MaxModelCalls > 0 && state.ModelCalls >= budget.MaxModelCalls)
-        {
-            state.StopReason = ToolLoopStopReason.BudgetExhausted;
-            state.BudgetExhausted = true;
-            return true;
-        }
-
-        return false;
+        if (!BudgetPolicy.IsModelBudgetExhausted(budget, state.ModelCalls, state.Watch.Elapsed)) return false;
+        state.StopReason = ToolLoopStopReason.BudgetExhausted;
+        state.BudgetExhausted = true;
+        return true;
     }
 
     /// <summary>工具调用前的预算检查。通过时累计工具调用数；超限时置终止原因并返回 false</summary>
-    private static Boolean TryReserveToolCall(RunBudget? budget, LoopState state)
+    private Boolean TryReserveToolCall(RunBudget? budget, LoopState state)
     {
-        if (budget == null || budget.IsEmpty)
-        {
-            state.ToolCalls++;
-            return true;
-        }
-
-        if (budget.MaxDuration > TimeSpan.Zero && state.Watch.Elapsed >= budget.MaxDuration)
+        if (!BudgetPolicy.TryReserveToolCall(budget, state.ToolCalls, state.Watch.Elapsed))
         {
             state.StopReason = ToolLoopStopReason.BudgetExhausted;
             state.BudgetExhausted = true;
             return false;
         }
-
-        if (budget.MaxToolCalls > 0 && state.ToolCalls >= budget.MaxToolCalls)
-        {
-            state.StopReason = ToolLoopStopReason.BudgetExhausted;
-            state.BudgetExhausted = true;
-            return false;
-        }
-
         state.ToolCalls++;
         return true;
     }

@@ -141,6 +141,49 @@ public class ToolChatClientBudgetTests
         Messages = [new ChatMessage { Role = "user", Content = "测试" }],
     };
 
+    private sealed class CountingBudgetPolicy : IStepBudgetPolicy
+    {
+        private readonly StepBudgetPolicy _inner = new();
+
+        public Int32 ModelChecks { get; private set; }
+        public Int32 ToolChecks { get; private set; }
+
+        public Boolean IsModelBudgetExhausted(RunBudget? budget, Int32 modelCalls, TimeSpan elapsed)
+        {
+            ModelChecks++;
+            return _inner.IsModelBudgetExhausted(budget, modelCalls, elapsed);
+        }
+
+        public Boolean TryReserveToolCall(RunBudget? budget, Int32 toolCalls, TimeSpan elapsed)
+        {
+            ToolChecks++;
+            return _inner.TryReserveToolCall(budget, toolCalls, elapsed);
+        }
+    }
+
+    [Fact]
+    [DisplayName("自定义预算策略被注入后替代默认预算检查")]
+    public async Task CustomBudgetPolicy_IsUsedForModelAndToolChecks()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(ToolRound("tool", ("c1", "test_tool", "{}")));
+        inner.Enqueue(Final("完成"));
+        var policy = new CountingBudgetPolicy();
+        using var client = new ToolChatClient(inner, provider)
+        {
+            Budget = new RunBudget { MaxModelCalls = 5, MaxToolCalls = 5 },
+            BudgetPolicy = policy,
+        };
+
+        var response = await client.GetResponseAsync(NewRequest());
+
+        Assert.Equal("完成", response.Text);
+        Assert.True(policy.ModelChecks >= 2);
+        Assert.Equal(1, policy.ToolChecks);
+        Assert.Single(provider.Calls);
+    }
+
     [Fact]
     [DisplayName("模型调用预算：达到上限后以 BudgetExhausted 结束并返回运行结果")]
     public async Task MaxModelCalls_StopsWithBudgetExhausted()
