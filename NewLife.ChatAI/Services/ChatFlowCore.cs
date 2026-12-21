@@ -638,12 +638,8 @@ public class ChatFlowCore(
 
         if (directAnswer != null)
         {
-            var (guarded, _, _) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(directAnswer), cancellationToken).ConfigureAwait(false);
-            if (guarded?.Content != null)
-            {
-                context.ContentBuilder.Append(guarded.Content);
-                context.FinishReason ??= "stop";
-            }
+            context.ContentBuilder.Append(directAnswer);
+            context.FinishReason ??= "stop";
         }
         else if (context.FlowControl == ChatFlowControl.SkipRemaining && context["SuggestedHit"] is SuggestedQuestion cached)
         {
@@ -663,6 +659,20 @@ public class ChatFlowCore(
         else
         {
             context.HasError = true;
+        }
+
+        // 非流式拿到的是完整正文，可整段经过输出守卫；改写或拦截结果与流式一致
+        if (!context.HasError && !cancellationToken.IsCancellationRequested && OutputGuards.Count > 0 && context.ContentBuilder.Length > 0)
+        {
+            var fullText = context.ContentBuilder.ToString();
+            var (guarded, guardError, _) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(fullText), cancellationToken).ConfigureAwait(false);
+            if (guardError != null)
+                context.ContentBuilder.Clear();
+            else if (guarded?.Content != fullText)
+            {
+                context.ContentBuilder.Clear();
+                context.ContentBuilder.Append(guarded?.Content);
+            }
         }
 
         if (!context.HasError && !cancellationToken.IsCancellationRequested)

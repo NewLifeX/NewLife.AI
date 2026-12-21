@@ -662,6 +662,36 @@ public class ChatFlowCoreTests
         Assert.Contains("guards=0", text);
     }
 
+    [Fact]
+    [DisplayName("非流式输出守卫_整段正文被改写后返回")]
+    public async Task ChatAsync_OutputGuard_RewritesContent()
+    {
+        var client = new FakeChatClient();
+        var guard = new DelegateOutputGuard(chunk => OutputGuardResult.Rewrite((chunk.Content ?? String.Empty).Replace("你", "A").Replace("好", "B")));
+        var core = new ChatFlowCore(client, outputGuards: [guard]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("AB", result.Content);
+        Assert.Equal(1, guard.Calls);
+    }
+
+    [Fact]
+    [DisplayName("非流式输出守卫_拦截后返回输出错误且正文为空")]
+    public async Task ChatAsync_OutputGuard_BlockMarksError()
+    {
+        var guard = new DelegateOutputGuard(_ => OutputGuardResult.Block());
+        var core = new ChatFlowCore(new FakeChatClient(), outputGuards: [guard]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.True(result.HasError);
+        Assert.Equal("OUTPUT_BLOCKED", result.ErrorCode);
+        Assert.True(String.IsNullOrEmpty(result.Content));
+        Assert.Equal(1, guard.Calls);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
