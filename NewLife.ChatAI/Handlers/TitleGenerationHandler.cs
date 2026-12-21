@@ -1,6 +1,7 @@
-﻿using NewLife.Caching;
+using NewLife.Caching;
 using NewLife.Collections;
 using NewLife.Log;
+using NewLife.AI.Turns;
 
 namespace NewLife.ChatAI.Handlers;
 
@@ -11,7 +12,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
 [ChatHandlerOrder(30)]
-public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope
+public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope, ITurnCompletedHandler
 {
     /// <summary>内联标题待返回标记。OnBefore 选择服务商内联标题时设置，OnAfter 据此决定是否回退</summary>
     public const String InlineTitlePendingKey = "InlineTitlePending";
@@ -29,7 +30,18 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
     protected readonly ILog? Log = log;
 
     /// <inheritdoc/>
-    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
+    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+    /// <summary>轮次完成副作用：内联标题未返回时回退到轻量模型异步生成</summary>
+    /// <param name="completed">本轮完成信息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns></returns>
+    public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+    {
+        if (completed.Context is MessageFlowContext flow)
+            return new ValueTask(OnAfter(flow, cancellationToken));
+        return ValueTask.CompletedTask;
+    }
 
     /// <inheritdoc/>
     /// <remarks>标题生成依赖持久化会话，网关和渠道无 Web 会话列表，标题无实际意义，因此仅在 Web 来源启用</remarks>

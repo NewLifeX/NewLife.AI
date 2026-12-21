@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
 using Xunit;
@@ -266,6 +267,33 @@ public class TitleGenerationHandlerTests
 
         var title = await handler.Generated.Task.WaitAsync(TimeSpan.FromSeconds(2));
         Assert.Equal("fallback", title);
+    }
+
+    [Fact]
+    [DisplayName("HandleAsync—带上下文时复用内联标题回退逻辑")]
+    public async Task HandleAsync_WithContext_RunsAfterLogic()
+    {
+        var handler = new TestInlineTitleHandler();
+        var flow = new MessageFlowContext
+        {
+            Conversation = new Conversation { MessageCount = 0 },
+            UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
+        };
+        flow[TitleGenerationHandler.InlineTitlePendingKey] = true;
+
+        await handler.HandleAsync(new TurnCompleted { Context = flow });
+
+        var title = await handler.Generated.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("fallback", title);
+    }
+
+    [Fact]
+    [DisplayName("HandleAsync—没有上下文时直接返回")]
+    public async Task HandleAsync_WithoutContext_NoOp()
+    {
+        var handler = new TestInlineTitleHandler();
+        await handler.HandleAsync(new TurnCompleted());
+        Assert.Equal(0, handler.GenerateCount);
     }
 
     #endregion

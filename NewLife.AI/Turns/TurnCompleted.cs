@@ -22,6 +22,9 @@ public sealed class TurnCompleted
     /// <summary>本轮思考模式</summary>
     public ThinkingMode ThinkingMode { get; set; }
 
+    /// <summary>本轮原始对话上下文，供仍需要上下文对象的完成处理器使用</summary>
+    public IChatContext? Context { get; set; }
+
     /// <summary>任务模式轮次所属任务标识，普通对话为空</summary>
     public String? TaskId { get; set; }
 
