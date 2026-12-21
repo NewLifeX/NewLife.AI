@@ -79,6 +79,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>输出守卫。由 DI 解析，在每个可见增量下发前依次检查</summary>
     protected IReadOnlyList<IOutputGuard> OutputGuards = services?.GetServices<IOutputGuard>().ToArray() ?? [];
 
+    /// <summary>轮次门禁。由 DI 解析，在处理器链和模型调用之前依次检查</summary>
+    protected IReadOnlyList<ITurnGate> TurnGates = services?.GetServices<ITurnGate>().ToArray() ?? [];
+
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
@@ -101,7 +104,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         request.EnableTools ? ToolProviders : [],
         setting as IToolSetting,
         log,
-        outputGuards: OutputGuards)
+        outputGuards: OutputGuards,
+        turnGates: TurnGates)
     {
         Tracer = tracer,
         ConfigureToolClient = ConfigureToolClient,

@@ -25,6 +25,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="toolSetting">工具循环配置</param>
 /// <param name="log">日志</param>
 /// <param name="outputGuards">输出守卫；在每个可见增量下发前依次检查</param>
+/// <param name="turnGates">轮次门禁；在处理器链和模型调用之前依次检查</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
@@ -32,7 +33,8 @@ public class ChatFlowCore(
     IEnumerable<IToolProvider>? tools = null,
     IToolSetting? toolSetting = null,
     ILog? log = null,
-    IEnumerable<IOutputGuard>? outputGuards = null)
+    IEnumerable<IOutputGuard>? outputGuards = null,
+    IEnumerable<ITurnGate>? turnGates = null)
 {
     #region 属性
 
@@ -47,6 +49,9 @@ public class ChatFlowCore(
 
     /// <summary>输出守卫。在每个可见增量下发前依次检查</summary>
     public IList<IOutputGuard> OutputGuards { get; } = outputGuards?.ToList() ?? [];
+
+    /// <summary>轮次门禁。在处理器链和模型调用之前依次检查</summary>
+    public IList<ITurnGate> TurnGates { get; } = turnGates?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -162,11 +167,79 @@ public class ChatFlowCore(
 
     #region 编排
 
+    /// <summary>依次执行准入检查。任一拒绝或抛异常时写入错误状态并返回 true。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>是否被拒绝或失败</returns>
+    private async Task<Boolean> CheckTurnGatesAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (TurnGates.Count == 0) return false;
+
+        var input = context.UserMessage?.Content as String;
+        if (input == null && context.ContextMessages != null)
+        {
+            for (var i = context.ContextMessages.Count - 1; i >= 0; i--)
+            {
+                var message = context.ContextMessages[i];
+                if (message.Role.EqualIgnoreCase("user"))
+                {
+                    input = message.Content as String;
+                    break;
+                }
+            }
+        }
+
+        var gateContext = new TurnGateContext
+        {
+            UserId = context.UserId,
+            ConversationId = context.Conversation?.Id ?? 0,
+            Input = input,
+        };
+        foreach (var gate in TurnGates)
+        {
+            TurnGateResult result;
+            try
+            {
+                result = await gate.CheckAsync(gateContext, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                context.HasError = true;
+                context.FlowControl = ChatFlowControl.Cancel;
+                context.CancelCode ??= "GATE_ERROR";
+                context.CancelMessage ??= L.T("Turn gate failed: {0}", ex.Message);
+                Log.Error("Turn gate [{0}] failed: {1}", gate.GetType().Name, ex.Message);
+                return true;
+            }
+
+            if (!result.Allowed)
+            {
+                context.HasError = true;
+                context.FlowControl = ChatFlowControl.Cancel;
+                context.CancelCode ??= result.Code ?? "GATE_REJECTED";
+                context.CancelMessage ??= result.Message ?? L.T("Request was rejected by a turn gate.");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>执行三段式处理器链：OnBefore（升序）→ 模型 → OnAfter（升序）。</summary>
     private async IAsyncEnumerable<ChatStreamEvent> InvokeChainAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var chain = Chain;
         var ranBefore = new HashSet<IChatHandler>();
+
+        if (await CheckTurnGatesAsync(context, cancellationToken).ConfigureAwait(false))
+        {
+            yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "GATE_REJECTED", context.CancelMessage ?? "请求被门禁拒绝");
+            yield break;
+        }
 
         // 1. OnBefore
         var beforeFailed = false;
@@ -251,6 +324,8 @@ public class ChatFlowCore(
     {
         var chain = Chain;
         var ranBefore = new HashSet<IChatHandler>();
+
+        if (await CheckTurnGatesAsync(context, cancellationToken).ConfigureAwait(false)) return;
 
         // 非流式和流式共用推荐缓存匹配规则；新消息可跳过模型正常调用
         foreach (var handler in chain.BeforeHandlers)

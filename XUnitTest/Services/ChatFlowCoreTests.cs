@@ -368,6 +368,79 @@ public class ChatFlowCoreTests
         Assert.Equal("OUTPUT_BLOCKED", error.Code);
     }
 
+    [Fact]
+    [DisplayName("轮次门禁_拒绝时在模型和处理器前返回错误")]
+    public async Task StreamAsync_TurnGate_RejectsBeforeModel()
+    {
+        var client = new FakeChatClient();
+        var gate = new DelegateTurnGate(_ => TurnGateResult.Reject("MAINTENANCE", "系统维护中"));
+        var core = new ChatFlowCore(client, turnGates: [gate]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest("你好")))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.Single(events, e => e.Type == "message_start");
+        Assert.DoesNotContain(events, e => e.Type == "content_delta" || e.Type == "message_done");
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("MAINTENANCE", error.Code);
+        Assert.Equal("系统维护中", error.Message);
+        Assert.Single(gate.Seen);
+        Assert.Equal("你好", gate.Seen[0].Input);
+        Assert.Equal(1, gate.Seen[0].UserId);
+        Assert.Equal(1, gate.Seen[0].ConversationId);
+    }
+
+    [Fact]
+    [DisplayName("轮次门禁_非流式通道拒绝时不调用模型")]
+    public async Task ChatAsync_TurnGate_RejectsBeforeModel()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, turnGates: [new DelegateTurnGate(_ => TurnGateResult.Reject("DENIED"))]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.True(result.HasError);
+        Assert.Equal("DENIED", result.ErrorCode);
+        Assert.Equal(0, client.ChatCalls);
+    }
+
+    [Fact]
+    [DisplayName("轮次门禁_抛异常时返回门禁错误且不调用模型")]
+    public async Task StreamAsync_TurnGate_ExceptionReportsGateError()
+    {
+        var client = new FakeChatClient();
+        var gate = new DelegateTurnGate(_ => throw new InvalidOperationException("boom"));
+        var core = new ChatFlowCore(client, turnGates: [gate]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("GATE_ERROR", error.Code);
+    }
+
+    [Fact]
+    [DisplayName("轮次门禁_放行后正常进入模型调用")]
+    public async Task StreamAsync_TurnGate_AllowProceeds()
+    {
+        var client = new FakeChatClient();
+        var gate = new DelegateTurnGate(_ => TurnGateResult.Allow());
+        var core = new ChatFlowCore(client, turnGates: [gate]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(1, client.StreamCalls);
+        Assert.Contains(events, e => e.Type == "content_delta");
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.Single(gate.Seen);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -399,6 +472,17 @@ public class ChatFlowCoreTests
             Calls++;
             Seen.Add(new OutputChunk { Type = chunk.Type, Content = chunk.Content, MessageId = chunk.MessageId });
             return new ValueTask<OutputGuardResult>(check(chunk));
+        }
+    }
+
+    private sealed class DelegateTurnGate(Func<TurnGateContext, TurnGateResult> check) : ITurnGate
+    {
+        public List<TurnGateContext> Seen { get; } = [];
+
+        public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default)
+        {
+            Seen.Add(context);
+            return new ValueTask<TurnGateResult>(check(context));
         }
     }
 
