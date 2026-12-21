@@ -95,7 +95,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     protected IReadOnlyList<ITurnCompletedHandler> CompletedHandlers = services?.GetServices<ITurnCompletedHandler>().ToArray() ?? [];
 
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
-    private readonly ITurnRunRegistry _turnRuns = new InMemoryTurnRunRegistry();
+    private readonly ITurnHost _turnHost = new InMemoryTurnHost();
 
     /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
     private static readonly KeyedAsyncLock _requestGates = new();
@@ -737,7 +737,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
             if (messageId > 0)
             {
-                var run = _turnRuns.GetOrCreate(messageId, flow.Conversation?.Id ?? 0);
+                var run = _turnHost.GetOrCreateRun(messageId, flow.Conversation?.Id ?? 0);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, run.CancellationToken);
                 try
                 {
@@ -756,7 +756,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 }
                 finally
                 {
-                    _turnRuns.Remove(messageId);
+                    _turnHost.Remove(messageId);
                 }
 
                 // 被用户或调用方取消时不再补发完成事件
@@ -782,7 +782,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     public virtual Task StopGenerateAsync(Int64 messageId, CancellationToken cancellationToken)
     {
         backgroundService?.Stop(messageId);
-        _turnRuns.Get(messageId)?.TryCancel();
+        _turnHost.Cancel(messageId);
         return Task.CompletedTask;
     }
 
@@ -791,10 +791,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>后台任务状态信息，不存在返回 null</returns>
     public virtual BackgroundTask? GetBackgroundTask(Int64 messageId) => backgroundService?.GetTask(messageId);
 
-    /// <summary>获取前台轮次的运行记录</summary>
+    /// <summary>获取本轮运行记录，前台请求与后台生成任务都可查询</summary>
     /// <param name="messageId">助手消息编号</param>
     /// <returns>运行记录，不存在或已清理返回 null</returns>
-    public virtual TurnRun? GetTurnRun(Int64 messageId) => _turnRuns.Get(messageId);
+    public virtual TurnRun? GetTurnRun(Int64 messageId) => _turnHost.GetRun(messageId) ?? backgroundService?.GetRun(messageId);
 
     /// <summary>后台生成完成回调。确保消息内容已持久化到数据库，作为 PersistMessageHandler.OnAfter 的兜底</summary>
     /// <param name="task">已完成的后台任务</param>
