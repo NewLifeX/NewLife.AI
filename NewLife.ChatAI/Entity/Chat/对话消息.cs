@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.Serialization;
@@ -230,6 +230,39 @@ public partial class ChatMessage
     [BindColumn("FeedbackReason", "反馈原因。点踩时的具体原因，可多选逗号分隔，或用户自定义输入", "")]
     public String? FeedbackReason { get => _FeedbackReason; set { if (OnPropertyChanging("FeedbackReason", value)) { _FeedbackReason = value; OnPropertyChanged("FeedbackReason"); } } }
 
+    private NewLife.AI.Turns.TurnStatus _TurnStatus;
+    /// <summary>轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态</summary>
+    [DisplayName("轮次状态")]
+    [Description("轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("TurnStatus", "轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态", "", DefaultValue = "1")]
+    public NewLife.AI.Turns.TurnStatus TurnStatus { get => _TurnStatus; set { if (OnPropertyChanging("TurnStatus", value)) { _TurnStatus = value; OnPropertyChanged("TurnStatus"); } } }
+
+    private String? _ClientRequestId;
+    /// <summary>客户端请求编号。同一会话内用于幂等去重</summary>
+    [DisplayName("客户端请求编号")]
+    [Description("客户端请求编号。同一会话内用于幂等去重")]
+    [DataObjectField(false, false, true, 64)]
+    [BindColumn("ClientRequestId", "客户端请求编号。同一会话内用于幂等去重", "")]
+    public String? ClientRequestId { get => _ClientRequestId; set { if (OnPropertyChanging("ClientRequestId", value)) { _ClientRequestId = value; OnPropertyChanged("ClientRequestId"); } } }
+
+    private String? _ErrorCode;
+    /// <summary>错误码。本轮失败或取消时的原因码</summary>
+    [DisplayName("错误码")]
+    [Description("错误码。本轮失败或取消时的原因码")]
+    [DataObjectField(false, false, true, 50)]
+    [BindColumn("ErrorCode", "错误码。本轮失败或取消时的原因码", "")]
+    public String? ErrorCode { get => _ErrorCode; set { if (OnPropertyChanging("ErrorCode", value)) { _ErrorCode = value; OnPropertyChanged("ErrorCode"); } } }
+
+    private DateTime _UpdateTime;
+    /// <summary>更新时间</summary>
+    [Category("扩展")]
+    [DisplayName("更新时间")]
+    [Description("更新时间")]
+    [DataObjectField(false, false, true, 0)]
+    [BindColumn("UpdateTime", "更新时间", "")]
+    public DateTime UpdateTime { get => _UpdateTime; set { if (OnPropertyChanging("UpdateTime", value)) { _UpdateTime = value; OnPropertyChanged("UpdateTime"); } } }
+
     private Boolean _Enable;
     /// <summary>启用。false表示已删除/停用，不参与历史上下文构建</summary>
     [DisplayName("启用")]
@@ -309,6 +342,10 @@ public partial class ChatMessage
             "ElapsedMs" => _ElapsedMs,
             "FeedbackType" => _FeedbackType,
             "FeedbackReason" => _FeedbackReason,
+            "TurnStatus" => _TurnStatus,
+            "ClientRequestId" => _ClientRequestId,
+            "ErrorCode" => _ErrorCode,
+            "UpdateTime" => _UpdateTime,
             "Enable" => _Enable,
             "TraceId" => _TraceId,
             "CreateUserID" => _CreateUserID,
@@ -346,6 +383,10 @@ public partial class ChatMessage
                 case "ElapsedMs": _ElapsedMs = value.ToInt(); break;
                 case "FeedbackType": _FeedbackType = (NewLife.AI.Models.FeedbackType)value.ToInt(); break;
                 case "FeedbackReason": _FeedbackReason = value?.ToString(); break;
+                case "TurnStatus": _TurnStatus = (NewLife.AI.Turns.TurnStatus)value.ToInt(); break;
+                case "ClientRequestId": _ClientRequestId = value?.ToString(); break;
+                case "ErrorCode": _ErrorCode = value?.ToString(); break;
+                case "UpdateTime": _UpdateTime = value.ToDateTime(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
                 case "TraceId": _TraceId = value?.ToString(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
@@ -500,6 +541,18 @@ public partial class ChatMessage
         /// <summary>反馈原因。点踩时的具体原因，可多选逗号分隔，或用户自定义输入</summary>
         public static readonly Field FeedbackReason = FindByName("FeedbackReason");
 
+        /// <summary>轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态</summary>
+        public static readonly Field TurnStatus = FindByName("TurnStatus");
+
+        /// <summary>客户端请求编号。同一会话内用于幂等去重</summary>
+        public static readonly Field ClientRequestId = FindByName("ClientRequestId");
+
+        /// <summary>错误码。本轮失败或取消时的原因码</summary>
+        public static readonly Field ErrorCode = FindByName("ErrorCode");
+
+        /// <summary>更新时间</summary>
+        public static readonly Field UpdateTime = FindByName("UpdateTime");
+
         /// <summary>启用。false表示已删除/停用，不参与历史上下文构建</summary>
         public static readonly Field Enable = FindByName("Enable");
 
@@ -598,6 +651,18 @@ public partial class ChatMessage
 
         /// <summary>反馈原因。点踩时的具体原因，可多选逗号分隔，或用户自定义输入</summary>
         public const String FeedbackReason = "FeedbackReason";
+
+        /// <summary>轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态</summary>
+        public const String TurnStatus = "TurnStatus";
+
+        /// <summary>客户端请求编号。同一会话内用于幂等去重</summary>
+        public const String ClientRequestId = "ClientRequestId";
+
+        /// <summary>错误码。本轮失败或取消时的原因码</summary>
+        public const String ErrorCode = "ErrorCode";
+
+        /// <summary>更新时间</summary>
+        public const String UpdateTime = "UpdateTime";
 
         /// <summary>启用。false表示已删除/停用，不参与历史上下文构建</summary>
         public const String Enable = "Enable";

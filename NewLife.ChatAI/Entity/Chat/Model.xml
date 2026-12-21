@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <EntityModel xmlns:xs="http://www.w3.org/2001/XMLSchema-instance" xs:schemaLocation="https://newlifex.com https://newlifex.com/Model202509.xsd" Document="https://newlifex.com/xcode/model" ModelVersion="2.0.2026.130" xmlns="https://newlifex.com/Model202509.xsd">
   <Option>
     <!--类名模板。其中{name}替换为Table.Name，如{name}Model/I{name}Dto等-->
@@ -103,6 +103,10 @@
         <Column Name="OutputTokens" DataType="Int32" Description="输出Token数" />
         <Column Name="TotalTokens" DataType="Int32" Description="总Token数" />
         <Column Name="ElapsedMs" DataType="Int32" Description="耗时。毫秒" />
+        <Column Name="TurnStatus" DataType="Int32" DefaultValue="1" Description="轮次状态。0进行中/1已完成/2失败/3取消；只有助手消息承载本轮状态" Type="NewLife.AI.Turns.TurnStatus" />
+        <Column Name="ClientRequestId" DataType="String" Length="64" Description="客户端请求编号。同一会话内用于幂等去重" />
+        <Column Name="ErrorCode" DataType="String" Length="50" Description="错误码。本轮失败或取消时的原因码" />
+        <Column Name="UpdateTime" DataType="DateTime" Description="更新时间" Category="扩展" />
         <Column Name="FeedbackType" DataType="Int32" Description="反馈类型。None=0无反馈, Like=1点赞, Dislike=2点踩" Type="NewLife.AI.Models.FeedbackType" />
         <Column Name="FeedbackReason" DataType="String" Length="500" Description="反馈原因。点踩时的具体原因，可多选逗号分隔，或用户自定义输入" />
         <Column Name="Enable" DataType="Boolean" DefaultValue="true" Description="启用。false表示已删除/停用，不参与历史上下文构建" />

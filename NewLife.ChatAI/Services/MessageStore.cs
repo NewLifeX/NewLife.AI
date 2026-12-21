@@ -26,6 +26,7 @@ public static class MessageStore
             Content = content,
             ThinkingMode = thinkingMode,
             ModelName = modelName,
+            TurnStatus = NewLife.AI.Turns.TurnStatus.Completed,
             Enable = true,
         };
         if (!attachmentsJson.IsNullOrEmpty()) msg.Attachments = attachmentsJson;
@@ -47,6 +48,7 @@ public static class MessageStore
             Role = "assistant",
             ThinkingMode = thinkingMode,
             ModelName = modelName,
+            TurnStatus = NewLife.AI.Turns.TurnStatus.Running,
             Enable = true,
         };
         msg.Insert();

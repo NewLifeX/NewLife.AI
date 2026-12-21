@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Handlers;
@@ -121,6 +122,16 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                 // 用量与请求参数（不记录到 UsageService，仅写入消息字段）
                 ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, (context as MessageFlowContext)?.DeferredError?.Message);
                 ApplyRequestParams(assistantMsg, context.ModelConfig, context);
+
+                // 轮次状态：错误 → 失败；调用方取消 → 取消；其余正常保存 → 已完成。
+                // 后台停止不经过调用方令牌，完成后由 OnBackgroundCompleteAsync 按任务终态校正。
+                var turnStatus = context.HasError ? TurnStatus.Failed
+                    : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
+                    : TurnStatus.Completed;
+                assistantMsg.TurnStatus = turnStatus;
+                assistantMsg.ErrorCode = turnStatus == TurnStatus.Failed ? (context.CancelCode ?? "STREAM_ERROR")
+                    : turnStatus == TurnStatus.Cancelled ? "CANCELLED" : null;
+                assistantMsg.UpdateTime = DateTime.Now;
 
 #if STARCHAT
                 // 工具调用剥离：完整调用链（含入参/出参，巨型结果压缩）写入独立分片表 ChatToolCall，消息仅存不含参数的摘要，瘦身消息表

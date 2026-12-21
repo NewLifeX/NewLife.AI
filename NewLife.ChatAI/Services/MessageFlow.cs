@@ -6,6 +6,7 @@ using System.Text;
 using NewLife.AI.Clients;
 using NewLife.AI.Filters;
 using NewLife.AI.Interfaces;
+using NewLife.AI.Turns;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Handlers;
 using NewLife.Collections;
@@ -442,6 +443,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         msg.OutputTokens = 0;
         msg.TotalTokens = 0;
         msg.ElapsedMs = 0;
+        msg.TurnStatus = TurnStatus.Running;
+        msg.ErrorCode = null;
+        msg.UpdateTime = DateTime.Now;
         msg.TraceId = null;
         msg.Update();
     }
@@ -643,6 +647,23 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                     msg.Content = ChatErrorExplainService.AppendErrorBlock(msg.Content, ChatErrorExplainService.BuildMarkdown(explanation));
                 }
             }
+
+            // 后台任务终态回写轮次状态；前台取消/失败由 PersistMessageHandler 按上下文与令牌写入
+            msg.TurnStatus = task.Status switch
+            {
+                BackgroundTaskStatus.Completed => TurnStatus.Completed,
+                BackgroundTaskStatus.Failed => TurnStatus.Failed,
+                BackgroundTaskStatus.Cancelled => TurnStatus.Cancelled,
+                _ => msg.TurnStatus,
+            };
+            msg.ErrorCode = task.Status switch
+            {
+                BackgroundTaskStatus.Failed => msg.ErrorCode.IsNullOrEmpty() ? "STREAM_ERROR" : msg.ErrorCode,
+                BackgroundTaskStatus.Cancelled => "CANCELLED",
+                BackgroundTaskStatus.Completed => null,
+                _ => msg.ErrorCode,
+            };
+            msg.UpdateTime = DateTime.Now;
 
 #if STARCHAT
             // 工具调用剥离兜底：若消息仍持有完整调用链（PersistMessageHandler.OnAfter 未执行），拆分为独立表并回写摘要；

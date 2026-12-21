@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
 using NewLife.ChatAI.Services;
@@ -224,6 +225,54 @@ public class PersistMessageHandlerTests
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.Equal("网关回复", flow.AssistantMessage.Content);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—正常结束时助手消息轮次状态为已完成")]
+    public async Task OnAfter_Success_MarksTurnCompleted()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        flow.AssistantMessage.TurnStatus = TurnStatus.Running;
+        flow.ContentBuilder.Append("正常回复");
+
+        try { await handler.OnAfter(flow, CancellationToken.None); }
+        catch { /* DB 未就绪时忽略持久化异常 */ }
+
+        Assert.Equal(TurnStatus.Completed, flow.AssistantMessage.TurnStatus);
+        Assert.Null(flow.AssistantMessage.ErrorCode);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—上下文报错时助手消息轮次状态为失败")]
+    public async Task OnAfter_HasError_MarksTurnFailed()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        flow.HasError = true;
+        flow.CancelCode = "PROVIDER_ERROR";
+
+        try { await handler.OnAfter(flow, CancellationToken.None); }
+        catch { /* DB 未就绪时忽略持久化异常 */ }
+
+        Assert.Equal(TurnStatus.Failed, flow.AssistantMessage.TurnStatus);
+        Assert.Equal("PROVIDER_ERROR", flow.AssistantMessage.ErrorCode);
+    }
+
+    [Fact]
+    [DisplayName("OnAfter—调用方令牌取消时助手消息轮次状态为已取消")]
+    public async Task OnAfter_CancelledToken_MarksTurnCancelled()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        try { await handler.OnAfter(flow, cts.Token); }
+        catch { /* DB 未就绪时忽略持久化异常 */ }
+
+        Assert.Equal(TurnStatus.Cancelled, flow.AssistantMessage.TurnStatus);
+        Assert.Equal("CANCELLED", flow.AssistantMessage.ErrorCode);
     }
 
     #endregion
