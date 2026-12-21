@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using NewLife.AI.Models;
 using NewLife.ChatAI.Helpers;
+using NewLife.Imaging;
+using NewLife.Imaging.Codecs;
 using Xunit;
 
 namespace XUnitTest.ChatAI;
@@ -58,15 +60,80 @@ public class AttachmentContentBuilderTests
     #endregion
 
     #region 视觉图片格式
+    private static Byte[] CreateImage(String format)
+    {
+        var frame = ImageFrame.Create(2, 2, PixelFormat.Rgba32);
+        return format switch
+        {
+            "PNG" => new PngCodec().Encode(frame),
+            "JPEG" => new JpegCodec().Encode(frame),
+            "WEBP" => new WebPCodec().Encode(frame),
+            "BMP" => new BmpCodec().Encode(frame),
+            "GIF" => new GifCodec().Encode(frame),
+            _ => throw new ArgumentOutOfRangeException(nameof(format)),
+        };
+    }
+
+    [Theory]
+    [InlineData("PNG", "image/png")]
+    [InlineData("JPEG", "image/jpeg")]
+    [InlineData("WEBP", "image/webp")]
+    [InlineData("BMP", "image/bmp")]
+    [DisplayName("视觉图片—按实际字节识别 Imaging 支持的格式并原样发送")]
+    public void VisionImage_PassthroughSupportedFormats(String format, String expectedMedia)
+    {
+        var data = CreateImage(format);
+
+        var image = Assert.IsType<ImageContent>(AttachmentContentBuilder.BuildVisionImage(data));
+        Assert.Equal(expectedMedia, image.MediaType);
+        Assert.Same(data, image.Data);
+    }
+
     [Fact]
     [DisplayName("视觉图片—按实际字节识别 PNG")]
     public void VisionImage_SniffPng()
     {
         // IHDR：宽高为 1，仅提供签名和尺寸，不解码像素。
         Byte[] data = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0];
-        Assert.True(AttachmentContentBuilder.IsVisionImage("application/octet-stream", data, out var media, out var bytes));
-        Assert.Equal("image/png", media);
-        Assert.Same(data, bytes);
+        var image = Assert.IsType<ImageContent>(AttachmentContentBuilder.BuildVisionImage(data));
+        Assert.Equal("image/png", image.MediaType);
+        Assert.Same(data, image.Data);
+    }
+
+    [Fact]
+    [DisplayName("视觉图片—单帧 GIF 转为 PNG 发送")]
+    public void VisionImage_SingleFrameGif_ConvertedToPng()
+    {
+        var gif = CreateImage("GIF");
+
+        var image = Assert.IsType<ImageContent>(AttachmentContentBuilder.BuildVisionImage(gif));
+        Assert.Equal("image/png", image.MediaType);
+        Assert.NotSame(gif, image.Data);
+        Assert.Equal("89504E470D0A1A0A", Convert.ToHexString(image.Data!.AsSpan(0, 8)));
+    }
+
+    [Fact]
+    [DisplayName("视觉图片—动图 GIF 不发送给视觉模型")]
+    public void VisionImage_AnimatedGif_Rejected()
+    {
+        var frames = new[]
+        {
+            ImageFrame.Create(2, 2, PixelFormat.Rgba32),
+            ImageFrame.Create(2, 2, PixelFormat.Rgba32),
+        };
+        var gif = ImageCodecs.Encode(frames, "gif");
+
+        Assert.Null(AttachmentContentBuilder.BuildVisionImage(gif));
+    }
+
+    [Fact]
+    [DisplayName("视觉图片—Imaging 可识别但不在视觉白名单内的格式不发送")]
+    public void VisionImage_UnsupportedImageFormat_Rejected()
+    {
+        var tiff = new TiffCodec().Encode(ImageFrame.Create(2, 2, PixelFormat.Rgba32));
+
+        Assert.True(ImageCodecs.TryDetectFormat(tiff, out _));
+        Assert.Null(AttachmentContentBuilder.BuildVisionImage(tiff));
     }
 
     [Fact]
@@ -74,19 +141,18 @@ public class AttachmentContentBuilderTests
     public void VisionImage_IncompletePng_Rejected()
     {
         Byte[] data = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0];
-        Assert.False(AttachmentContentBuilder.IsVisionImage("image/png", data, out _, out var bytes));
-        Assert.Null(bytes);
+        Assert.Null(AttachmentContentBuilder.BuildVisionImage(data));
     }
 
     [Theory]
-    [InlineData("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")]
-    [InlineData("image/gif", "GIF89a000000000000")]
-    [InlineData("image/png", "<p>document not an image</p>")]
+    [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")]
+    [InlineData("GIF89a000000000000")]
+    [InlineData("<p>document not an image</p>")]
     [DisplayName("视觉图片—SVG、损坏的图片及不全的 GIF 不发送给视觉模型")]
-    public void VisionImage_Unsupported_Rejected(String media, String text)
+    public void VisionImage_Unsupported_Rejected(String text)
     {
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-        Assert.False(AttachmentContentBuilder.IsVisionImage(media, bytes, out _, out _));
+        Assert.Null(AttachmentContentBuilder.BuildVisionImage(bytes));
     }
     #endregion
 

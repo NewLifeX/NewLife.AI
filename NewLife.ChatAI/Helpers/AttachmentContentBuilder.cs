@@ -3,6 +3,8 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Tools;
+using NewLife.Imaging;
+using NewLife.Imaging.Codecs;
 using NewLife.Log;
 using NewLife.Office;
 using NewLife.Office.Excel;
@@ -107,6 +109,7 @@ public static class AttachmentContentBuilder
                     }
 
                     name = att.FileName;
+                    // 浏览器的 ContentType 只用来决定是否进入图片入口，最终格式与 MIME 以 Imaging 对字节的识别为准。
                     if ((!att.ContentType.IsNullOrEmpty() && att.ContentType.StartsWithIgnoreCase("image/")) || Path.GetExtension(att.FileName)?.EqualIgnoreCase(".svg") == true)
                     {
                         var data = ReadAttachmentBytes(att);
@@ -117,8 +120,9 @@ public static class AttachmentContentBuilder
                             continue;
                         }
 
-                        if (IsVisionImage(att.ContentType, data, out var mediaType, out var visionData))
-                            contents.Add(new ImageContent { Data = visionData, MediaType = mediaType });
+                        var image = BuildVisionImage(data);
+                        if (image != null)
+                            contents.Add(image);
                         else
                             docParts.Add(BuildUnreadableNote(name, "该附件是图像或矢量文件，当前视觉模型只能读取 JPG、PNG、WebP 或 BMP；请转换为 PNG 后重新上传。"));
                     }
@@ -167,66 +171,42 @@ public static class AttachmentContentBuilder
         return new AiChatMessage { Role = "user", Contents = contents };
     }
 
-    /// <summary>校验并转换视觉模型支持的图片格式；保留原始附件内容不变</summary>
-    /// <param name="contentType">附件声明的媒体类型</param>
+    /// <summary>按实际字节识别视觉模型支持的图片格式，返回可发送的图片内容；需要时把单帧 GIF 转为 PNG</summary>
     /// <param name="data">附件原始字节</param>
-    /// <param name="mediaType">发往模型的媒体类型</param>
-    /// <param name="visionData">发往模型的图片字节；PNG、JPEG、WebP 和 BMP 原样复用</param>
-    /// <returns>是否可作为图片发送；损坏、向量或 GIF 等不兼容格式返回 false</returns>
-    internal static Boolean IsVisionImage(String? contentType, Byte[]? data, out String mediaType, out Byte[]? visionData)
+    /// <returns>可发送给视觉模型的图片内容；SVG、损坏图片或动画 GIF 等不兼容输入返回 null</returns>
+    /// <remarks>
+    /// Imaging 负责识别实际格式、MIME 并校验文件头；ChatAI 只保留视觉模型白名单和 GIF 转码。
+    /// Build 是同步入口，这里用内存流调用 Imaging 的异步探测器；内存流读取立即完成，不涉及异步 I/O。
+    /// </remarks>
+    internal static ImageContent? BuildVisionImage(Byte[]? data)
     {
-        mediaType = String.Empty;
-        visionData = null;
-        if (data == null || data.Length < 12) return false;
+        if (data == null || data.Length == 0) return null;
 
-        // 上传器/浏览器给出的 MIME 不可靠，以实际字节签名选择模型的图片编码。
-        if (data.AsSpan().StartsWith((ReadOnlySpan<Byte>)[137, 80, 78, 71, 13, 10, 26, 10]))
+        try
         {
-            if (data.Length < 33 || !data.AsSpan(12, 4).SequenceEqual("IHDR"u8) || data[8] != 13 || data[16] == 0 || data[20] == 0) return false;
-            var width = (data[16] << 24) | (data[17] << 16) | (data[18] << 8) | data[19];
-            var height = (data[20] << 24) | (data[21] << 16) | (data[22] << 8) | data[23];
-            if (width <= 0 || height <= 0) return false;
-            mediaType = "image/png";
-            visionData = data;
-            return true;
+            using var stream = new MemoryStream(data, false);
+            var match = ImageCodecs.TryDetectFormatAsync(stream).GetAwaiter().GetResult();
+
+            // 识别只看文件头特征，不保证文件结构完整；再让 Imaging 解析文件头，拒绝空壳或损坏的图片。
+            if (match == null || !ImageCodecs.TryReadInfo(data, out _)) return null;
+
+            // 这四个 MIME 是视觉模型的接收白名单；MIME 本身来自 Imaging，这里不再按格式名自行映射。
+            if (match.MediaType is "image/png" or "image/jpeg" or "image/webp" or "image/bmp")
+                return new ImageContent { Data = data, MediaType = match.MediaType };
+            if (match.Format != "GIF") return null;
+
+            // 动图只发第一帧会误导用户；帧数取 Imaging 的 GIF 元数据，单帧 GIF 转为 PNG 后发送。
+            if (ImageCodecs.TryReadMetadata(data, out var metadata) && metadata.FrameCount > 1) return null;
+
+            var frame = ImageCodecs.Decode(data, PixelFormat.Rgba32);
+            var png = new PngCodec().Encode(frame, 0);
+            return png.Length > 0 ? new ImageContent { Data = png, MediaType = "image/png" } : null;
         }
-        if (data.AsSpan().StartsWith((ReadOnlySpan<Byte>)[255, 216, 255]))
+        catch (Exception ex)
         {
-            mediaType = "image/jpeg";
-            visionData = data;
-            return true;
+            XTrace.WriteException(ex);
+            return null;
         }
-        if (data.AsSpan()[..4].SequenceEqual("RIFF"u8) && data.AsSpan(8, 4).SequenceEqual("WEBP"u8))
-        {
-            mediaType = "image/webp";
-            visionData = data;
-            return true;
-        }
-        if (data.AsSpan().StartsWith("BM"u8))
-        {
-            mediaType = "image/bmp";
-            visionData = data;
-            return true;
-        }
-        if (contentType.EqualIgnoreCase("image/gif") && data.AsSpan().StartsWith("GIF8"u8))
-        {
-            var animation = data.AsSpan().IndexOf("NETSCAPE2.0"u8) >= 0;
-            mediaType = "image/png";
-            if (animation) return false;
-            try
-            {
-                // 新生命图像库支持 GIF 单帧解码，PNG 编码不依赖 Windows GDI。
-                var frame = NewLife.Imaging.Codecs.ImageCodecs.Decode(data, NewLife.Imaging.PixelFormat.Rgba32);
-                visionData = new NewLife.Imaging.Codecs.PngCodec().Encode(frame, 0);
-                return visionData.Length > 0;
-            }
-            catch (Exception ex)
-            {
-                XTrace.WriteException(ex);
-                return false;
-            }
-        }
-        return false;
     }
 
     /// <summary>解析附件 ID 列表 JSON。兼容字符串数组和整数数组两种格式</summary>
