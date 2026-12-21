@@ -27,6 +27,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="outputGuards">输出守卫；在每个可见增量下发前依次检查</param>
 /// <param name="turnGates">轮次门禁；在处理器链和模型调用之前依次检查</param>
 /// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
+/// <param name="answerSources">回答来源；在调用模型前尝试直接给出完整答案</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
@@ -36,7 +37,8 @@ public class ChatFlowCore(
     ILog? log = null,
     IEnumerable<IOutputGuard>? outputGuards = null,
     IEnumerable<ITurnGate>? turnGates = null,
-    IEnumerable<ITurnContributor>? contributors = null)
+    IEnumerable<ITurnContributor>? contributors = null,
+    IEnumerable<IAnswerSource>? answerSources = null)
 {
     #region 属性
 
@@ -57,6 +59,9 @@ public class ChatFlowCore(
 
     /// <summary>轮次贡献者。在原有处理器准备完上下文后、合并系统片段之前补充草稿</summary>
     public IList<ITurnContributor> Contributors { get; } = contributors?.ToList() ?? [];
+
+    /// <summary>回答来源。在调用模型前尝试直接给出完整答案</summary>
+    public IList<IAnswerSource> AnswerSources { get; } = answerSources?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -180,25 +185,11 @@ public class ChatFlowCore(
     {
         if (TurnGates.Count == 0) return false;
 
-        var input = context.UserMessage?.Content as String;
-        if (input == null && context.ContextMessages != null)
-        {
-            for (var i = context.ContextMessages.Count - 1; i >= 0; i--)
-            {
-                var message = context.ContextMessages[i];
-                if (message.Role.EqualIgnoreCase("user"))
-                {
-                    input = message.Content as String;
-                    break;
-                }
-            }
-        }
-
         var gateContext = new TurnGateContext
         {
             UserId = context.UserId,
             ConversationId = context.Conversation?.Id ?? 0,
-            Input = input,
+            Input = GetTurnInput(context),
         };
         foreach (var gate in TurnGates)
         {
@@ -232,6 +223,141 @@ public class ChatFlowCore(
         }
 
         return false;
+    }
+
+    /// <summary>取本轮用户输入：优先用户消息实体，其次取上下文消息中最后一条用户消息。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <returns>用户输入文本，可能为空</returns>
+    private static String? GetTurnInput(MessageFlowContext context)
+    {
+        var input = context.UserMessage?.Content as String;
+        if (input == null && context.ContextMessages != null)
+        {
+            for (var i = context.ContextMessages.Count - 1; i >= 0; i--)
+            {
+                var message = context.ContextMessages[i];
+                if (message.Role.EqualIgnoreCase("user"))
+                {
+                    input = message.Content as String;
+                    break;
+                }
+            }
+        }
+        return input;
+    }
+
+    /// <summary>依次询问回答来源，返回第一个非空答案；没有命中时返回空，交给模型。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>完整答案或空</returns>
+    private async Task<String?> TryAnswerSourcesAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (AnswerSources.Count == 0) return null;
+
+        var sourceContext = new AnswerSourceContext
+        {
+            UserId = context.UserId,
+            ConversationId = context.Conversation?.Id ?? 0,
+            Input = GetTurnInput(context),
+        };
+        foreach (var source in AnswerSources)
+        {
+            try
+            {
+                var answer = await source.TryAnswerAsync(sourceContext, cancellationToken).ConfigureAwait(false);
+                if (!answer.IsNullOrEmpty()) return answer;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                context.HasError = true;
+                context.FlowControl = ChatFlowControl.Cancel;
+                context.CancelCode ??= "ANSWER_SOURCE_ERROR";
+                context.CancelMessage ??= L.T("Answer source {0} failed: {1}", source.GetType().Name, ex.Message);
+                Log.Error("Answer source [{0}] failed: {1}", source.GetType().Name, ex.Message);
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>把直接答案当成一个可见块：经过输出守卫、写入正文收集器，再补发完成事件。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="answer">完整回答</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>流式事件</returns>
+    private async IAsyncEnumerable<ChatStreamEvent> EmitDirectAnswerAsync(MessageFlowContext context, String answer, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (guarded, guardError, guardCancelled) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(answer), cancellationToken).ConfigureAwait(false);
+        if (guardCancelled) yield break;
+        if (guardError != null)
+        {
+            yield return guardError;
+            yield break;
+        }
+        if (guarded?.Content != null) context.ContentBuilder.Append(guarded.Content);
+        if (guarded != null) yield return guarded;
+        if (!context.HasError && !cancellationToken.IsCancellationRequested)
+        {
+            context.FinishReason ??= "stop";
+            yield return ChatStreamEvent.MessageDone(context.Usage, finishReason: context.FinishReason);
+        }
+    }
+
+    /// <summary>对可见增量依次执行输出守卫；改写直接写回事件内容，拦截或异常返回错误事件。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="ev">待下发的增量事件</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>检查后的事件、错误事件，以及是否因订阅取消而中断</returns>
+    private async Task<(ChatStreamEvent? GuardedEvent, ChatStreamEvent? ErrorEvent, Boolean Cancelled)> GuardOutputAsync(MessageFlowContext context, ChatStreamEvent ev, CancellationToken cancellationToken)
+    {
+        if (OutputGuards.Count == 0 || ev.Content == null || ev.Type is not ("content_delta" or "thinking_delta"))
+            return (ev, null, false);
+
+        var chunk = new OutputChunk
+        {
+            Type = ev.Type,
+            Content = ev.Content,
+            MessageId = context.AssistantMessage?.Id ?? ev.MessageId,
+        };
+        foreach (var guard in OutputGuards)
+        {
+            OutputGuardResult result;
+            try
+            {
+                result = await guard.CheckAsync(chunk, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return (null, null, true);
+            }
+            catch (Exception ex)
+            {
+                context.HasError = true;
+                context.CancelCode ??= "OUTPUT_GUARD_ERROR";
+                context.CancelMessage ??= L.T("Output guard failed: {0}", ex.Message);
+                Log.Error("Output guard [{0}] failed: {1}", guard.GetType().Name, ex.Message);
+                return (null, ChatStreamEvent.ErrorEvent("OUTPUT_GUARD_ERROR", context.CancelMessage, ex), false);
+            }
+
+            if (!result.Allowed)
+            {
+                context.HasError = true;
+                context.CancelCode ??= "OUTPUT_BLOCKED";
+                context.CancelMessage ??= L.T("The reply was blocked by an output guard.");
+                return (null, ChatStreamEvent.ErrorEvent("OUTPUT_BLOCKED", context.CancelMessage), false);
+            }
+            if (result.Content != null)
+            {
+                chunk.Content = result.Content;
+                ev.Content = result.Content;
+            }
+        }
+
+        return (ev, null, false);
     }
 
     /// <summary>把当前上下文复制成草稿交给贡献者，全部成功后再写回；任一抛异常则保持上下文不变并写入错误状态。</summary>
@@ -325,26 +451,38 @@ public class ChatFlowCore(
         // 2. 合并 system 片段
         FlushSystemSegments(context);
 
+        String? directAnswer = null;
+        if (!beforeFailed && context.FlowControl == ChatFlowControl.Continue && AnswerSources.Count > 0)
+            directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+
         // 3. 模型核心
         var coreHookRun = false;
         if (!beforeFailed && context.FlowControl != ChatFlowControl.Cancel)
         {
-            await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
+            if (directAnswer != null)
             {
-                // 知识引用等事件必须在 message_done 之前下发
-                if (ev.Type == "message_done" && !coreHookRun && !context.HasError && AfterCoreStream != null)
+                await foreach (var ev in EmitDirectAnswerAsync(context, directAnswer, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
+            }
+            else
+            {
+                await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
                 {
-                    coreHookRun = true;
+                    // 知识引用等事件必须在 message_done 之前下发
+                    if (ev.Type == "message_done" && !coreHookRun && !context.HasError && AfterCoreStream != null)
+                    {
+                        coreHookRun = true;
+                        await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
+                            yield return post;
+                    }
+                    yield return ev;
+                }
+
+                if (!coreHookRun && !context.HasError && AfterCoreStream != null)
+                {
                     await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
                         yield return post;
                 }
-                yield return ev;
-            }
-
-            if (!coreHookRun && !context.HasError && AfterCoreStream != null)
-            {
-                await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
-                    yield return post;
             }
         }
         else if (!beforeFailed)
@@ -406,7 +544,20 @@ public class ChatFlowCore(
 
         FlushSystemSegments(context);
 
-        if (context.FlowControl == ChatFlowControl.SkipRemaining && context["SuggestedHit"] is SuggestedQuestion cached)
+        String? directAnswer = null;
+        if (context.FlowControl == ChatFlowControl.Continue && AnswerSources.Count > 0)
+            directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+
+        if (directAnswer != null)
+        {
+            var (guarded, _, _) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(directAnswer), cancellationToken).ConfigureAwait(false);
+            if (guarded?.Content != null)
+            {
+                context.ContentBuilder.Append(guarded.Content);
+                context.FinishReason ??= "stop";
+            }
+        }
+        else if (context.FlowControl == ChatFlowControl.SkipRemaining && context["SuggestedHit"] is SuggestedQuestion cached)
         {
             // 仅回放已存在的源消息；缺失时恢复模型调用
             if (DbChatMessage.FindById(cached.MessageId) != null)
@@ -496,59 +647,14 @@ public class ChatFlowCore(
                 if (!moved) break;
 
                 var ev = enumerator.Current;
-                if (OutputGuards.Count > 0 && ev.Content != null && ev.Type is "content_delta" or "thinking_delta")
+                var (guardedEvent, guardError, guardCancelled) = await GuardOutputAsync(context, ev, cancellationToken).ConfigureAwait(false);
+                if (guardCancelled) break;
+                if (guardError != null)
                 {
-                    var chunk = new OutputChunk
-                    {
-                        Type = ev.Type,
-                        Content = ev.Content,
-                        MessageId = context.AssistantMessage?.Id ?? ev.MessageId,
-                    };
-                    ChatStreamEvent? guardError = null;
-                    var guardCancelled = false;
-                    foreach (var guard in OutputGuards)
-                    {
-                        OutputGuardResult result;
-                        try
-                        {
-                            result = await guard.CheckAsync(chunk, cancellationToken).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                        {
-                            guardCancelled = true;
-                            break;
-                        }
-                        catch (Exception ex)
-                        {
-                            context.HasError = true;
-                            context.CancelCode ??= "OUTPUT_GUARD_ERROR";
-                            context.CancelMessage ??= L.T("Output guard failed: {0}", ex.Message);
-                            Log.Error("Output guard [{0}] failed: {1}", guard.GetType().Name, ex.Message);
-                            guardError = ChatStreamEvent.ErrorEvent("OUTPUT_GUARD_ERROR", context.CancelMessage, ex);
-                            break;
-                        }
-
-                        if (!result.Allowed)
-                        {
-                            context.HasError = true;
-                            context.CancelCode ??= "OUTPUT_BLOCKED";
-                            context.CancelMessage ??= L.T("The reply was blocked by an output guard.");
-                            guardError = ChatStreamEvent.ErrorEvent("OUTPUT_BLOCKED", context.CancelMessage);
-                            break;
-                        }
-                        if (result.Content != null)
-                        {
-                            chunk.Content = result.Content;
-                            ev.Content = result.Content;
-                        }
-                    }
-                    if (guardCancelled) break;
-                    if (guardError != null)
-                    {
-                        yield return guardError;
-                        break;
-                    }
+                    yield return guardError;
+                    break;
                 }
+                ev = guardedEvent!;
 
                 switch (ev.Type)
                 {

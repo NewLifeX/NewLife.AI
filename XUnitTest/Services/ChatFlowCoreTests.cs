@@ -478,6 +478,94 @@ public class ChatFlowCoreTests
         Assert.Equal("CONTRIBUTOR_ERROR", error.Code);
     }
 
+    [Fact]
+    [DisplayName("回答来源_命中时跳过模型并正常产出内容与完成事件")]
+    public async Task StreamAsync_AnswerSource_ReturnsCachedAnswerWithoutModel()
+    {
+        var client = new FakeChatClient();
+        var handler = new CaptureContentHandler();
+        var source = new DelegateAnswerSource(_ => "缓存答案");
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), answerSources: [source]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest("hello")))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.Equal("缓存答案", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal("缓存答案", handler.Content);
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.Single(source.Seen);
+        Assert.Equal("hello", source.Seen[0].Input);
+        Assert.Equal(1, source.Seen[0].UserId);
+        Assert.Equal(1, source.Seen[0].ConversationId);
+    }
+
+    [Fact]
+    [DisplayName("回答来源_非流式命中时直接返回缓存答案")]
+    public async Task ChatAsync_AnswerSource_ReturnsCachedAnswer()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => "缓存答案")]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("缓存答案", result.Content);
+        Assert.Equal(0, client.ChatCalls);
+    }
+
+    [Fact]
+    [DisplayName("回答来源_直接答案仍经过输出守卫改写")]
+    public async Task StreamAsync_AnswerSource_OutputGuardRewrites()
+    {
+        var client = new FakeChatClient();
+        var handler = new CaptureContentHandler();
+        var guard = new DelegateOutputGuard(_ => OutputGuardResult.Rewrite("安全答案"));
+        var source = new DelegateAnswerSource(_ => "敏感答案");
+        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard], answerSources: [source]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.Equal("安全答案", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal("安全答案", handler.Content);
+    }
+
+    [Fact]
+    [DisplayName("回答来源_抛异常时返回回答来源错误且不调用模型")]
+    public async Task StreamAsync_AnswerSource_ExceptionReportsError()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => throw new InvalidOperationException("bad source"))]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.DoesNotContain(events, e => e.Type == "content_delta" || e.Type == "message_done");
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("ANSWER_SOURCE_ERROR", error.Code);
+    }
+
+    [Fact]
+    [DisplayName("回答来源_返回空时回退到模型调用")]
+    public async Task StreamAsync_AnswerSource_NullFallsBackToModel()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => null)]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(1, client.StreamCalls);
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -532,6 +620,17 @@ public class ChatFlowCoreTests
             Calls++;
             contribute(draft);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class DelegateAnswerSource(Func<AnswerSourceContext, String?> answer) : IAnswerSource
+    {
+        public List<AnswerSourceContext> Seen { get; } = [];
+
+        public ValueTask<String?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default)
+        {
+            Seen.Add(context);
+            return new ValueTask<String?>(answer(context));
         }
     }
 

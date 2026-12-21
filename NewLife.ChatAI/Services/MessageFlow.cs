@@ -85,6 +85,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>轮次贡献者。由 DI 解析，在原有处理器准备完上下文后补充草稿</summary>
     protected IReadOnlyList<ITurnContributor> Contributors = services?.GetServices<ITurnContributor>().ToArray() ?? [];
 
+    /// <summary>回答来源。由 DI 解析，在调用模型前尝试直接给出完整答案</summary>
+    protected IReadOnlyList<IAnswerSource> AnswerSources = services?.GetServices<IAnswerSource>().ToArray() ?? [];
+
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
     private readonly ITurnRunRegistry _turnRuns = new InMemoryTurnRunRegistry();
 
@@ -112,7 +115,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         log,
         outputGuards: OutputGuards,
         turnGates: TurnGates,
-        contributors: Contributors)
+        contributors: Contributors,
+        answerSources: AnswerSources)
     {
         Tracer = tracer,
         ConfigureToolClient = ConfigureToolClient,
