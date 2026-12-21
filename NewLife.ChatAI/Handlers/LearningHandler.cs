@@ -30,7 +30,7 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
         if (completed.Context != null)
-            return new ValueTask(OnAfter(completed.Context, cancellationToken));
+            return new ValueTask(RunAfterAsync(completed.Context, cancellationToken));
         return ValueTask.CompletedTask;
     }
 
@@ -48,8 +48,10 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
         return Task.CompletedTask;
     }
 
-    /// <inheritdoc/>
-    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+    /// <summary>轮次完成后触发自学习分析，并按配置与状态决定是否跳过</summary>
+    /// <param name="context">本轮上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    private Task RunAfterAsync(IChatContext context, CancellationToken cancellationToken)
     {
         if (!chatSetting.EnableAutoLearning) return Task.CompletedTask;
         // 网关密钥关闭记忆学习时不触发自学习分析
