@@ -476,7 +476,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             _ => flow.ModelConfig.SupportThinking ? true : null,
         };
         flow.Options.ReasoningEffort = ReasoningEffortHelper.Normalize(request.ReasoningEffort, flow.ModelConfig.ReasoningEfforts);
-        // 服务端联网工具开关：仅在本轮请求显式开启时声明，模型不支持时由协议层忽略
+        // 服务端联网工具开关：null 由客户端按用户提问自动判断，false 不声明，模型不支持时由协议层忽略
         flow.Options.EnableWebSearch = request.EnableWebSearch;
 
         // Step2: 构建对话上下文

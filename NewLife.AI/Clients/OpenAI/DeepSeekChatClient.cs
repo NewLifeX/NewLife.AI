@@ -85,10 +85,12 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
             request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
             dic["title"] = new Dictionary<String, Object> { ["enabled"] = true };
 
-        // 服务端联网工具：仅 deepseek-flash 支持，声明后由模型自行决定搜索或阅读链接
+        // 服务端联网工具：仅 deepseek-flash 支持；未显式指定时按用户提问自动判断
         var enableWebSearch = (request as ChatOptions)?.EnableWebSearch
             ?? (request as ChatCompletionRequest)?.EnableWebSearch
             ?? request["EnableWebSearch"] as Boolean?;
+        if (enableWebSearch == null && HasWebSearchIntent(request))
+            enableWebSearch = true;
         if (enableWebSearch == true &&
             model.Contains("deepseek-flash", StringComparison.OrdinalIgnoreCase) &&
             !(request.ToolChoice is String tc && tc.EqualIgnoreCase("none")))
@@ -125,6 +127,34 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
         }
 
         return dic;
+    }
+
+    // 搜索意图关键词：与 DashScope 的自动搜索保持同一套判断
+    private static readonly String[] _searchKeywords =
+    [
+        "搜索", "查一下", "查询", "查找", "找一找", "最新", "实时", "当前", "今天", "今日",
+        "新闻", "资讯", "股价", "股票", "天气", "汇率", "价格", "排行", "榜单",
+        "什么时候", "发布了吗", "有没有", "最近", "目前", "现在",
+        "search", "latest", "current", "today", "news", "price",
+    ];
+
+    /// <summary>判断最后一条用户消息是否包含联网搜索意图</summary>
+    /// <param name="request">统一请求</param>
+    /// <returns>包含链接或搜索关键词时返回 true</returns>
+    private static Boolean HasWebSearchIntent(IChatRequest request)
+    {
+        var text = request.Messages?.LastOrDefault(m => m.Role.EqualIgnoreCase("user"))?.Content as String;
+        if (text.IsNullOrEmpty()) return false;
+        if (text.Contains("http://", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("https://", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        foreach (var keyword in _searchKeywords)
+        {
+            if (text.Contains(keyword, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
     }
     #endregion
 

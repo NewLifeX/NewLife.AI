@@ -110,7 +110,7 @@ public class ChatCompletionRequest : IChatRequest
     /// <summary>联网搜索选项</summary>
     public Object? WebSearchOptions { get; set; }
 
-    /// <summary>服务端联网工具。true=声明 deepseek_web_search/deepseek_read_url 等内置工具</summary>
+    /// <summary>服务端联网工具。true=声明 deepseek_web_search/deepseek_read_url 等内置工具；false=不声明；null=按用户提问自动判断</summary>
     public Boolean? EnableWebSearch { get; set; }
 
     /// <summary>随机种子。可复现的确定性生成（OpenAI 原生支持，经 Items["Seed"] 透传）</summary>

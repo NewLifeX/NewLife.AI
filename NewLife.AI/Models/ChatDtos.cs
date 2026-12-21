@@ -15,7 +15,7 @@ public record SendMessageRequest(String Content, ThinkingMode ThinkingMode, IRea
     /// <summary>模型编号。当会话未绑定模型时，使用此字段指定的模型</summary>
     public Int32 ModelId { get; init; }
 
-    /// <summary>服务端联网工具。true=本轮声明 DeepSeek 等模型的内置联网搜索/网页读取工具；null/false=不声明</summary>
+    /// <summary>服务端联网工具。true=本轮声明 DeepSeek 等模型的内置联网搜索/网页读取工具；false=不声明；null=按用户提问自动判断</summary>
     public Boolean? EnableWebSearch { get; init; }
 
     /// <summary>客户端时区。浏览器 IANA 时区（如 Asia/Shanghai），用于计算用户本地日期</summary>

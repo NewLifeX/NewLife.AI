@@ -269,7 +269,7 @@ public class ChatOptions : IExtend
     /// <summary>联网搜索选项。OpenAI Chat Completions 的 web_search_options 参数</summary>
     public Object? WebSearchOptions { get; set; }
 
-    /// <summary>服务端联网工具。true=本轮声明服务商内置的联网搜索/网页读取工具；null/false=不声明</summary>
+    /// <summary>服务端联网工具。true=本轮声明服务商内置的联网搜索/网页读取工具；false=不声明；null=按用户提问自动判断</summary>
     /// <remarks>
     /// 与 <see cref="WebSearchOptions"/> 不同：这里声明的是由服务商在服务端执行的工具（如 DeepSeek 的
     /// <c>deepseek_web_search</c>、<c>deepseek_read_url</c>），模型自行决定是否搜索或阅读链接。
