@@ -49,7 +49,7 @@ public static class SseReader
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
             if (line == null) break;
 
             // 空行：派发当前消息

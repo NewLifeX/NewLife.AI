@@ -78,7 +78,7 @@ public class OllamaChatClient : AiClientBase, IModelListClient
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
             if (String.IsNullOrEmpty(line)) continue;
 
             // 流式错误：Ollama NDJSON 错误为 {"error":"..."}

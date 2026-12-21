@@ -204,7 +204,7 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
             if (line == null) break;
 
             if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
@@ -265,7 +265,7 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
             if (line == null) break;
 
             if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
@@ -470,7 +470,7 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var line = await reader.ReadLineAsync().ConfigureAwait(false);
+            var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
             if (line == null) break;
 
             // 兼容 data: 与 data: （部分服务商省略空格）
