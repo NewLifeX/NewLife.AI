@@ -17,7 +17,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>总开关 <see cref="IChatSetting.EnableSuggestedQuestionCache"/> 关闭时整个处理器直接透传：不读缓存、不回放、不回写。</para>
 /// </remarks>
 [ChatHandlerOrder(10)]
-public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHandlerScope, ITurnCompletedHandler
+public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHandlerScope, ITurnCompletedHandler, ITurnCompletedSourceScope
 {
     private const String HitKey = "SuggestedHit";
 

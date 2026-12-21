@@ -12,7 +12,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
 [ChatHandlerOrder(30)]
-public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope, ITurnCompletedHandler
+public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope, ITurnCompletedHandler, ITurnCompletedSourceScope
 {
     /// <summary>内联标题待返回标记。OnBefore 选择服务商内联标题时设置，OnAfter 据此决定是否回退</summary>
     public const String InlineTitlePendingKey = "InlineTitlePending";
