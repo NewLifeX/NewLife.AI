@@ -1,5 +1,6 @@
 using NewLife.AI.Handlers;
 using NewLife.AI.Interfaces;
+using NewLife.AI.Turns;
 
 namespace NewLife.AI.Models;
 
@@ -13,6 +14,9 @@ public class ChatFlowRequest
 {
     /// <summary>来源。Web / Gateway / Channel 等，供处理器做来源判断</summary>
     public ChatFlowSource Source { get; set; } = ChatFlowSource.Web;
+
+    /// <summary>本轮插件配置快照。为空表示调用方没有通过 Profile 选择插件组合</summary>
+    public TurnProfile? Profile { get; set; }
 
     /// <summary>当前用户编号</summary>
     public Int32 UserId { get; set; }

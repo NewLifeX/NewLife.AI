@@ -111,28 +111,54 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>客户端实例；不可用时返回 null</returns>
     protected virtual IChatClient? CreateClient(ModelConfig model) => modelService.CreateClient(model);
 
+    /// <summary>创建本轮插件配置快照。入口可覆盖以选择或替换插件组合</summary>
+    /// <param name="enableTools">是否启用工具循环</param>
+    /// <param name="enableFilters">是否启用客户端过滤器</param>
+    /// <returns>本轮配置快照</returns>
+    protected virtual TurnProfile CreateTurnProfile(Boolean enableTools, Boolean enableFilters = true)
+    {
+        var profile = new TurnProfile
+        {
+            Name = GetType().Name,
+            EnableTools = enableTools,
+            EnableFilters = enableFilters,
+            Persist = true,
+        };
+        foreach (var gate in TurnGates) profile.Gates.Add(gate);
+        foreach (var contributor in Contributors) profile.Contributors.Add(contributor);
+        foreach (var source in AnswerSources) profile.AnswerSources.Add(source);
+        foreach (var guard in OutputGuards) profile.OutputGuards.Add(guard);
+        foreach (var validator in Validators) profile.Validators.Add(validator);
+        foreach (var completed in CompletedHandlers) profile.CompletedHandlers.Add(completed);
+        return profile;
+    }
+
     /// <summary>创建消息层核心。派生类可覆盖以替换处理器、过滤器或工具装配。</summary>
     /// <param name="rawClient">原始模型客户端</param>
     /// <param name="request">对话流请求</param>
     /// <returns>消息层核心</returns>
-    protected virtual ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request) => new(
-        rawClient,
-        new ChatHandlerChain(request.Handlers ?? []),
-        request.EnableFilters ? ChatFilters : [],
-        request.EnableTools ? ToolProviders : [],
-        setting as IToolSetting,
-        log,
-        outputGuards: OutputGuards,
-        turnGates: TurnGates,
-        contributors: Contributors,
-        answerSources: AnswerSources,
-        validators: Validators,
-        completedHandlers: CompletedHandlers)
+    protected virtual ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
     {
-        Tracer = tracer,
-        ConfigureToolClient = ConfigureToolClient,
-        BudgetResolver = ResolveTokenBudget,
-    };
+        var profile = CreateTurnProfile(request.EnableTools, request.EnableFilters);
+        return new(
+            rawClient,
+            new ChatHandlerChain(request.Handlers ?? []),
+            profile.EnableFilters ? ChatFilters : [],
+            profile.EnableTools ? ToolProviders : [],
+            setting as IToolSetting,
+            log,
+            outputGuards: profile.OutputGuards,
+            turnGates: profile.Gates,
+            contributors: profile.Contributors,
+            answerSources: profile.AnswerSources,
+            validators: profile.Validators,
+            completedHandlers: profile.CompletedHandlers)
+        {
+            Tracer = tracer,
+            ConfigureToolClient = ConfigureToolClient,
+            BudgetResolver = ResolveTokenBudget,
+        };
+    }
 
     /// <summary>工具客户端装配后的扩展点。派生类可挂检查点、审批等钩子</summary>
     /// <param name="client">工具客户端</param>
@@ -231,6 +257,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             Handlers = [.. ResolveChain(flow).Handlers],
             EnableFilters = true,
             EnableTools = enableTools,
+            Profile = CreateTurnProfile(enableTools),
         };
 
         foreach (var kv in flow.Items)

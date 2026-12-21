@@ -1385,6 +1385,7 @@ public class ChatFlowCore(
         var context = new MessageFlowContext
         {
             UserId = request.UserId,
+            Profile = request.Profile,
             Conversation = conversation,
             ModelConfig = model,
             UserMessage = request.UserMessage as DbChatMessage,

@@ -1,5 +1,6 @@
-﻿using System.Text;
+using System.Text;
 using NewLife.AI.Interfaces;
+using NewLife.AI.Turns;
 
 namespace NewLife.ChatAI.Services;
 
@@ -15,6 +16,9 @@ public class MessageFlowContext : IChatContext
 
     /// <summary>入口类型。区分 Stream/Regenerate/RegenerateStream/EditAndResendStream/ResumeBackground</summary>
     public FlowKind Kind { get; set; }
+
+    /// <summary>本轮插件配置快照</summary>
+    public TurnProfile? Profile { get; set; }
 
     /// <summary>当前用户编号</summary>
     public Int32 UserId { get; set; }

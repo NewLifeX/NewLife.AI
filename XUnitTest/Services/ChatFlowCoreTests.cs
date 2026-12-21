@@ -643,6 +643,25 @@ public class ChatFlowCoreTests
         Assert.Equal(TurnStatus.Completed, completed.Last!.Status);
     }
 
+    [Fact]
+    [DisplayName("TurnProfile_从请求写入上下文并可打印核对")]
+    public async Task StreamAsync_TurnProfile_CopiedToContext()
+    {
+        var handler = new CaptureProfileHandler();
+        var profile = new TurnProfile { Name = "web-test", EnableTools = true, Persist = true };
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+        var request = CreateRequest();
+        request.Profile = profile;
+
+        await foreach (var ev in core.StreamAsync(request)) { }
+
+        Assert.Same(profile, handler.Profile);
+        var text = profile.ToString();
+        Assert.Contains("web-test", text);
+        Assert.Contains("tools=True", text);
+        Assert.Contains("guards=0", text);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -736,6 +755,23 @@ public class ChatFlowCoreTests
         public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
         {
             Outcome = context[TurnOutcome.ContextKey] as TurnOutcome;
+            return Task.CompletedTask;
+        }
+
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
+    }
+
+    private sealed class CaptureProfileHandler : IChatHandler
+    {
+        public TurnProfile? Profile { get; private set; }
+
+        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
+
+        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+        {
+            Profile = (context as MessageFlowContext)?.Profile;
             return Task.CompletedTask;
         }
 
