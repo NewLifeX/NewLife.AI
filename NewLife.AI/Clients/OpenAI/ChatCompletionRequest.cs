@@ -515,6 +515,7 @@ public class ChatCompletionRequest : IChatRequest
                     ReasoningContent = msg.ReasoningContent,
                     Refusal = msg.Refusal,
                     Annotations = msg.Annotations,
+                    ServerToolCalls = msg.ServerToolCalls,
                     ToolCalls = msg.ToolCalls,
                     Contents = msg.Contents,
                 };

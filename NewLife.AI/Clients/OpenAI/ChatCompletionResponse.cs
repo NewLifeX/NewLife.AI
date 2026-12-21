@@ -218,6 +218,7 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
             Model = response.Model,
             SystemFingerprint = response.SystemFingerprint,
             ServiceTier = response.ServiceTier,
+            Title = response.Title,
         };
 
         if (response.Messages != null)
@@ -231,6 +232,7 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
                     Message = choice.Message,
                     FinishReason = choice.FinishReason?.ToApiString(),
                     Logprobs = choice.Logprobs,
+                    ServerToolEvent = choice.ServerToolEvent,
                 });
             }
             result.Choices = choices;
@@ -254,6 +256,9 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
             Object = "chat.completion.chunk",
             Created = ToUnixSeconds(chunk.Created > DateTimeOffset.MinValue ? chunk.Created : DateTimeOffset.UtcNow),
             Model = chunk.Model,
+            SystemFingerprint = chunk.SystemFingerprint,
+            ServiceTier = chunk.ServiceTier,
+            Title = chunk.Title,
         };
 
         if (chunk.Messages != null)
@@ -267,6 +272,7 @@ public class ChatCompletionResponse : IChatResponse, ITitledChatResponse
                     Delta = choice.Delta,
                     FinishReason = choice.FinishReason?.ToApiString(),
                     Logprobs = choice.Logprobs,
+                    ServerToolEvent = choice.ServerToolEvent,
                 });
             }
             result.Choices = choices;

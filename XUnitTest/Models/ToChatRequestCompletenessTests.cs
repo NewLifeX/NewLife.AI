@@ -1,9 +1,11 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Clients.Gemini;
 using NewLife.AI.Clients.Ollama;
+using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Models;
 using Xunit;
 
@@ -86,5 +88,23 @@ public class ToChatRequestCompletenessTests
 
         Assert.Equal("思考过程", result.Messages[0].ReasoningContent);
         Assert.Equal("回答", result.Messages[0].Content);
+    }
+
+    [Fact]
+    [DisplayName("ChatCompletionRequest—ToChatRequest保留服务端工具调用")]
+    public void OpenAI_ToChatRequest_PreservesServerToolCalls()
+    {
+        var serverCalls = new Dictionary<String, Object> { ["type"] = "web_search", ["signature"] = "sig-1" };
+        var request = new ChatCompletionRequest
+        {
+            Model = "deepseek-chat",
+            Messages = [new ChatMessage { Role = "assistant", Content = "回答", ServerToolCalls = serverCalls }],
+        };
+
+        var result = request.ToChatRequest();
+        var roundTrip = ChatCompletionRequest.FromChatRequest(result);
+
+        Assert.Same(serverCalls, result.Messages[0].ServerToolCalls);
+        Assert.Same(serverCalls, roundTrip.Messages[0].ServerToolCalls);
     }
 }

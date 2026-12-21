@@ -421,5 +421,63 @@ public class ChatCompletionResponseTests
         Assert.Equal(1700000000, result.Created);
         Assert.StartsWith("chatcmpl-", result.Id);
     }
+
+    [Fact]
+    [DisplayName("From—保留标题、指纹、服务等级与工具事件")]
+    public void From_PreservesMetadataAndServerToolEvent()
+    {
+        var serverEvent = new Dictionary<String, Object> { ["type"] = "call_started" };
+        var response = new ChatResponse
+        {
+            Id = "resp-meta",
+            Object = "chat.completion",
+            Model = "deepseek-chat",
+            Title = "会话标题",
+            SystemFingerprint = "fp-1",
+            ServiceTier = "default",
+        };
+        response.Add("hi", finishReason: FinishReason.Stop).ServerToolEvent = serverEvent;
+
+        var result = ChatCompletionResponse.From(response);
+        var roundTrip = result.ToChatResponse();
+
+        Assert.Equal("会话标题", result.Title);
+        Assert.Equal("fp-1", result.SystemFingerprint);
+        Assert.Equal("default", result.ServiceTier);
+        Assert.Same(serverEvent, result.Choices![0].ServerToolEvent);
+        Assert.Equal("会话标题", roundTrip.Title);
+        Assert.Equal("fp-1", roundTrip.SystemFingerprint);
+        Assert.Equal("default", roundTrip.ServiceTier);
+        Assert.Same(serverEvent, roundTrip.Messages![0].ServerToolEvent);
+    }
+
+    [Fact]
+    [DisplayName("FromChunk—保留标题、指纹、服务等级与工具事件")]
+    public void FromChunk_PreservesMetadataAndServerToolEvent()
+    {
+        var serverEvent = new Dictionary<String, Object> { ["type"] = "call_completed" };
+        var chunk = new ChatResponse
+        {
+            Id = "chunk-meta",
+            Object = "chat.completion.chunk",
+            Model = "deepseek-chat",
+            Title = "流式标题",
+            SystemFingerprint = "fp-2",
+            ServiceTier = "default",
+        };
+        chunk.AddDelta("hi", finishReason: FinishReason.Stop).ServerToolEvent = serverEvent;
+
+        var result = ChatCompletionResponse.FromChunk(chunk);
+        var roundTrip = result.ToChatResponse();
+
+        Assert.Equal("流式标题", result.Title);
+        Assert.Equal("fp-2", result.SystemFingerprint);
+        Assert.Equal("default", result.ServiceTier);
+        Assert.Same(serverEvent, result.Choices![0].ServerToolEvent);
+        Assert.Equal("流式标题", roundTrip.Title);
+        Assert.Equal("fp-2", roundTrip.SystemFingerprint);
+        Assert.Equal("default", roundTrip.ServiceTier);
+        Assert.Same(serverEvent, roundTrip.Messages![0].ServerToolEvent);
+    }
     #endregion
 }
