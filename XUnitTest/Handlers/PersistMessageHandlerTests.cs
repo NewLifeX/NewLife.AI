@@ -291,6 +291,23 @@ public class PersistMessageHandlerTests
         Assert.Contains("引用不完整", flow.UserMessage.ContextMeta);
     }
 
+    [Fact]
+    [DisplayName("OnAfter—本轮 TurnProfile 名称与摘要写入 ContextMeta")]
+    public async Task OnAfter_TurnProfile_WrittenToContextMeta()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        flow.UserMessage = new DbChatMessage { Id = 2, Role = "user" };
+        flow.Profile = new TurnProfile { Name = "web-test", EnableTools = true };
+
+        try { await handler.OnAfter(flow, CancellationToken.None); }
+        catch { /* DB 未就绪时忽略持久化异常 */ }
+
+        Assert.NotNull(flow.UserMessage.ContextMeta);
+        Assert.Contains("web-test", flow.UserMessage.ContextMeta);
+        Assert.Contains("tools=True", flow.UserMessage.ContextMeta);
+    }
+
     #endregion
 
     // ── 工厂方法 ──────────────────────────────────────────────────────────

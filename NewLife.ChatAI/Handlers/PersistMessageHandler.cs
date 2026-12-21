@@ -228,6 +228,11 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
         };
         if (context[TurnOutcome.ContextKey] is TurnOutcome outcome && outcome.Warnings.Count > 0)
             meta.ValidationWarnings = [.. outcome.Warnings];
+        if (context is MessageFlowContext flowContext && flowContext.Profile != null)
+        {
+            meta.TurnProfileName = flowContext.Profile.Name;
+            meta.TurnProfileSummary = flowContext.Profile.ToString();
+        }
 
 #if STARCHAT
         // 分段来源：StarChat 的 PromptAssemblyLog 记录技能/记忆/知识等取舍

@@ -55,6 +55,12 @@ public class ChatContextMeta
     /// <summary>轮次校验告警。由 ITurnValidator 写入，只记录，不修改回复正文</summary>
     public IList<String> ValidationWarnings { get; set; } = [];
 
+    /// <summary>本轮使用的插件配置名。来自 TurnProfile.Name</summary>
+    public String? TurnProfileName { get; set; }
+
+    /// <summary>本轮插件配置摘要。记录各插件位数量，便于排障核对</summary>
+    public String? TurnProfileSummary { get; set; }
+
     /// <summary>是否为历史旧数据。true 表示没有新字段，SystemHead 由旧的 ThinkingContent 回退而来</summary>
     public Boolean Legacy { get; set; }
 
