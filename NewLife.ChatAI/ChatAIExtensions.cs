@@ -82,7 +82,9 @@ public static class ChatAIExtensions
         services.AddSingleton<TitleGenerationHandler>();
         services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. OnBefore 选择/启动内联标题
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. 轮次完成后回退生成标题
-        services.AddSingleton<IChatHandler, LearningHandler>();         // 4. OnBefore 注入记忆 / OnAfter 自学习分析（火焰即忘）
+        services.AddSingleton<LearningHandler>();
+        services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<LearningHandler>()); // 4. OnBefore 注入记忆
+        services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<LearningHandler>()); // 4. 轮次完成后触发自学习分析
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler, UsageRecordHandler>(); // 5. 轮次完成后写入用量
         services.AddSingleton<IChatHandler, PersistMessageHandler>();   // 6. OnAfter 最后落库消息/会话
 

@@ -1,4 +1,5 @@
-﻿using NewLife.Log;
+using NewLife.AI.Turns;
+using NewLife.Log;
 
 namespace NewLife.ChatAI.Handlers;
 
@@ -16,10 +17,22 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="chatSetting">配置</param>
 /// <param name="log">日志</param>
 [ChatHandlerOrder(110)]
-public class LearningHandler(ConversationAnalysisService analysisService, ChatSetting chatSetting, ILog log) : ChatHandlerBase
+public class LearningHandler(ConversationAnalysisService analysisService, ChatSetting chatSetting, ILog log) : ChatHandlerBase, ITurnCompletedHandler
 {
-    ///// <inheritdoc/>
-    //public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
+    /// <inheritdoc/>
+    /// <remarks>入链只保留 Before 记忆注入；自学习分析已迁到 <see cref="ITurnCompletedHandler"/>。</remarks>
+    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
+
+    /// <summary>轮次完成副作用：触发自学习分析（火焰即忘）</summary>
+    /// <param name="completed">本轮完成信息</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns></returns>
+    public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+    {
+        if (completed.Context != null)
+            return new ValueTask(OnAfter(completed.Context, cancellationToken));
+        return ValueTask.CompletedTask;
+    }
 
     /// <inheritdoc/>
     public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
