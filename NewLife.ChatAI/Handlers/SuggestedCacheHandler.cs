@@ -24,7 +24,7 @@ public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHa
     public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After | ChatHandlerCapabilities.Interceptor;
 
     /// <inheritdoc/>
-    /// <remarks>推荐问题缓存以 ConversationId 为 key，无持久化会话的渠道/网关场景无意义，仅在 Web 来源启用</remarks>
+    /// <remarks>推荐问题缓存按问题内容跨用户共享，仅适用于 Web 对话；重新生成、编辑重发始终回到模型</remarks>
     public ChatFlowSource SupportedSources => ChatFlowSource.Web;
 
     /// <inheritdoc/>
@@ -52,13 +52,112 @@ public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHa
             _ = Task.Run(() => cached.RecordHit());
         }
 
+        TryHit(context);
         return Task.CompletedTask;
+    }
+
+    /// <summary>匹配推荐问题缓存，命中时设置后续跳过并记录热度</summary>
+    /// <param name="context">当前对话上下文</param>
+    /// <returns>命中缓存时返回缓存记录，否则返回 null</returns>
+    internal SuggestedQuestion? TryHit(IChatContext context)
+    {
+        if (!setting.EnableSuggestedQuestionCache) return null;
+
+        // 重新生成和编辑重发必须真正回到模型；命中缓存会把上一次失败回复原样不断回放，用户永远无法恢复
+        if (!CanReuseCachedReply(context.Kind)) return null;
+
+        var content = context.UserMessage?.Content;
+        if (content.IsNullOrEmpty()) return null;
+
+        var cached = SuggestedQuestion.FindCachedTodayByQuestion(content);
+        if (cached == null) return null;
+
+        // 跳过后续处理器，直接回放缓存内容
+        context.FlowControl = ChatFlowControl.SkipRemaining;
+        context[HitKey] = cached;
+        DefaultSpan.Current?.AppendTag(cached.Title!);
+        // fire-and-forget：记录命中，更新热度分数，不阻塞主流程
+        _ = Task.Run(() => cached.RecordHit());
+
+        return cached;
     }
 
     /// <summary>是否允许使用推荐问题缓存。只有发送新消息时才回放缓存，重新生成或编辑重发始终重新调用模型。</summary>
     /// <param name="kind">消息流入口类型</param>
     /// <returns>允许命中缓存时返回 true</returns>
     internal static Boolean CanReuseCachedReply(FlowKind kind) => kind == FlowKind.Stream;
+
+    /// <summary>把缓存回答回放为统一流式事件，并同步上下文收集器供后续持久化</summary>
+    /// <param name="context">当前对话上下文</param>
+    /// <param name="cached">命中的推荐问题缓存</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>与模型流一致的事件序列；源消息缺失时返回空序列</returns>
+    internal async IAsyncEnumerable<ChatStreamEvent> ReplayAsync(IChatContext context, SuggestedQuestion cached, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (cached == null) throw new ArgumentNullException(nameof(cached));
+        if (context is not MessageFlowContext flow) throw new ArgumentException("The cache handler requires MessageFlowContext.", nameof(context));
+
+        var sourceMsg = DbChatMessage.FindById(cached.MessageId);
+        if (sourceMsg == null) yield break;
+
+        // 同步填充上下文收集器，让统一的落库与引用处理沿用正常回复链路
+        flow.Content = sourceMsg.Content;
+        flow.ThinkingContent = sourceMsg.ThinkingContent;
+        flow.ToolCalls.AddRange(ParseToolCalls(sourceMsg.ToolCalls));
+        flow["ServerToolCalls"] = sourceMsg.ServerToolCalls;
+
+        if (!sourceMsg.ThinkingContent.IsNullOrEmpty())
+        {
+            await foreach (var chunk in ThrottleTextAsync(sourceMsg.ThinkingContent, CachedChunkSize, CachedDelayMs, cancellationToken).ConfigureAwait(false))
+            {
+                flow.ThinkingBuilder.Append(chunk);
+                yield return ChatStreamEvent.ThinkingDelta(chunk);
+            }
+        }
+
+        foreach (var tc in flow.ToolCalls)
+        {
+            if (tc.Id.IsNullOrEmpty()) continue;
+
+            yield return ChatStreamEvent.ToolCallStart(tc.Id, tc.Name, tc.Arguments);
+            if (tc.Status == ToolCallStatus.Error || tc.IsError == true)
+            {
+                var error = tc.Result ?? tc.LlmResult ?? String.Empty;
+                var failed = ChatStreamEvent.ToolCallError(tc.Id, error);
+                failed.Name = tc.Name;
+                yield return failed;
+            }
+            else
+            {
+                var done = ChatStreamEvent.ToolCallDone(tc.Id, tc.Result);
+                done.Name = tc.Name;
+                yield return done;
+            }
+        }
+
+        await foreach (var chunk in ThrottleTextAsync(sourceMsg.Content ?? String.Empty, CachedChunkSize, CachedDelayMs, cancellationToken).ConfigureAwait(false))
+        {
+            flow.ContentBuilder.Append(chunk);
+            yield return ChatStreamEvent.ContentDelta(chunk);
+        }
+    }
+
+    /// <summary>解析缓存中的工具调用记录，忽略历史遗留的非法 JSON</summary>
+    /// <param name="json">工具调用 JSON</param>
+    /// <returns>工具调用列表</returns>
+    internal static List<ToolCallDto> ParseToolCalls(String? json)
+    {
+        if (json.IsNullOrEmpty()) return [];
+
+        try
+        {
+            return json.ToJsonEntity<List<ToolCallDto>>() ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -70,64 +169,29 @@ public class SuggestedCacheHandler(IChatSetting setting) : IChatHandler, IChatHa
             yield break;
         }
 
-        // 命中：从关联的助手消息读取并全量回放（含工具调用）
+        // 命中：从关联的助手消息读取并回放；源消息缺失时降级走正常 LLM 路径
         var sourceMsg = DbChatMessage.FindById(cached.MessageId);
         if (sourceMsg == null)
         {
-            // 关联消息已丢失，降级走正常 LLM 路径
             await foreach (var ev in next(cancellationToken).ConfigureAwait(false))
                 yield return ev;
             yield break;
         }
 
-        if (context.AssistantMessage is not DbChatMessage msg)
-        {
-            msg = new DbChatMessage { Role = "assistant", Enable = true };
-        }
-        msg.ConversationId = context.Conversation.Id;
-        msg.Content = sourceMsg.Content;
-        msg.ThinkingContent = sourceMsg.ThinkingContent;
-        msg.ToolCalls = sourceMsg.ToolCalls;
-        msg.ServerToolCalls = sourceMsg.ServerToolCalls;
-        msg.Save();
-        context.AssistantMessage = msg;
+        await foreach (var ev in ReplayAsync(context, cached, cancellationToken).ConfigureAwait(false))
+            yield return ev;
 
-        // 1. 思考过程
-        if (!sourceMsg.ThinkingContent.IsNullOrEmpty())
+        if (!sourceMsg.ServerToolCalls.IsNullOrEmpty())
         {
-            // STARCHAT：压缩存储由实体 OnLoad 自动还原明文，此处直接读属性回放给前端
-            var thinking = sourceMsg.ThinkingContent;
-            if (!thinking.IsNullOrEmpty())
+            var citations = ExtractWebCitations(sourceMsg.ServerToolCalls);
+            if (!citations.IsNullOrEmpty())
             {
-                await foreach (var chunk in ThrottleTextAsync(thinking!, CachedChunkSize, CachedDelayMs, cancellationToken))
-                    yield return new ChatStreamEvent { Type = "thinking_delta", Content = chunk };
+                context["WebCitations"] = citations;
+                yield return ChatStreamEvent.WebCitationEvent(citations);
             }
         }
 
-        // 2. 工具调用
-        if (!sourceMsg.ToolCalls.IsNullOrEmpty())
-        {
-            var toolCallDtos = sourceMsg.ToolCalls.ToJsonEntity<List<ToolCallDto>>();
-            if (toolCallDtos != null)
-            {
-                foreach (var tc in toolCallDtos)
-                {
-                    yield return new ChatStreamEvent { Type = "tool_call_start", ToolCallId = tc.Id, Name = tc.Name, Arguments = tc.Arguments };
-                    yield return new ChatStreamEvent { Type = "tool_call_done", ToolCallId = tc.Id, Name = tc.Name, Result = tc.Result };
-                }
-            }
-        }
-
-        // 3. 正文内容
-        await foreach (var chunk in ThrottleTextAsync(sourceMsg.Content ?? String.Empty, CachedChunkSize, CachedDelayMs, cancellationToken))
-            yield return new ChatStreamEvent { Type = "content_delta", Content = chunk };
-
-        // 4. 联网来源。推荐问题缓存命中不会重新调用模型，但历史来源仍需回放，避免与真实回答的展示不一致
-        var sourceJson = ExtractWebCitations(sourceMsg.ServerToolCalls);
-        if (!sourceJson.IsNullOrEmpty())
-            yield return ChatStreamEvent.WebCitationEvent(sourceJson);
-
-        yield return new ChatStreamEvent { Type = "message_done" };
+        yield return new ChatStreamEvent { Type = "message_done", Usage = context.Usage };
     }
 
     /// <summary>把 server_tool_calls 中候选的 sources/page 展平为前端可消费的网页引用数组。</summary>
