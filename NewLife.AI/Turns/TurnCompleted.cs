@@ -16,6 +16,15 @@ public sealed class TurnCompleted
     /// <summary>入口来源。完成处理器可据此只处理需要的入口</summary>
     public ChatFlowSource Source { get; set; }
 
+    /// <summary>当前用户编号</summary>
+    public Int32 UserId { get; set; }
+
+    /// <summary>用户消息实体，可能为空</summary>
+    public IChatMessage? UserMessage { get; set; }
+
+    /// <summary>本轮用户输入文本，可能为空</summary>
+    public String? UserInput { get; set; }
+
     /// <summary>会话实体，可能为空</summary>
     public IConversation? Conversation { get; set; }
 
