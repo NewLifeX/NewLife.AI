@@ -48,6 +48,9 @@ public sealed class TurnProfile
     /// <summary>可选上下文折叠策略；为空时使用默认实现</summary>
     public IStepContextFoldPolicy? ContextFoldPolicy { get; set; }
 
+    /// <summary>可选连续失败处理策略；为空时使用默认实现</summary>
+    public IStepFailurePolicy? FailurePolicy { get; set; }
+
     /// <summary>把配置中的步骤策略应用到工具循环客户端；未配置的策略保持客户端默认值</summary>
     /// <param name="client">待配置的工具循环客户端</param>
     public void ApplyTo(ToolChatClient client)
@@ -57,6 +60,7 @@ public sealed class TurnProfile
         if (DedupPolicy != null) client.DedupPolicy = DedupPolicy;
         if (ToolResultFactory != null) client.ToolResultFactory = ToolResultFactory;
         if (ContextFoldPolicy != null) client.ContextFoldPolicy = ContextFoldPolicy;
+        if (FailurePolicy != null) client.FailurePolicy = FailurePolicy;
     }
 
     /// <summary>打印配置名称、开关与各插件数量，便于启动或排障时核对</summary>

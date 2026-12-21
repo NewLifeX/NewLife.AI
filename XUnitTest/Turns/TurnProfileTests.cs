@@ -33,6 +33,7 @@ public class TurnProfileTests
         var dedup = new StepDeduplicationPolicy();
         var resultFactory = new StepToolResultFactory();
         var fold = new StepContextFoldPolicy();
+        var failure = new StepFailurePolicy();
         var profile = new TurnProfile
         {
             Name = "web-test",
@@ -40,6 +41,7 @@ public class TurnProfileTests
             DedupPolicy = dedup,
             ToolResultFactory = resultFactory,
             ContextFoldPolicy = fold,
+            FailurePolicy = failure,
         };
         using var client = new ToolChatClient(new DummyInnerClient());
 
@@ -49,6 +51,7 @@ public class TurnProfileTests
         Assert.Same(dedup, client.DedupPolicy);
         Assert.Same(resultFactory, client.ToolResultFactory);
         Assert.Same(fold, client.ContextFoldPolicy);
+        Assert.Same(failure, client.FailurePolicy);
     }
 
     [Fact]

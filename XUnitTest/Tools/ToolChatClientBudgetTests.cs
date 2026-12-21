@@ -161,6 +161,43 @@ public class ToolChatClientBudgetTests
         }
     }
 
+    private sealed class CountingFailurePolicy : IStepFailurePolicy
+    {
+        private readonly StepFailurePolicy _inner = new();
+
+        public Int32 Calls { get; private set; }
+
+        public Boolean Evaluate(IList<ToolCallSummary> roundSummaries, IList<ChatMessage> workMessages, StepFailureState state, Int32 escalationThreshold, RunBudget? budget)
+        {
+            Calls++;
+            return _inner.Evaluate(roundSummaries, workMessages, state, escalationThreshold, budget);
+        }
+    }
+
+    [Fact]
+    [DisplayName("自定义连续失败策略被注入后替代默认策略并参与终止判断")]
+    public async Task CustomFailurePolicy_IsUsedForConsecutiveErrors()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider { Throw = true };
+        inner.Enqueue(ToolRound("tool", ("c1", "test_tool", "{\"i\":1}")));
+        inner.Enqueue(ToolRound("tool", ("c2", "test_tool", "{\"i\":2}")));
+        var policy = new CountingFailurePolicy();
+        using var client = new ToolChatClient(inner, provider)
+        {
+            Budget = new RunBudget { MaxConsecutiveErrorRounds = 2 },
+            EscalationThreshold = 10,
+            FailurePolicy = policy,
+        };
+
+        var response = await client.GetResponseAsync(NewRequest());
+        var run = Assert.IsType<ChatResponse>(response).ToolRun;
+
+        Assert.True(policy.Calls >= 2);
+        Assert.Equal(ToolLoopStopReason.MaxConsecutiveErrors, run!.StopReason);
+        Assert.Equal(2, run.ToolCalls);
+    }
+
     [Fact]
     [DisplayName("自定义预算策略被注入后替代默认预算检查")]
     public async Task CustomBudgetPolicy_IsUsedForModelAndToolChecks()

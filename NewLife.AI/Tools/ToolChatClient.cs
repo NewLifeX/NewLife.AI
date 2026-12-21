@@ -66,6 +66,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>上下文折叠策略。默认把早期已消费工具步压缩为摘要，保留最近一组完整</summary>
     public IStepContextFoldPolicy ContextFoldPolicy { get; set; } = new StepContextFoldPolicy();
 
+    /// <summary>连续失败处理策略。默认整轮全失败才计数，达阈值注入换思路提示，达预算上限终止循环</summary>
+    public IStepFailurePolicy FailurePolicy { get; set; } = new StepFailurePolicy();
+
     /// <summary>工具审批提供者。设置后在每次工具执行前请求审批，未设置时直接执行</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
@@ -780,8 +783,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         public List<ChatMessage>? Messages { get; set; }
         public Stopwatch Watch { get; } = Stopwatch.StartNew();
         public Int32 FallbackEstimatedTokens;
-        public Int32 ConsecutiveFailureRounds;
-        public Int32 ConsecutiveErrorRounds;
+        public StepFailureState Failure { get; } = new();
         public Int32 ModelCalls;
         public Int32 ToolCalls;
         public Int32 RejectedCalls;
@@ -1059,7 +1061,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         if (OnLoopIteration == null) return;
 
         var totalTokens = accumulatedUsage?.TotalTokens ?? state.FallbackEstimatedTokens;
-        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, roundSummaries, state.ConsecutiveFailureRounds);
+        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, roundSummaries, state.Failure.ConsecutiveFailureRounds);
         try
         {
             var task = OnLoopIteration.Invoke(loopState, cancellationToken);
@@ -1268,39 +1270,11 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <param name="state">本次请求的运行状态</param>
     private void EvaluateFailureAndEscalate(List<ToolCallSummary> roundSummaries, List<ChatMessage> workMessages, LoopState state)
     {
-        var allFailed = roundSummaries.Count > 0 && roundSummaries.All(s => s.IsError);
-        if (allFailed)
-        {
-            state.ConsecutiveFailureRounds++;
-            state.ConsecutiveErrorRounds++;
-        }
-        else
-        {
-            state.ConsecutiveFailureRounds = 0;
-            state.ConsecutiveErrorRounds = 0;
-        }
+        if (!FailurePolicy.Evaluate(roundSummaries, workMessages, state.Failure, EscalationThreshold, ResolveBudget())) return;
 
-        if (EscalationThreshold > 0 && state.ConsecutiveFailureRounds >= EscalationThreshold)
-        {
-            // 具名失败工具（对标 Harness 实证：具体错误/指引比泛化提示显著提升模型自修复率 31%→78%）
-            var failedNames = String.Join("、", roundSummaries.Where(s => s.IsError).Select(s => s.ToolName).Distinct());
-            workMessages.Add(new ChatMessage
-            {
-                Role = "user",
-                Content = failedNames.IsNullOrEmpty()
-                    ? L.T("[System] Tools have failed for {0} consecutive rounds. Try a different approach, or call the ask_user tool to ask the user for help.", state.ConsecutiveFailureRounds)
-                    : L.T("[System] Tool calls have failed for {0} consecutive rounds (failed tools: {1}). Stop retrying the same tools; change the arguments or switch to another tool or approach, and call the ask_user tool if help is needed.", state.ConsecutiveFailureRounds, failedNames)
-            });
-            state.ConsecutiveFailureRounds = 0;
-        }
-
-        var maxErrors = ResolveBudget()?.MaxConsecutiveErrorRounds ?? 0;
-        if (maxErrors > 0 && state.ConsecutiveErrorRounds >= maxErrors)
-        {
-            state.StopReason = ToolLoopStopReason.MaxConsecutiveErrors;
-            state.BudgetExhausted = true;
-            WriteLog("Tool calls failed for {0} consecutive rounds; aborting the tool loop", state.ConsecutiveErrorRounds);
-        }
+        state.StopReason = ToolLoopStopReason.MaxConsecutiveErrors;
+        state.BudgetExhausted = true;
+        WriteLog("Tool calls failed for {0} consecutive rounds; aborting the tool loop", state.Failure.ConsecutiveErrorRounds);
     }
 
     /// <summary>发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对。宿主压缩/硬截断可能拆散配对，
