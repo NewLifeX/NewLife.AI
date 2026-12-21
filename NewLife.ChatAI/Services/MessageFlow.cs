@@ -120,6 +120,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var profile = new TurnProfile
         {
             Name = GetType().Name,
+            Source = ProfileSource,
             EnableTools = enableTools,
             EnableFilters = enableFilters,
             Persist = true,
@@ -129,7 +130,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         foreach (var source in AnswerSources) profile.AnswerSources.Add(source);
         foreach (var guard in OutputGuards) profile.OutputGuards.Add(guard);
         foreach (var validator in Validators) profile.Validators.Add(validator);
-        foreach (var completed in CompletedHandlers) profile.CompletedHandlers.Add(completed);
+        foreach (var completed in CompletedHandlers)
+        {
+            if (completed is ITurnCompletedSourceScope scope && !scope.SupportedSources.HasFlag(ProfileSource)) continue;
+            profile.CompletedHandlers.Add(completed);
+        }
         return profile;
     }
 
@@ -163,6 +168,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             BudgetResolver = ResolveTokenBudget,
         };
     }
+
+    /// <summary>本入口的轮次来源，供 <see cref="CreateTurnProfile"/> 按入口筛选带来源范围的完成处理器</summary>
+    protected virtual ChatFlowSource ProfileSource => ChatFlowSource.Web;
 
     /// <summary>工具客户端装配后的扩展点。派生类可挂检查点、审批等钩子</summary>
     /// <param name="client">工具客户端</param>

@@ -1,4 +1,5 @@
 using NewLife.AI.Tools;
+using NewLife.AI.Handlers;
 
 namespace NewLife.AI.Turns;
 
@@ -8,6 +9,9 @@ public sealed class TurnProfile
 {
     /// <summary>配置名称，通常取入口类型名</summary>
     public String Name { get; set; } = "default";
+
+    /// <summary>本轮入口来源，供按入口选择插件与策略</summary>
+    public ChatFlowSource Source { get; set; } = ChatFlowSource.Web;
 
     /// <summary>是否持久化本轮消息</summary>
     public Boolean Persist { get; set; } = true;

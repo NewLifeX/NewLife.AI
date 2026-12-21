@@ -67,17 +67,13 @@ public class UsageRecordHandlerTests
     }
 
     [Fact]
-    [DisplayName("完成处理器—网关来源不记录，由网关出口统一记录")]
-    public async Task HandleAsync_GatewaySource_Skipped()
+    [DisplayName("来源范围—只声明 Web 与 Channel，网关由入口 profile 过滤")]
+    public void SupportedSources_ExcludeGateway()
     {
-        var service = new CountingUsageService();
-        var handler = new UsageRecordHandler(service);
-        await handler.HandleAsync(new TurnCompleted
-        {
-            Source = ChatFlowSource.Gateway,
-            Usage = new UsageDetails { TotalTokens = 3 },
-        });
-        Assert.Equal(0, service.Count);
+        var handler = new UsageRecordHandler(null);
+
+        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Channel, handler.SupportedSources);
+        Assert.False(handler.SupportedSources.HasFlag(ChatFlowSource.Gateway));
     }
 
     [Fact]

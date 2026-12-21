@@ -1,11 +1,15 @@
+using NewLife.AI.Handlers;
 using NewLife.AI.Turns;
 
 namespace NewLife.ChatAI.Handlers;
 
 /// <summary>用量入库处理器。轮次完成后通过 <see cref="UsageService"/> 记录 Token 使用、调用次数等度量</summary>
 /// <param name="usageService">用量服务（可为 null）</param>
-public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHandler
+public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHandler, ITurnCompletedSourceScope
 {
+    /// <inheritdoc/>
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;
+
     ///// <inheritdoc/>
     //public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -16,7 +20,6 @@ public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHand
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
         if (usageService == null || completed.Usage == null) return ValueTask.CompletedTask;
-        if (!completed.Source.HasFlag(ChatFlowSource.Web) && !completed.Source.HasFlag(ChatFlowSource.Channel)) return ValueTask.CompletedTask;
 
         if (completed.Usage.FinishReason.IsNullOrEmpty()) completed.Usage.FinishReason = completed.FinishReason;
         usageService.Record(completed.Conversation, completed.AssistantMessage, null, completed.ModelConfig, completed.Usage, "Chat");

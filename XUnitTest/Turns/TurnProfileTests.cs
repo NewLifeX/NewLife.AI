@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Agents;
 using NewLife.AI.Clients;
+using NewLife.AI.Handlers;
 using NewLife.AI.Tools;
 using NewLife.AI.Turns;
+using NewLife.ChatAI;
+using NewLife.Log;
 using Xunit;
 
 namespace XUnitTest.Turns;
@@ -33,6 +37,42 @@ public class TurnProfileTests
             => Task.FromResult(ToolApprovalResult.Allow);
         public Task<ToolApprovalRequest?> CreateDeferredApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
             => Task.FromResult<ToolApprovalRequest?>(null);
+    }
+
+    private sealed class ScopedHandler(ChatFlowSource sources) : ITurnCompletedHandler, ITurnCompletedSourceScope
+    {
+        public ChatFlowSource SupportedSources { get; } = sources;
+        public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+    }
+
+    private sealed class TestFlow(IServiceProvider services, ChatFlowSource source) : NewLife.ChatAI.Services.MessageFlow(null!, null, new ChatSetting(), null, Logger.Null, services)
+    {
+        protected override ChatFlowSource ProfileSource => source;
+        public TurnProfile BuildProfile() => CreateTurnProfile(false);
+    }
+
+    [Fact]
+    [DisplayName("CreateTurnProfile 按入口来源筛选带范围声明的完成处理器")]
+    public void CreateTurnProfile_FiltersCompletedHandlersBySource()
+    {
+        var web = new ScopedHandler(ChatFlowSource.Web);
+        var channel = new ScopedHandler(ChatFlowSource.Channel);
+        var all = new ScopedHandler(ChatFlowSource.All);
+        var services = new ServiceCollection();
+        services.AddSingleton<ITurnCompletedHandler>(web);
+        services.AddSingleton<ITurnCompletedHandler>(channel);
+        services.AddSingleton<ITurnCompletedHandler>(all);
+        using var provider = services.BuildServiceProvider();
+
+        var gatewayProfile = new TestFlow(provider, ChatFlowSource.Gateway).BuildProfile();
+        var webProfile = new TestFlow(provider, ChatFlowSource.Web).BuildProfile();
+
+        Assert.Equal(ChatFlowSource.Gateway, gatewayProfile.Source);
+        Assert.DoesNotContain(web, gatewayProfile.CompletedHandlers);
+        Assert.DoesNotContain(channel, gatewayProfile.CompletedHandlers);
+        Assert.Contains(all, gatewayProfile.CompletedHandlers);
+        Assert.Contains(web, webProfile.CompletedHandlers);
+        Assert.DoesNotContain(channel, webProfile.CompletedHandlers);
     }
 
     [Fact]

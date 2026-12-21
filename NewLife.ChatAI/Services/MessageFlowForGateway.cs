@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Interfaces;
@@ -225,6 +225,9 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="rawClient">原始模型客户端</param>
     /// <param name="request">对话流请求</param>
     /// <returns>消息层核心</returns>
+    /// <inheritdoc/>
+    protected override ChatFlowSource ProfileSource => ChatFlowSource.Gateway;
+
     protected override ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
     {
         var core = base.CreateCore(rawClient, request);
