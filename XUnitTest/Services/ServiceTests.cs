@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
+using NewLife.AI.Turns;
 using NewLife.Log;
 using Xunit;
 
@@ -384,6 +385,95 @@ public class ServiceTests
             events.Add(ev);
         }
         Assert.Empty(events);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—任务终态与事件同步到 TurnRun")]
+    public async Task BackgroundGenerationService_GetRun_TracksTerminalAndEvents()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        var usage = new UsageDetails { InputTokens = 2, OutputTokens = 3, TotalTokens = 5 };
+        svc.Register(7010, TwoChunkWithUsageStream(usage));
+        await Task.Delay(200);
+
+        var task = svc.GetTask(7010);
+        var run = svc.GetRun(7010);
+        Assert.NotNull(task);
+        Assert.NotNull(run);
+        Assert.Same(task!.Run, run);
+        Assert.Equal(TurnStatus.Completed, run!.Status);
+        Assert.Equal(5, run.Usage?.TotalTokens);
+        Assert.Equal(3, run.EventCount);
+        Assert.Equal(3, task.EventCount);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in run.ReadEventsAsync(0))
+            events.Add(ev);
+        Assert.Equal(3, events.Count);
+        Assert.Equal("message_done", events[2].Type);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—Stop 将 TurnRun 置为取消且不能再次完成")]
+    public async Task BackgroundGenerationService_Stop_CancelsRun()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        svc.Register(7020, LongRunningStream());
+        await Task.Delay(50);
+        var run = svc.GetRun(7020);
+        Assert.NotNull(run);
+        Assert.Equal(TurnStatus.Running, run!.Status);
+
+        svc.Stop(7020);
+        await Task.Delay(100);
+
+        Assert.Equal(TurnStatus.Cancelled, run.Status);
+        Assert.False(run.TryComplete());
+        Assert.Equal(BackgroundTaskStatus.Cancelled, svc.GetTask(7020)!.Status);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—流异常时 TurnRun 记录失败原因")]
+    public async Task BackgroundGenerationService_StreamException_MarksRunFailed()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        svc.Register(7030, ThrowingStream());
+        await Task.Delay(200);
+
+        var run = svc.GetRun(7030);
+        var task = svc.GetTask(7030);
+        Assert.NotNull(run);
+        Assert.NotNull(task);
+        Assert.Equal(TurnStatus.Failed, run!.Status);
+        Assert.Equal("boom", run.ErrorMessage);
+        Assert.Equal("STREAM_ERROR", run.ErrorCode);
+        Assert.Equal(BackgroundTaskStatus.Failed, task!.Status);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—GetRun 不存在返回 null")]
+    public void BackgroundGenerationService_GetRun_Missing_ReturnsNull()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        Assert.Null(svc.GetRun(99998));
+    }
+
+    private static async IAsyncEnumerable<ChatStreamEvent> TwoChunkWithUsageStream(
+        UsageDetails usage,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await Task.Yield();
+        yield return new ChatStreamEvent { Type = "content_delta", Content = "A" };
+        yield return new ChatStreamEvent { Type = "content_delta", Content = "B" };
+        yield return new ChatStreamEvent { Type = "message_done", Usage = usage };
+    }
+
+    private static async IAsyncEnumerable<ChatStreamEvent> ThrowingStream(
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await Task.Yield();
+        yield return new ChatStreamEvent { Type = "content_delta", Content = "before error" };
+        throw new InvalidOperationException("boom");
     }
 
     /// <summary>发送 3 个 chunk 后完成的流</summary>

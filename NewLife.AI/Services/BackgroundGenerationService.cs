@@ -1,7 +1,8 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.Log;
 
 namespace NewLife.AI.Services;
@@ -35,7 +36,8 @@ public class BackgroundGenerationService(ILog log)
             oldCts.Cancel();
             oldCts.Dispose();
         }
-        _tasks.TryRemove(messageId, out _);
+        if (_tasks.TryRemove(messageId, out var oldTask))
+            oldTask.Run.TryCancel();
 
         var cts = new CancellationTokenSource();
         var task = new BackgroundTask
@@ -43,6 +45,7 @@ public class BackgroundGenerationService(ILog log)
             MessageId = messageId,
             StartTime = DateTime.Now,
             Status = BackgroundTaskStatus.Running,
+            Run = new TurnRun(messageId),
         };
 
         _tasks[messageId] = task;
@@ -59,27 +62,8 @@ public class BackgroundGenerationService(ILog log)
     public async IAsyncEnumerable<ChatStreamEvent> Subscribe(Int64 messageId, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (!_tasks.TryGetValue(messageId, out var task)) yield break;
-
-        var index = 0;
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            // 关键：先快照等待句柄，再读取事件。否则若 AddEvent/Notify 发生在“读完事件”与“进入 WaitAsync”之间，
-            // _signal 已被 Exchange 为新 tcs，新 tcs 不会被本次 Notify 触发，导致订阅者永久挂起、错过事件
-            var waitTask = task.SignalTask;
-
-            // 读取所有已有事件
-            while (index < task.EventCount)
-            {
-                yield return task.GetEvent(index++);
-            }
-
-            // 任务已结束则退出
-            if (task.Status != BackgroundTaskStatus.Running) yield break;
-
-            // 等待新事件通知（使用先前快照的句柄，避免丢失唤醒）
-            try { await task.WaitAsync(waitTask, cancellationToken).ConfigureAwait(false); }
-            catch (OperationCanceledException) { yield break; }
-        }
+        await foreach (var ev in task.Run.ReadEventsAsync(0, cancellationToken).ConfigureAwait(false))
+            yield return ev;
     }
 
     /// <summary>停止后台生成任务</summary>
@@ -94,8 +78,8 @@ public class BackgroundGenerationService(ILog log)
 
         if (_tasks.TryGetValue(messageId, out var task))
         {
+            task.Run.TryCancel();
             task.Status = BackgroundTaskStatus.Cancelled;
-            task.Notify();
         }
     }
 
@@ -113,8 +97,14 @@ public class BackgroundGenerationService(ILog log)
     /// <returns></returns>
     public Boolean IsRunning(Int64 messageId)
     {
-        return _tasks.TryGetValue(messageId, out var task) && task.Status == BackgroundTaskStatus.Running;
+        return _tasks.TryGetValue(messageId, out var task) && task.Run.Status == TurnStatus.Running;
     }
+
+    /// <summary>获取后台任务的运行时记录</summary>
+    /// <param name="messageId">消息编号</param>
+    /// <returns>轮次运行记录，任务不存在返回 null</returns>
+    public TurnRun? GetRun(Int64 messageId)
+        => _tasks.TryGetValue(messageId, out var task) ? task.Run : null;
     #endregion
 
     #region 辅助
@@ -126,8 +116,8 @@ public class BackgroundGenerationService(ILog log)
         {
             await foreach (var ev in eventStream.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                // 写入事件列表并通知订阅者
-                task.AddEvent(ev);
+                // 写入轮次运行记录并通知订阅者
+                task.Run.Append(ev);
 
                 // 收集完整结果（不受前端连接状态影响）
                 switch (ev.Type)
@@ -166,24 +156,25 @@ public class BackgroundGenerationService(ILog log)
                 }
             }
 
-            task.Status = BackgroundTaskStatus.Completed;
+            task.Run.TryComplete(task.Usage);
+            task.Status = ToBackgroundStatus(task.Run.Status);
             log?.Info("Background generation completed, message {0}, content length {1}", task.MessageId, task.ContentBuilder.Length);
         }
         catch (OperationCanceledException)
         {
-            task.Status = BackgroundTaskStatus.Cancelled;
+            task.Run.TryCancel();
+            task.Status = ToBackgroundStatus(task.Run.Status);
         }
         catch (Exception ex)
         {
-            task.Status = BackgroundTaskStatus.Failed;
+            task.Run.TryFail(ex.Message, "STREAM_ERROR");
+            task.Status = ToBackgroundStatus(task.Run.Status);
             task.Error = ex.Message;
             log?.Error("Background generation failed, message {0}: {1}", task.MessageId, ex.Message);
         }
         finally
         {
-            task.EndTime = DateTime.Now;
-            // 通知订阅者任务已结束（Subscribe 检查 Status 后退出）
-            task.Notify();
+            task.EndTime = task.Run.EndTime != default ? task.Run.EndTime : DateTime.Now;
             // A-73：仅移除并释放自己持有的 CTS。若同 messageId 已重注册新任务，
             // 当前条目属于新任务，不得误删（否则新任务永久失去取消能力）
             if (_cancellations.TryGetValue(task.MessageId, out var current) && ReferenceEquals(current, cts)
@@ -215,6 +206,15 @@ public class BackgroundGenerationService(ILog log)
             }
         }
     }
+
+    private static BackgroundTaskStatus ToBackgroundStatus(TurnStatus status) => status switch
+    {
+        TurnStatus.Running => BackgroundTaskStatus.Running,
+        TurnStatus.Completed => BackgroundTaskStatus.Completed,
+        TurnStatus.Failed => BackgroundTaskStatus.Failed,
+        TurnStatus.Cancelled => BackgroundTaskStatus.Cancelled,
+        _ => BackgroundTaskStatus.Running,
+    };
 
     /// <summary>更新工具调用列表中指定 id 的结果；名称缺失时补名，缺失记录时补建（done 先于 start 到达的乱序场景）</summary>
     private static void UpdateToolCall(List<BackgroundToolCall> calls, String? id, String? name, Boolean success, String? value)
@@ -268,61 +268,16 @@ public class BackgroundTask
     /// <summary>错误信息</summary>
     public String? Error { get; set; }
 
-    #region 事件通知
-    private readonly List<ChatStreamEvent> _events = [];
-#if NET45
-    private volatile TaskCompletionSource<Boolean> _signal = new();
-#else
-    private volatile TaskCompletionSource<Boolean> _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
-#endif
-
-    /// <summary>当前等待句柄的 Task 快照。订阅者必须在读取事件“之前”取此快照，避免 Notify 丢失</summary>
-    internal Task SignalTask => _signal.Task;
+    /// <summary>底层轮次运行记录，统一承载事件、状态与取消</summary>
+    public TurnRun Run { get; internal set; } = new(0);
 
     /// <summary>事件总数</summary>
-    public Int32 EventCount { get { lock (_events) return _events.Count; } }
+    public Int32 EventCount => Run.EventCount;
 
     /// <summary>读取指定位置的事件</summary>
     /// <param name="index">事件索引</param>
-    /// <returns></returns>
-    public ChatStreamEvent GetEvent(Int32 index) { lock (_events) return _events[index]; }
-
-    /// <summary>写入事件并通知所有等待者</summary>
-    /// <param name="ev">事件</param>
-    internal void AddEvent(ChatStreamEvent ev)
-    {
-        lock (_events) _events.Add(ev);
-        Notify();
-    }
-
-    /// <summary>唤醒所有等待中的订阅者</summary>
-    internal void Notify()
-    {
-#if NET45
-        var old = Interlocked.Exchange(ref _signal, new TaskCompletionSource<Boolean>());
-#else
-        var old = Interlocked.Exchange(ref _signal, new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously));
-#endif
-        old.TrySetResult(true);
-    }
-
-    /// <summary>等待事件通知。<paramref name="signalTask"/> 应为读取事件之前快照的 <see cref="SignalTask"/></summary>
-    /// <param name="signalTask">外部预先快照的等待句柄，避免与 Notify 产生丢失唤醒竞态</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    internal async Task WaitAsync(Task signalTask, CancellationToken cancellationToken)
-    {
-        if (signalTask.IsCompleted) return;
-
-#if NET45
-        var tcs = new TaskCompletionSource<Boolean>();
-#else
-        var tcs = new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously);
-#endif
-        using var _ = cancellationToken.Register(static s => ((TaskCompletionSource<Boolean>)s!).TrySetResult(default), tcs);
-        await Task.WhenAny(signalTask, tcs.Task).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-    }
-    #endregion
+    /// <returns>事件</returns>
+    public ChatStreamEvent GetEvent(Int32 index) => Run.GetEvent(index);
 }
 
 /// <summary>后台任务工具调用信息</summary>
