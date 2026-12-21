@@ -104,6 +104,29 @@ public class ToolChatClientContextGuardTests
         return request;
     }
 
+    private sealed class CountingFoldPolicy : IStepContextFoldPolicy
+    {
+        public Int32 Calls { get; private set; }
+
+        public Boolean TryFoldConsumedToolSteps(List<ChatMessage> workMessages, Int32 maxInput, Int32 toolsTokens)
+        {
+            Calls++;
+            return false;
+        }
+    }
+
+    [Fact]
+    [DisplayName("自定义上下文折叠策略被注入后替代默认折叠判定")]
+    public async Task ToolChatClient_CustomContextFoldPolicy_IsUsed()
+    {
+        var innerClient = new ToolCallThenReplyCountingClient("big_result", "{}", "已完成");
+        var policy = new CountingFoldPolicy();
+        var nativeClient = new ToolChatClient(innerClient, new BigResultToolProvider()) { ContextFoldPolicy = policy };
+
+        await Assert.ThrowsAsync<ContextLengthExceededException>(() => nativeClient.GetResponseAsync(CreateRequest(5)));
+        Assert.True(policy.Calls >= 1);
+    }
+
     [Fact]
     [DisplayName("预算极小第一轮即中断")]
     public async Task ToolChatClient_ContextLimit_TinyBudget_StopsFirstRound()
