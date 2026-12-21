@@ -19,6 +19,12 @@ public sealed class TurnCompleted
     /// <summary>当前用户编号</summary>
     public Int32 UserId { get; set; }
 
+    /// <summary>本轮思考模式</summary>
+    public ThinkingMode ThinkingMode { get; set; }
+
+    /// <summary>任务模式轮次所属任务标识，普通对话为空</summary>
+    public String? TaskId { get; set; }
+
     /// <summary>用户消息实体，可能为空</summary>
     public IChatMessage? UserMessage { get; set; }
 

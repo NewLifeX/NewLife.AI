@@ -373,6 +373,8 @@ public class ChatFlowCore(
             ConversationId = context.Conversation?.Id ?? 0,
             Source = context.Source,
             UserId = context.UserId,
+            ThinkingMode = context.ThinkingMode,
+            TaskId = context["TaskId"] as String,
             UserMessage = context.UserMessage,
             UserInput = GetTurnInput(context),
             Conversation = context.Conversation,
