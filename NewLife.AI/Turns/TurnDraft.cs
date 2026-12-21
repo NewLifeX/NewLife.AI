@@ -1,0 +1,14 @@
+namespace NewLife.AI.Turns;
+
+/// <summary>轮次草稿。贡献者可在这里追加系统片段、尾部片段或选择工具，检查通过后再写回本轮上下文。</summary>
+public sealed class TurnDraft
+{
+    /// <summary>待注入的会话级稳定上下文片段</summary>
+    public List<String> SystemSegments { get; } = [];
+
+    /// <summary>待注入的轮次级动态上下文片段</summary>
+    public List<String> TailSegments { get; } = [];
+
+    /// <summary>本轮显式选择的工具名称集合</summary>
+    public HashSet<String> SelectedTools { get; } = new(StringComparer.OrdinalIgnoreCase);
+}

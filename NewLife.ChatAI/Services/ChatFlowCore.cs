@@ -26,6 +26,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="log">日志</param>
 /// <param name="outputGuards">输出守卫；在每个可见增量下发前依次检查</param>
 /// <param name="turnGates">轮次门禁；在处理器链和模型调用之前依次检查</param>
+/// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
 public class ChatFlowCore(
     IChatClient client,
     ChatHandlerChain? chain = null,
@@ -34,7 +35,8 @@ public class ChatFlowCore(
     IToolSetting? toolSetting = null,
     ILog? log = null,
     IEnumerable<IOutputGuard>? outputGuards = null,
-    IEnumerable<ITurnGate>? turnGates = null)
+    IEnumerable<ITurnGate>? turnGates = null,
+    IEnumerable<ITurnContributor>? contributors = null)
 {
     #region 属性
 
@@ -52,6 +54,9 @@ public class ChatFlowCore(
 
     /// <summary>轮次门禁。在处理器链和模型调用之前依次检查</summary>
     public IList<ITurnGate> TurnGates { get; } = turnGates?.ToList() ?? [];
+
+    /// <summary>轮次贡献者。在原有处理器准备完上下文后、合并系统片段之前补充草稿</summary>
+    public IList<ITurnContributor> Contributors { get; } = contributors?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
     public IToolProvider[] ToolProviders { get; } = tools?.ToArray() ?? [];
@@ -229,6 +234,50 @@ public class ChatFlowCore(
         return false;
     }
 
+    /// <summary>把当前上下文复制成草稿交给贡献者，全部成功后再写回；任一抛异常则保持上下文不变并写入错误状态。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>是否全部成功</returns>
+    private async Task<Boolean> ApplyContributorsAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (Contributors.Count == 0) return true;
+
+        var draft = new TurnDraft();
+        draft.SystemSegments.AddRange(context.SystemSegments);
+        draft.TailSegments.AddRange(context.TailSegments);
+        foreach (var tool in context.SelectedTools) draft.SelectedTools.Add(tool);
+
+        foreach (var contributor in Contributors)
+        {
+            try
+            {
+                await contributor.ContributeAsync(draft, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                context.HasError = true;
+                context.FlowControl = ChatFlowControl.Cancel;
+                context.CancelCode ??= "CONTRIBUTOR_ERROR";
+                context.CancelMessage ??= L.T("Contributor {0} failed: {1}", contributor.GetType().Name, ex.Message);
+                Log.Error("Contributor [{0}] failed: {1}", contributor.GetType().Name, ex.Message);
+                return false;
+            }
+        }
+
+        context.SystemSegments.Clear();
+        foreach (var segment in draft.SystemSegments) context.SystemSegments.Add(segment);
+        context.TailSegments.Clear();
+        foreach (var segment in draft.TailSegments) context.TailSegments.Add(segment);
+        context.SelectedTools.Clear();
+        foreach (var tool in draft.SelectedTools) context.SelectedTools.Add(tool);
+
+        return true;
+    }
+
     /// <summary>执行三段式处理器链：OnBefore（升序）→ 模型 → OnAfter（升序）。</summary>
     private async IAsyncEnumerable<ChatStreamEvent> InvokeChainAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -269,6 +318,9 @@ public class ChatFlowCore(
 
         if (beforeFailed)
             yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "HANDLER_ERROR", context.CancelMessage ?? "处理器执行失败", beforeError);
+
+        if (!beforeFailed && context.FlowControl == ChatFlowControl.Continue)
+            await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
 
         // 2. 合并 system 片段
         FlushSystemSegments(context);
@@ -348,6 +400,9 @@ public class ChatFlowCore(
             ranBefore.Add(handler);
             if (context.FlowControl != ChatFlowControl.Continue) break;
         }
+
+        if (context.FlowControl == ChatFlowControl.Continue)
+            await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
 
         FlushSystemSegments(context);
 

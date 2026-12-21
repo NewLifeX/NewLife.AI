@@ -441,6 +441,43 @@ public class ChatFlowCoreTests
         Assert.Single(gate.Seen);
     }
 
+    [Fact]
+    [DisplayName("轮次贡献者_补充的系统片段和尾部片段进入模型请求")]
+    public async Task ChatAsync_TurnContributor_AddsSegments()
+    {
+        var client = new FakeChatClient();
+        var contributor = new DelegateTurnContributor(draft =>
+        {
+            draft.SystemSegments.Add("CTX_FROM_CONTRIBUTOR");
+            draft.TailSegments.Add("TAIL_FROM_CONTRIBUTOR");
+            draft.SelectedTools.Add("my_tool");
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal(1, contributor.Calls);
+        Assert.Contains(client.LastRequest!.Messages, m => (m.Content as String)?.Contains("CTX_FROM_CONTRIBUTOR") == true);
+        Assert.Contains(client.LastRequest.Messages, m => (m.Content as String)?.Contains("TAIL_FROM_CONTRIBUTOR") == true);
+    }
+
+    [Fact]
+    [DisplayName("轮次贡献者_抛异常时返回贡献者错误且不调用模型")]
+    public async Task StreamAsync_TurnContributor_ExceptionReportsError()
+    {
+        var client = new FakeChatClient();
+        var core = new ChatFlowCore(client, contributors: [new DelegateTurnContributor(_ => throw new InvalidOperationException("bad contributor"))]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("CONTRIBUTOR_ERROR", error.Code);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -483,6 +520,18 @@ public class ChatFlowCoreTests
         {
             Seen.Add(context);
             return new ValueTask<TurnGateResult>(check(context));
+        }
+    }
+
+    private sealed class DelegateTurnContributor(Action<TurnDraft> contribute) : ITurnContributor
+    {
+        public Int32 Calls { get; private set; }
+
+        public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            contribute(draft);
+            return ValueTask.CompletedTask;
         }
     }
 
