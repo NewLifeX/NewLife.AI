@@ -368,6 +368,8 @@ export default {
     features: {
       enableUsageStats: 'Enable Usage Stats',
       enableUsageStatsDesc: 'Collect user usage data for analysis and optimization',
+      enableSuggestedQuestionCache: 'Suggested Question Cache',
+      enableSuggestedQuestionCacheDesc: 'On: replay the cached answer when a valid suggested-question cache entry matches, without calling the model. Off: never read or write the cache; always call the model.',
       backgroundGeneration: 'Background Generation',
       backgroundGenerationDesc: 'Continue generating after user leaves the page',
       maxMessagesPerMinute: 'Max Messages Per Minute',

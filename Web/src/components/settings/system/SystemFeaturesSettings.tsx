@@ -49,6 +49,12 @@ export function SystemFeaturesSettings({ settings, onChange }: Props) {
         description={t('systemSettings.features.enableUsageStatsDesc')}
       />
       <Toggle
+        checked={settings.enableSuggestedQuestionCache}
+        onChange={(v) => onChange({ enableSuggestedQuestionCache: v })}
+        label={t('systemSettings.features.enableSuggestedQuestionCache')}
+        description={t('systemSettings.features.enableSuggestedQuestionCacheDesc')}
+      />
+      <Toggle
         checked={settings.backgroundGeneration}
         onChange={(v) => onChange({ backgroundGeneration: v })}
         label={t('systemSettings.features.backgroundGeneration')}

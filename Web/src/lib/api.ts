@@ -875,6 +875,7 @@ export interface SystemSettings {
   querySqlAllowedOperations: string
   // 系统功能
   enableUsageStats: boolean
+  enableSuggestedQuestionCache: boolean
   backgroundGeneration: boolean
   maxMessagesPerMinute: number
   // 学习记忆

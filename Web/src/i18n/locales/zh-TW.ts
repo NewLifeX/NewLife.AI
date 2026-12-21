@@ -370,6 +370,8 @@ export default {
     features: {
       enableUsageStats: '啟用使用統計',
       enableUsageStatsDesc: '統計使用者使用資料，用於分析和最佳化',
+      enableSuggestedQuestionCache: '推薦問題快取',
+      enableSuggestedQuestionCacheDesc: '開啟=命中有效的推薦問題快取時直接回放答案，不呼叫模型；關閉=不讀取也不回寫快取，始終呼叫模型',
       backgroundGeneration: '後台持續生成',
       backgroundGenerationDesc: '使用者離開頁面後繼續生成內容',
       maxMessagesPerMinute: '每分鐘最大訊息數',

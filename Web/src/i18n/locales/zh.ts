@@ -368,6 +368,8 @@ export default {
     features: {
       enableUsageStats: '启用使用统计',
       enableUsageStatsDesc: '统计用户使用数据，用于分析和优化',
+      enableSuggestedQuestionCache: '推荐问题缓存',
+      enableSuggestedQuestionCacheDesc: '开启=命中有效的推荐问题缓存时直接回放答案，不调用模型；关闭=不读取也不回写缓存，始终调用模型',
       backgroundGeneration: '后台持续生成',
       backgroundGenerationDesc: '用户离开页面后继续生成内容',
       maxMessagesPerMinute: '每分钟最大消息数',

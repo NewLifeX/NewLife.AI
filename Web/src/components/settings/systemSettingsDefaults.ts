@@ -34,6 +34,7 @@ export const defaultSettings: SystemSettings = {
   skillBudgetChars: 150000,
   querySqlAllowedOperations: 'INSERT,UPDATE',
   enableUsageStats: true,
+  enableSuggestedQuestionCache: true,
   backgroundGeneration: true,
   maxMessagesPerMinute: 20,
   enableAutoLearning: true,
