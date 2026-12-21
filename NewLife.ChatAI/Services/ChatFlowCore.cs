@@ -94,6 +94,9 @@ public class ChatFlowCore(
     /// <summary>客户端管道工厂。非空时完全替代默认过滤器/工具/字节统计装配</summary>
     public Func<IChatClient, IChatContext, IChatClient>? PipelineFactory { get; set; }
 
+    /// <summary>可选的自定义步骤循环工厂。非空时在启用工具时替代内置工具循环，用于替换实现或测试</summary>
+    public Func<IChatClient, IToolProvider[], IStepLoop>? StepLoopFactory { get; set; }
+
     /// <summary>Token 预算解析器。非空时按预算整形上下文：滑动窗口裁剪 + 输入预算自适应</summary>
     public Func<IChatContext, ModelConfig, TokenBudget>? BudgetResolver { get; set; }
 
@@ -1240,6 +1243,7 @@ public class ChatFlowCore(
         };
         if (ConfigureToolClient != null)
             options.ConfigureToolClient = tcc => ConfigureToolClient(tcc, context);
+        options.StepLoopFactory = StepLoopFactory;
 
         if (request.EnableFilters)
         {

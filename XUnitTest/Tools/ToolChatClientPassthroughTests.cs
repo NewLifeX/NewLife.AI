@@ -89,6 +89,19 @@ public class ToolChatClientPassthroughTests
         public void Dispose() { }
     }
 
+    [Fact]
+    [DisplayName("ToolChatClient 实现 IStepLoop，可通过接口调用非流式循环")]
+    public async Task ImplementsStepLoop_InterfaceInvocationWorks()
+    {
+        var inner = new ScriptedClient(Array.Empty<String[][]>(), "接口回答");
+        IStepLoop loop = new ToolChatClient(inner);
+
+        var response = await loop.GetResponseAsync(CreateRequest(), default);
+
+        Assert.Equal("接口回答", response.Text);
+        Assert.Equal(1, inner.CallCount);
+    }
+
     /// <summary>构造请求。客户端工具 client_tool 通过 options.Tools 注入（模拟业务方自带工具）</summary>
     private static ChatRequest CreateRequest()
     {

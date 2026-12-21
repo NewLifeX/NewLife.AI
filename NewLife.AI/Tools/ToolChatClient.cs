@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NewLife.AI.Agents;
@@ -32,7 +32,7 @@ namespace NewLife.AI.Tools;
 /// <remarks>初始化工具对话客户端中间件</remarks>
 /// <param name="innerClient">内层客户端</param>
 /// <param name="providers">工具提供者列表（按工具名路由；未找到则抛 <see cref="InvalidOperationException"/>）</param>
-public class ToolChatClient(IChatClient innerClient, params IToolProvider[] providers) : DelegatingChatClient(innerClient), ILogFeature, ITracerFeature
+public class ToolChatClient(IChatClient innerClient, params IToolProvider[] providers) : DelegatingChatClient(innerClient), ILogFeature, ITracerFeature, IStepLoop
 {
     #region 属性
     /// <summary>工具提供者列表（按工具名直接路由执行工具调用）</summary>

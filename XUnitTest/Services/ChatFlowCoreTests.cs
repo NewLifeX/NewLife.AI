@@ -10,6 +10,8 @@ using NewLife.AI.Filters;
 using NewLife.AI.Handlers;
 using NewLife.ChatAI.Entity;
 using NewLife.AI.Models;
+using NewLife.AI.Services;
+using NewLife.AI.Tools;
 using NewLife.AI.Turns;
 using NewLife.ChatAI.Services;
 using Xunit;
@@ -701,6 +703,46 @@ public class ChatFlowCoreTests
         Assert.Equal(1, guard.Calls);
     }
 
+    [Fact]
+    [DisplayName("步骤循环注入_启用工具时自定义循环替代内置工具循环")]
+    public async Task StreamAsync_StepLoopFactory_ReplacesToolLoop()
+    {
+        var loop = new FakeStepLoop("替身回答");
+        var core = new ChatFlowCore(new FakeChatClient(), tools: [new DummyToolProvider()], toolSetting: new StubToolSetting())
+        {
+            StepLoopFactory = (inner, providers) => loop,
+        };
+        var request = CreateRequest();
+        request.EnableTools = true;
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(request))
+            events.Add(ev);
+
+        Assert.Equal(1, loop.Calls);
+        Assert.Equal("替身回答", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Contains(events, e => e.Type == "message_done");
+    }
+
+    [Fact]
+    [DisplayName("步骤循环注入_非流式路径也使用自定义循环")]
+    public async Task ChatAsync_StepLoopFactory_UsesCustomLoop()
+    {
+        var loop = new FakeStepLoop("非流式替身");
+        var core = new ChatFlowCore(new FakeChatClient(), tools: [new DummyToolProvider()], toolSetting: new StubToolSetting())
+        {
+            StepLoopFactory = (inner, providers) => loop,
+        };
+        var request = CreateRequest();
+        request.EnableTools = true;
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        Assert.Equal("非流式替身", result.Content);
+        Assert.Equal(1, loop.Calls);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -829,6 +871,45 @@ public class ChatFlowCoreTests
             handle(completed);
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class DummyToolProvider : IToolProvider
+    {
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => [new ChatTool { Function = new FunctionDefinition { Name = "demo_tool", Description = "测试工具" } }];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+            => Task.FromResult<IToolResult>(new ToolResult("ok"));
+    }
+
+    private sealed class StubToolSetting : IToolSetting
+    {
+        public Int32 ToolMaxIterations => 10;
+        public Int32 ToolResultMaxChars => 0;
+    }
+
+    private sealed class FakeStepLoop(String reply) : IStepLoop
+    {
+        public Int32 Calls { get; private set; }
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            var response = new ChatResponse();
+            response.Add(reply, finishReason: FinishReason.Stop);
+            return Task.FromResult<IChatResponse>(response);
+        }
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            var chunk = new ChatResponse();
+            chunk.AddDelta(reply, finishReason: FinishReason.Stop);
+            yield return chunk;
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class FakeChatClient : IChatClient

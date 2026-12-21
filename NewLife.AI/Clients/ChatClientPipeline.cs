@@ -33,6 +33,9 @@ public class ChatClientPipelineOptions
 
     /// <summary>工具客户端装配后的扩展回调。在字节统计包装前调用，可直接设置 ToolChatClient 的检查点/审批钩子</summary>
     public Action<ToolChatClient>? ConfigureToolClient { get; set; }
+
+    /// <summary>可选的自定义步骤循环工厂。非空且满足工具装配条件时，替代内置 <see cref="ToolChatClient"/></summary>
+    public Func<IChatClient, IToolProvider[], IStepLoop>? StepLoopFactory { get; set; }
 }
 
 /// <summary>客户端管道工厂。统一装配“过滤器 → 工具循环 → 字节统计”，保证所有调用方顺序一致。</summary>
@@ -62,7 +65,11 @@ public static class ChatClientPipeline
         var providers = options.ToolProviders;
         if (options.EnableTools && providers.Length > 0 && options.ToolSetting != null)
         {
-            if (options.ConfigureToolClient != null)
+            if (options.StepLoopFactory != null)
+            {
+                builder = builder.Use(inner => options.StepLoopFactory(inner, providers));
+            }
+            else if (options.ConfigureToolClient != null)
             {
                 builder = builder.Use(inner =>
                 {
