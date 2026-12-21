@@ -32,6 +32,9 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
     /// <inheritdoc/>
     public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
     {
+        // 重新生成和编辑重发必须真正回到模型；命中缓存会把上一次失败回复原样不断回放，用户永远无法恢复
+        if (!CanReuseCachedReply(context.Kind)) return Task.CompletedTask;
+
         var content = context.UserMessage?.Content;
         if (content.IsNullOrEmpty()) return Task.CompletedTask;
 
@@ -48,6 +51,11 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
 
         return Task.CompletedTask;
     }
+
+    /// <summary>是否允许使用推荐问题缓存。只有发送新消息时才回放缓存，重新生成或编辑重发始终重新调用模型。</summary>
+    /// <param name="kind">消息流入口类型</param>
+    /// <returns>允许命中缓存时返回 true</returns>
+    internal static Boolean CanReuseCachedReply(FlowKind kind) => kind == FlowKind.Stream;
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -77,6 +85,7 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
         msg.Content = sourceMsg.Content;
         msg.ThinkingContent = sourceMsg.ThinkingContent;
         msg.ToolCalls = sourceMsg.ToolCalls;
+        msg.ServerToolCalls = sourceMsg.ServerToolCalls;
         msg.Save();
         context.AssistantMessage = msg;
 
@@ -110,7 +119,64 @@ public class SuggestedCacheHandler : IChatHandler, IChatHandlerScope
         await foreach (var chunk in ThrottleTextAsync(sourceMsg.Content ?? String.Empty, CachedChunkSize, CachedDelayMs, cancellationToken))
             yield return new ChatStreamEvent { Type = "content_delta", Content = chunk };
 
+        // 4. 联网来源。推荐问题缓存命中不会重新调用模型，但历史来源仍需回放，避免与真实回答的展示不一致
+        var sourceJson = ExtractWebCitations(sourceMsg.ServerToolCalls);
+        if (!sourceJson.IsNullOrEmpty())
+            yield return ChatStreamEvent.WebCitationEvent(sourceJson);
+
         yield return new ChatStreamEvent { Type = "message_done" };
+    }
+
+    /// <summary>把 server_tool_calls 中候选的 sources/page 展平为前端可消费的网页引用数组。</summary>
+    /// <param name="serverToolCalls">服务端工具调用原始 JSON</param>
+    /// <returns>网页引用 JSON；没有来源时返回空字符串</returns>
+    internal static String ExtractWebCitations(String? serverToolCalls)
+    {
+        if (serverToolCalls.IsNullOrEmpty()) return String.Empty;
+
+        try
+        {
+            var parsed = new JsonParser(serverToolCalls!).Decode();
+            var list = new List<Object>();
+            var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+            CollectWebSources(parsed, list, seen);
+            return list.Count > 0 ? list.ToJson() : String.Empty;
+        }
+        catch
+        {
+            return String.Empty;
+        }
+    }
+
+    /// <summary>递归收集服务端工具调用中的网页来源并去重。</summary>
+    /// <param name="node">JSON 节点</param>
+    /// <param name="list">收集结果</param>
+    /// <param name="seen">已收集的网址集合</param>
+    private static void CollectWebSources(Object? node, List<Object> list, HashSet<String> seen)
+    {
+        if (node is IDictionary<String, Object> dic)
+        {
+            if (dic.TryGetValue("url", out var urlValue) && urlValue is String url && !url.IsNullOrEmpty() && seen.Add(url))
+            {
+                var title = dic.TryGetValue("title", out var titleValue) ? titleValue as String : null;
+                list.Add(new Dictionary<String, Object>
+                {
+                    ["url_citation"] = new Dictionary<String, Object>
+                    {
+                        ["url"] = url,
+                        ["title"] = title.IsNullOrEmpty() ? url : title,
+                    },
+                });
+            }
+
+            foreach (var value in dic.Values)
+                CollectWebSources(value, list, seen);
+        }
+        else if (node is IList<Object> items)
+        {
+            foreach (var item in items)
+                CollectWebSources(item, list, seen);
+        }
     }
 
     /// <inheritdoc/>
