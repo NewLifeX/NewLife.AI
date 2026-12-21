@@ -96,8 +96,8 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// 回调参数包含当前迭代状态（轮次、累计 Token、工具调用历史），供外部做检查点持久化等操作。回调异常不中断循环。</summary>
     public Func<ToolLoopState, CancellationToken, Task>? OnLoopIteration { get; set; }
 
-    /// <summary>工具执行前回调。参数为工具名与参数 JSON；回调异常不中断工具执行</summary>
-    public Func<String, String?, CancellationToken, Task>? OnToolStarting { get; set; }
+    /// <summary>工具开始执行前的回调。回调拿到与接下来传给工具的同一个上下文，可写入会话元数据；回调异常只记日志，不阻断执行</summary>
+    public Func<String, String?, ToolCallContext, CancellationToken, Task>? OnToolStarting { get; set; }
 
     /// <summary>工具执行后回调。参数为工具名、参数 JSON 与原始结构化结果；回调异常不中断工具执行</summary>
     public Func<String, String?, IToolResult, CancellationToken, Task>? OnToolCompleted { get; set; }
@@ -205,7 +205,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
 
             // 累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）
-            accumulatedUsage = AccumulateUsage(accumulatedUsage, response.Usage, workMessages, state);
+            accumulatedUsage = AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
 
             // 从第一个 Choice 中获取工具调用
             var assistantMessage = response.Messages?.FirstOrDefault()?.Message;
@@ -264,8 +264,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 }
                 else
                 {
-                    await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, cancellationToken).ConfigureAwait(false);
+                    // 先建上下文再回调，回调中写入的会话信息，工具执行时能直接读到
                     var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                    await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken).ConfigureAwait(false);
                     tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
                 }
             }
@@ -357,7 +358,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             state.ModelCalls++;
             // 工具声明移除后模型只能输出文字，避免最后一轮又返回一个无法执行的 tool_calls
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, CreateOptionsWithoutTools(request)), cancellationToken).ConfigureAwait(false);
-            accumulatedUsage = AccumulateUsage(accumulatedUsage, response.Usage, workMessages, state);
+            accumulatedUsage = AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
         }
 
         // 将所有轮次的 Token 用量累加值写回最终 response，供上层（如 InvokeLlmDirectAsync）使用
@@ -680,13 +681,14 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
                 // 真实执行：先发含完整 Arguments 的 start 事件再启动任务（ToolResultMaxChars 仅控制发给 AI 的内容长度，
                 // 前端 ToolCallBadge 展示、ask_user 解析问题组都需要完整参数，不截断）
-                await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, cancellationToken).ConfigureAwait(false);
+                // 上下文只建一次，先交给回调写会话信息；start 事件仍使用回调之后才产出的完整参数
+                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken).ConfigureAwait(false);
                 yield return new ChatResponse
                 {
                     ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, tc.Function.Arguments)]
                 };
 
-                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DirectToolNames = directToolNames };
                 tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
             }
 
@@ -996,6 +998,29 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         return accumulated;
     }
 
+    /// <summary>累计非流式一轮调用的用量；服务商未返回 Usage 时按请求消息、输出与工具调用参数估算</summary>
+    /// <param name="accumulated">此前轮次的累计用量</param>
+    /// <param name="response">本轮模型响应</param>
+    /// <param name="workMessages">本轮发送的工作消息</param>
+    /// <param name="toolsTokens">工具定义的 Token 估算</param>
+    /// <param name="state">本次运行状态</param>
+    /// <returns>累计用量</returns>
+    private UsageDetails? AccumulateResponseUsage(UsageDetails? accumulated, IChatResponse response, List<ChatMessage> workMessages, Int32 toolsTokens, LoopState state)
+    {
+        if (response.Usage != null) return accumulated?.Add(response.Usage) ?? response.Usage;
+
+        var msg = response.Messages?.FirstOrDefault()?.Message ?? response.Messages?.FirstOrDefault()?.Delta;
+        var contentSb = Pool.StringBuilder.Get();
+        contentSb.Append(response.Text);
+        var reasoningSb = Pool.StringBuilder.Get();
+        if (msg?.ReasoningContent is { Length: > 0 } reasoning) reasoningSb.Append(reasoning);
+        List<ToolCall> toolCalls = msg?.ToolCalls?.ToList() ?? [];
+        var usage = EstimateRoundUsage(workMessages, toolsTokens, contentSb, reasoningSb, toolCalls);
+        contentSb.Return(true);
+        reasoningSb.Return(true);
+        return AccumulateUsage(accumulated, usage, workMessages, state);
+    }
+
     /// <summary>整轮未返回 Usage 时按请求消息、工具定义与本轮输出文本估算消耗。
     /// 估算结果标记 <see cref="UsageDetails.Estimated"/>，仅供界面展示，不代表计费数据</summary>
     private static UsageDetails? EstimateRoundUsage(List<ChatMessage> workMessages, Int32 toolsTokens, System.Text.StringBuilder contentSb, System.Text.StringBuilder reasoningSb, List<ToolCall> toolCalls)
@@ -1066,14 +1091,14 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         }
     }
 
-    /// <summary>触发工具执行前回调。回调异常只记录日志，不中断工具执行</summary>
-    private async Task FireToolStartingAsync(String toolName, String? arguments, CancellationToken cancellationToken)
+    /// <summary>触发工具开始执行前的回调。回调拿到的就是实际传给工具的上下文；异常只记日志，不阻断执行</summary>
+    private async Task FireToolStartingAsync(String toolName, String? arguments, ToolCallContext context, CancellationToken cancellationToken)
     {
         if (OnToolStarting == null) return;
 
         try
         {
-            await OnToolStarting(toolName, arguments, cancellationToken).ConfigureAwait(false);
+            await OnToolStarting(toolName, arguments, context, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -1183,8 +1208,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             }
             else
             {
-                await FireToolStartingAsync(name, args, cancellationToken).ConfigureAwait(false);
+                // 恢复审批也走同一条回调，宿主在恢复路径依然能关联到本次工具调用
                 var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                await FireToolStartingAsync(name, args, ctx, cancellationToken).ConfigureAwait(false);
                 result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: true).ConfigureAwait(false);
             }
 
@@ -1642,6 +1668,21 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                     span?.Value = callResult.Contents.Sum(c => c.Data?.Length ?? 0);
                 }
             }
+            catch (ToolParameterException)
+            {
+                breaker.ReleaseProbe();
+                throw;
+            }
+            catch (ToolException)
+            {
+                breaker.ReleaseProbe();
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                breaker.ReleaseProbe();
+                throw;
+            }
             catch (Exception)
             {
                 breaker.RecordFailure();
@@ -1662,6 +1703,16 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             await FireCallbackAsync(callResult).ConfigureAwait(false);
             return Tag(callResult);
         }
+        catch (ToolParameterException ex)
+        {
+            span?.SetError(ex, null);
+            WriteLog("Tool {0} parameter error: {1}", toolName, ex.Message);
+            // 附上这个工具当前的参数说明，让模型知道该怎样改，而不是只收到一句转换失败
+            var scheme = provider != null ? GetSchemaHint(toolName, provider) : null;
+            var result = BuildArgumentError(toolName, ex.Message, scheme);
+            await FireCallbackAsync(result).ConfigureAwait(false);
+            return Tag(result);
+        }
         catch (ToolException toolEx)
         {
             // 工具方法抛出的结构化异常（含 ForUser/ForLlm 受众分离），包装为 ToolResult 以保留受众信息
@@ -1680,7 +1731,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             if (!llmContent.StartsWith(toolPrefix))
                 llmContent = $"{toolPrefix}{llmContent}";
 
-            var result = ToolResult.ForAudiences(toolEx.ForUser ?? String.Empty, llmContent, true);
+            var result = ToolResult.ForAudiences(toolEx.ForUser, llmContent, true);
             await FireCallbackAsync(result).ConfigureAwait(false);
             return Tag(result);
         }
@@ -1699,7 +1750,8 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 await FireCallbackAsync(result).ConfigureAwait(false);
                 return Tag(result);
             }
-            var errorResult = ToolErrorResult("EXECUTION_ERROR", ex.Message);
+            // 意外故障仍是错误结果，但前端只拿到可读提示，原始异常留在日志里排查
+            var errorResult = ToolErrorResult("EXECUTION_ERROR", ex.Message, null, L.T("The tool could not complete. Please try again later."));
             await FireCallbackAsync(errorResult).ConfigureAwait(false);
             return Tag(errorResult);
         }
@@ -1733,10 +1785,20 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             && (result is IStructuredToolResult { Output: { Json.Length: > 0 } } || result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm)));
 
     /// <summary>创建错误工具结果</summary>
-    private static ToolResult ToolErrorResult(String code, String message, String? hint = null)
+    private static ToolResult ToolErrorResult(String code, String message, String? hint = null, String? forUser = null)
     {
-        var error = ToolError.Create(code, message, hint).ToJson();
-        return new ToolResult(error) { IsError = true };
+        var error = ToolError.Create(code, message, hint, forUser);
+        // 有面向用户的文案时只序列化用户版本，避免技术细节从前端展示漏出
+        return new ToolResult(forUser == null ? error.ToJson() : error.ToUserJson(code)) { IsError = true };
+    }
+
+    /// <summary>为模型构造可修正的结构化参数错误，前端仅显示简短说明，不输出内部类型名或参数全文。</summary>
+    private static ToolResult BuildArgumentError(String toolName, String detail, String? suggestedFix)
+    {
+        var hint = suggestedFix ?? L.T("Rewrite the arguments as native JSON according to the schema. Do not send arrays or objects as strings.");
+        var error = ToolError.Create("INVALID_ARGUMENTS", L.T("Invalid parameter for tool {0}: {1}", toolName, detail), hint,
+            L.T("The tool arguments are invalid. Please try again."));
+        return new ToolResult(error.ToUserJson("INVALID_ARGUMENTS")) { IsError = true };
     }
 
     /// <summary>从 Provider 中提取工具的参数 Schema，作为 INVALID_ARGUMENTS 错误的修复建议</summary>

@@ -73,7 +73,7 @@ public static class ToolSchemaBuilder
             // 优先使用参数的 [Description] 标注
             var pDescAttr = p.GetCustomAttribute<DescriptionAttribute>();
             var description = pDescAttr?.Description;
-            properties[p.Name] = BuildTypeSchema(p.ParameterType, description);
+            properties[p.Name] = BuildTypeSchema(p.ParameterType, description, 0, p.Name);
 
             if (!p.HasDefaultValue && !p.IsOptional)
                 required.Add(p.Name);
@@ -97,7 +97,7 @@ public static class ToolSchemaBuilder
     /// <param name="description">类型描述</param>
     /// <param name="depth">当前递归深度，用于限制复杂类型展开防止栈溢出</param>
     [UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "数组元素与属性类型由工具类型图推导，AOT 场景由调用方保留工具类型（冒烟工程通过 TrimmerRootAssembly 保证）")]
-    private static Object BuildTypeSchema([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type, String? description, Int32 depth = 0)
+    private static Object BuildTypeSchema([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)] Type type, String? description, Int32 depth = 0, String? path = null)
     {
         var schema = new Dictionary<String, Object?>();
 
@@ -128,14 +128,23 @@ public static class ToolSchemaBuilder
             var elementType = underlyingType.IsArray
                 ? underlyingType.GetElementType()!
                 : underlyingType.GetGenericArguments().FirstOrDefault() ?? typeof(Object);
-            schema["items"] = BuildTypeSchema(elementType, null, depth + 1);
+            // 有些模型会把数组整体序列化成字符串。顶层参数提前写明传原生数组，避免工具拿到字符串才发现类型不对
+            if (depth == 0 && path != null)
+                schema["description"] = $"{description ?? path} (parameter type: array; do not JSON-encode the argument)".Trim();
+            schema["items"] = BuildTypeSchema(elementType, null, depth + 1, path);
         }
         else if (underlyingType.IsClass && underlyingType != typeof(Object) && depth < MaxDepth)
         {
             schema["type"] = "object";
             var subProps = new Dictionary<String, Object>();
             foreach (var prop in underlyingType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-                subProps[ToCamelCase(prop.Name)] = BuildTypeSchema(prop.PropertyType, null, depth + 1);
+            {
+                var propName = ToCamelCase(prop.Name);
+                subProps[propName] = BuildTypeSchema(prop.PropertyType, null, depth + 1, propName);
+                // 对象里的数组属性同样提醒；嵌套对象不覆盖父级字段传来的参数说明
+                if (prop.PropertyType.IsArray && subProps[propName] is Dictionary<String, Object?> field)
+                    field["description"] = $"{propName} (supply a JSON array for this field, not a JSON-encoded string)";
+            }
             if (subProps.Count > 0)
                 schema["properties"] = subProps;
         }

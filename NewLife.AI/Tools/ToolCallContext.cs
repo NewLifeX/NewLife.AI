@@ -6,7 +6,7 @@ namespace NewLife.AI.Tools;
 /// <summary>工具调用环境上下文。在工具执行期间透传调用来源信息，作为参数注入到需要的工具方法</summary>
 /// <remarks>
 /// 每次工具调用创建独立实例（通过 <c>new ToolCallContext { ..., ToolCallId = tc.Id }</c>），
-/// 由 <see cref="ToolChatClient"/> 在启动并行执行前构建并传入各工具方法。
+/// 由 <see cref="ToolChatClient"/> 在启动并行执行前构建，先交给 <see cref="ToolChatClient.OnToolStarting"/> 补充调用元数据，再传给工具方法。
 /// 工具方法声明 <c>ToolCallContext? context = null</c> 参数即可接收注入，框架按类型自动匹配（与 <c>CancellationToken</c> 机制相同），Schema 生成时自动跳过该参数。
 /// </remarks>
 public class ToolCallContext : IExtend
@@ -29,7 +29,7 @@ public class ToolCallContext : IExtend
     /// <remarks>可视化工具（show_xxx）直接返回 ToolResult 时，框架通过此属性将受众分离结果透传给 ToolChatClient</remarks>
     public IToolResult? ToolResult { get; set; }
 
-    /// <summary>扩展元数据。与 IExtend 接口共享同一字典，handler 间可读写</summary>
+    /// <summary>扩展元数据。与 IExtend 接口共享同一字典，宿主可在开始回调写入，工具在执行时读取</summary>
     public IDictionary<String, Object?> Items { get; } = new Dictionary<String, Object?>();
 
     /// <summary>通过键读写扩展元数据</summary>

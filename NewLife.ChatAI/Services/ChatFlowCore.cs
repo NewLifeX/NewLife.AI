@@ -315,9 +315,17 @@ public class ChatFlowCore(
                 {
                     moved = await enumerator.MoveNextAsync().ConfigureAwait(false);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     break;
+                }
+                catch (OperationCanceledException ex)
+                {
+                    // 调用方未取消却收到取消异常，通常是 HttpClient 超时等内部失败，不能静默当作流结束
+                    context.HasError = true;
+                    Log.Error("Streaming generation cancelled by an internal timeout or downstream failure: {0}", ex.Message);
+                    errorEvent = ChatStreamEvent.ErrorEvent("STREAM_ERROR", ex.Message, ex);
+                    moved = false;
                 }
                 catch (Exception ex)
                 {
@@ -365,7 +373,8 @@ public class ChatFlowCore(
                         yield return ev;
                         break;
                     case "tool_call_error":
-                        UpsertToolCall(context.ToolCalls, ev.ToolCallId, ev.Name, ev.Arguments, ToolCallStatus.Error, ev.Error, null);
+                        // 失败调用也要保留模型侧结果，历史回放和后续修正才能知道当时错在哪里
+                        UpsertToolCall(context.ToolCalls, ev.ToolCallId, ev.Name, ev.Arguments, ToolCallStatus.Error, ev.Error, context[$"ToolCallLlm/{ev.ToolCallId}"] as String);
                         yield return ev;
                         break;
                     default:
@@ -488,6 +497,8 @@ public class ChatFlowCore(
                         }
                         case "error":
                         {
+                            // 暂存到按调用编号索引的位置；错误记录稍后归并时再与用户显示文案一起写入
+                            if (evt.LlmResult != null) context[$"ToolCallLlm/{evt.ToolCallId}"] = evt.LlmResult;
                             inlineThink.Reset();
                             var cEvt = ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? "");
                             cEvt.Name = evt.Name;
@@ -1006,5 +1017,4 @@ public class ChatFlowCore(
 
     #endregion
 }
-
 

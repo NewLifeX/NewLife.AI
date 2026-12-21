@@ -40,6 +40,8 @@ public class ToolChatClientHooksTests
     {
         public readonly List<(String Name, String? Arguments)> Calls = [];
 
+        public ToolCallContext? LastContext { get; private set; }
+
         public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
             =>
             [
@@ -53,6 +55,7 @@ public class ToolChatClientHooksTests
         public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
         {
             Calls.Add((toolName, arguments));
+            LastContext = context;
             return Task.FromResult<IToolResult>(new ToolResult("{\"ok\":true}"));
         }
     }
@@ -187,7 +190,7 @@ public class ToolChatClientHooksTests
         var completed = 0;
         using var client = new ToolChatClient(inner, provider)
         {
-            OnToolStarting = (name, arguments, cancellationToken) => { starting++; return Task.CompletedTask; },
+            OnToolStarting = (name, arguments, context, cancellationToken) => { starting++; return Task.CompletedTask; },
             OnToolCompleted = (name, arguments, result, cancellationToken) => { completed++; return Task.CompletedTask; },
         };
 
@@ -195,6 +198,107 @@ public class ToolChatClientHooksTests
 
         Assert.Equal(1, starting);
         Assert.Equal(1, completed);
+    }
+
+    [Fact]
+    [DisplayName("工具开始回调：写入的上下文与工具实际收到的是同一个对象")]
+    public async Task ToolStarting_ContextIsSharedWithTool()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(ToolRound("c1", "{\"i\":1}"));
+        inner.Enqueue(Final("done"));
+
+        ToolCallContext? callbackContext = null;
+        using var client = new ToolChatClient(inner, provider)
+        {
+            OnToolStarting = (name, arguments, context, cancellationToken) =>
+            {
+                callbackContext = context;
+                context["ConversationId"] = 42;
+                return Task.CompletedTask;
+            },
+        };
+
+        await client.GetResponseAsync(NewRequest());
+
+        Assert.NotNull(callbackContext);
+        Assert.Same(callbackContext, provider.LastContext);
+        Assert.Equal(42, provider.LastContext!["ConversationId"]);
+        Assert.Equal("c1", callbackContext!.ToolCallId);
+    }
+
+    [Fact]
+    [DisplayName("流式工具开始回调：工具拿到回调写入的会话，且仍产出完整 start 事件")]
+    public async Task StreamingToolStarting_ContextReachesToolAndStartEventKeepsArguments()
+    {
+        var inner = new StreamingFakeClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(StreamToolRound("c1", "{\"i\":1}"));
+        inner.Enqueue(Final("done"));
+
+        ToolCallContext? callbackContext = null;
+        using var client = new ToolChatClient(inner, provider)
+        {
+            OnToolStarting = (name, arguments, context, cancellationToken) =>
+            {
+                callbackContext = context;
+                context["ConversationId"] = 42;
+                return Task.CompletedTask;
+            },
+        };
+
+        var events = new List<ToolCallEventInfo>();
+        await foreach (var chunk in client.GetStreamingResponseAsync(NewRequest()))
+        {
+            if (chunk is ChatResponse response && response.ToolCallEvents != null)
+                events.AddRange(response.ToolCallEvents);
+        }
+
+        Assert.NotNull(callbackContext);
+        Assert.Same(callbackContext, provider.LastContext);
+        Assert.Equal(42, provider.LastContext!["ConversationId"]);
+        Assert.Contains(events, e => e.Type == "start" && e.ToolCallId == "c1" && e.Value == "{\"i\":1}");
+        Assert.Contains(events, e => e.Type == "done" && e.ToolCallId == "c1");
+    }
+
+    [Fact]
+    [DisplayName("延迟审批恢复：开始回调先写入会话，被恢复的工具读到同一对象")]
+    public async Task DeferredApprovalRecovery_StartingCallbackSharesContextWithTool()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        var approval = new FakeDeferredApprovalProvider();
+        inner.Enqueue(ToolRound("c1", "{\"i\":1}"));
+        inner.Enqueue(Final("done"));
+        using var first = new ToolChatClient(inner, provider)
+        {
+            ApprovalProvider = approval,
+            DeferApprovals = true,
+        };
+        var firstRun = Assert.IsType<ChatResponse>(await first.GetResponseAsync(NewRequest())).ToolRun!;
+
+        ToolCallContext? callbackContext = null;
+        using var second = new ToolChatClient(inner, provider)
+        {
+            ApprovalProvider = approval,
+            DeferApprovals = true,
+            PendingApprovals = firstRun.PendingApprovals,
+            ApprovalResponses = [new ToolApprovalResponse { RequestId = "approval-1", Approved = true }],
+            OnToolStarting = (name, arguments, context, cancellationToken) =>
+            {
+                callbackContext = context;
+                context["ConversationId"] = 42;
+                return Task.CompletedTask;
+            },
+        };
+
+        await second.GetResponseAsync(new ChatRequest { Model = "test", Messages = firstRun.Messages });
+
+        Assert.NotNull(callbackContext);
+        Assert.Same(callbackContext, provider.LastContext);
+        Assert.Equal(42, provider.LastContext!["ConversationId"]);
+        Assert.Equal("c1", provider.LastContext!.ToolCallId);
     }
 
     [Fact]

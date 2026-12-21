@@ -31,14 +31,32 @@ public class ToolError
         => new() { ErrorCode = errorCode, Hint = hint, SuggestedFix = suggestedFix, ForUser = forUser ?? hint };
 
     /// <summary>将错误序列化为 JSON 字符串，用作工具执行结果回传给模型</summary>
-    public String ToJson()
+    public String ToJson() => ToJson(true);
+
+    /// <summary>序列化仅供前端显示的部分，不能包含类型、异常堆栈或模型修复建议。</summary>
+    /// <remarks>技术原因（Hint/SuggestedFix）只回传给模型；前端只需错误码和一句提示，避免把内部报错当用户正文。</remarks>
+    internal String ToUserJson(String errorCode)
+    {
+        var sb = Pool.StringBuilder.Get();
+        sb.Append("{\"error_code\":\"");
+        AppendJsonEscaped(sb, errorCode);
+        sb.Append("\",\"for_user\":\"");
+        AppendJsonEscaped(sb, ForUser.IsNullOrEmpty() ? "工具执行失败，请重试。" : ForUser);
+        sb.Append("\"}");
+        return sb.Return(true);
+    }
+
+    private String ToJson(Boolean includeTechnicalHint)
     {
         var sb = Pool.StringBuilder.Get();
         sb.Append("{\"error_code\":\"");
         AppendJsonEscaped(sb, ErrorCode);
-        sb.Append("\",\"hint\":\"");
-        AppendJsonEscaped(sb, Hint);
-        sb.Append('"');
+        if (includeTechnicalHint)
+        {
+            sb.Append("\",\"hint\":\"");
+            AppendJsonEscaped(sb, Hint);
+            sb.Append('"');
+        }
         var forUser = ForUser ?? Hint;
         if (!forUser.IsNullOrEmpty())
         {

@@ -767,7 +767,6 @@ public class ToolRegistry : IToolProvider
     {
         if (value == null) return null;
         var underlyingType = Nullable.GetUnderlyingType(targetType) ?? targetType;
-
         if (underlyingType == typeof(String))
         {
             // LLM 可能将 JSON 对象/数组直接内联传入 String 参数，将其序列化为 JSON 字符串
@@ -775,39 +774,59 @@ public class ToolRegistry : IToolProvider
                 return value.ToJson();
             return value.ToString();
         }
-        // 使用 NewLife 安全扩展方法：ToInt/ToBoolean 等内部基于 TryParse，不抛异常，失败返回默认值
-        if (underlyingType == typeof(Boolean)) return value.ToBoolean();
-        if (underlyingType == typeof(Int32)) return value.ToInt();
-        if (underlyingType == typeof(Int64)) return value.ToLong();
-        if (underlyingType == typeof(Int16)) return (Int16)value.ToInt();
-        if (underlyingType == typeof(Byte)) return (Byte)value.ToInt();
-        if (underlyingType == typeof(Double)) return value.ToDouble();
-        if (underlyingType == typeof(Single)) return (Single)value.ToDouble();
-        if (underlyingType == typeof(Decimal)) return value.ToDecimal();
+        // 是否/数字必须能明确转换；不能用 ToBoolean/ToInt 的默认值把不合格入参继续交给工具
+        if (underlyingType == typeof(Boolean))
+        {
+            if (value is Boolean) return value;
+            if (value is String text && Boolean.TryParse(text.Trim(), out var result)) return result;
+            throw new ToolParameterException(nameof(Boolean), value.GetType().Name);
+        }
+        if (underlyingType == typeof(Int32)) return ToolParameter.TryNumber(value, underlyingType, "Int32", null);
+        if (underlyingType == typeof(Int64)) return ToolParameter.TryNumber(value, underlyingType, "Int64", null);
+        if (underlyingType == typeof(Int16)) return ToolParameter.TryNumber(value, underlyingType, "Int16", null);
+        if (underlyingType == typeof(Byte)) return ToolParameter.TryNumber(value, underlyingType, "Byte", null);
+        if (underlyingType == typeof(Double)) return ToolParameter.TryNumber(value, underlyingType, "Double", null);
+        if (underlyingType == typeof(Single)) return ToolParameter.TryNumber(value, underlyingType, "Single", null);
+        if (underlyingType == typeof(Decimal)) return ToolParameter.TryNumber(value, underlyingType, "Decimal", null);
         if (underlyingType.IsEnum)
         {
             try { return Enum.Parse(underlyingType, value.ToString() ?? String.Empty, ignoreCase: true); }
             catch { return null; }
         }
 
-        // 复杂类型：序列化回 JSON 再反序列化为目标类型
+        // 复杂类型：序列化回 JSON 再反序列化为目标类型。反序列化失败通常是模型传入的数据形状不符，转成可修正的参数错误而不是执行故障
         if (value is IDictionary<String, Object?> || value is IList<Object?>)
-            return JsonHelper.Default.Convert(value, underlyingType);
+        {
+            try { return JsonHelper.Default.Convert(value, underlyingType); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new ToolParameterException(underlyingType.Name, "JSON object or array");
+            }
+        }
 
         // Qwen3.6 兼容：复杂类型参数收到 JSON 字符串时（模型将对象序列化为字符串传入），尝试二次解析后转换
         // 约 15% 概率出现，直接返回字符串会导致类型不符、工具参数错误
         if (value is String jsonStr)
         {
+            // 可选复杂参数允许留空；空字符串不能解析为数组或对象
+            if (String.IsNullOrWhiteSpace(jsonStr)) return null;
             // new JsonParser().Decode() 支持解析顶层 JSON 数组，而静态 JsonParser.Decode 只支持对象
             if (TryDecodeJsonString(jsonStr, underlyingType, out var converted)) return converted;
 
             // LLM 常见 JSON-in-JSON 转义错误（元素间多余引号/二次转义/包裹引号）：修复后二次解析
             // 典型失败：items=[{"date":"2017"...},"{"date":"2018"...}] 导致 'd' is invalid after a value
+            // 可修复的 JSON 文本先尝试解析；仍不符合声明类型的才报参数错，让模型按 Schema 重传
             if (ToolHelper.TryRepairJson(jsonStr, out var repaired) && TryDecodeJsonString(repaired, underlyingType, out converted))
                 return converted;
+            throw new ToolParameterException(underlyingType.Name, "JSON text is not valid for the declared type");
         }
 
-        return value;
+        if (underlyingType.IsInstanceOfType(value)) return value;
+
+        // 到了这里说明值的形状与声明类型不匹配（例如数组参数收到单个数字）。
+        // 交给反射调用会抛 ArgumentException，被外层误判为执行故障并计入熔断；
+        // 转成参数异常，既能给模型可修正的提示，也不会污染工具健康度。
+        throw new ToolParameterException(underlyingType.Name, value.GetType().Name);
     }
 
     /// <summary>将 JSON 字符串二次解析并转换为目标复杂类型（Qwen 兼容分支）。成功返回 true</summary>
