@@ -25,6 +25,26 @@ public class TaskLoopTests
         return response;
     }
 
+    private static ChatResponse ToolRound(String id, String name)
+    {
+        var response = new ChatResponse { Object = "chat.completion" };
+        var choice = response.Add(null, null, FinishReason.ToolCalls);
+        choice.Message = new ChatMessage
+        {
+            Role = "assistant",
+            ToolCalls =
+            [
+                new ToolCall
+                {
+                    Id = id,
+                    Type = "function",
+                    Function = new FunctionCall { Name = name, Arguments = "{}" },
+                }
+            ],
+        };
+        return response;
+    }
+
     [Fact]
     [DisplayName("任务循环：评估失败两次后成功，反馈进入下一轮")]
     public async Task Evaluator_FailsTwiceThenCompletes()
@@ -255,6 +275,68 @@ public class TaskLoopTests
     }
 
     [Fact]
+    [DisplayName("TaskLoop 审批恢复：保存完整工具消息并在批准后执行一次")]
+    public async Task ApprovalResume_RestoresToolRoundMessages()
+    {
+        var store = new InMemoryTaskCheckpointStore();
+        var options = new TaskLoopOptions
+        {
+            MaxIterations = 5,
+            TaskId = "approval-real",
+            CheckpointStore = store,
+            DeferApprovals = true,
+        };
+        var toolProvider = new ApprovalTestToolProvider();
+        var approvalProvider = new TestDeferredApprovalProvider();
+        var inner = new ScriptedApprovalClient();
+        inner.Enqueue(ToolRound("c1", "test_tool"));
+        inner.Enqueue(Final("done"));
+        var evaluatorCalls = 0;
+        var evaluator = new DelegateTaskEvaluator((context, cancellationToken) =>
+        {
+            evaluatorCalls++;
+            return new ValueTask<TaskEvaluation>(TaskEvaluation.Done("ok"));
+        });
+
+        var first = new TaskLoop(inner, new ToolSetting(), toolProvider)
+        {
+            Options = options,
+            ApprovalProvider = approvalProvider,
+        };
+        var firstSteps = new List<TaskStep>();
+        await foreach (var step in first.RunAsync("goal", "system", evaluator))
+            firstSteps.Add(step);
+
+        Assert.Single(firstSteps);
+        Assert.Equal(TaskLoopStopReason.WaitingForApproval, firstSteps[0].StopReason);
+        var checkpoint = await store.LoadAsync("approval-real");
+        Assert.NotNull(checkpoint);
+        Assert.Contains(checkpoint!.Messages, m => m.Role == "assistant" && m.ToolCalls is { Count: > 0 });
+        Assert.Equal(0, toolProvider.Calls);
+
+        options.ApprovalResponses =
+        [
+            new ToolApprovalResponse { RequestId = "approval-1", Approved = true },
+        ];
+        var second = new TaskLoop(inner, new ToolSetting(), toolProvider)
+        {
+            Options = options,
+            ApprovalProvider = approvalProvider,
+        };
+        var secondSteps = new List<TaskStep>();
+        await foreach (var step in second.RunAsync("goal", "system", evaluator))
+            secondSteps.Add(step);
+
+        Assert.Single(secondSteps);
+        Assert.Equal(1, secondSteps[0].Iteration);
+        Assert.Equal(TaskLoopStopReason.Completed, secondSteps[0].StopReason);
+        Assert.Equal("done", secondSteps[0].Output);
+        Assert.Equal(1, toolProvider.Calls);
+        Assert.Equal(1, evaluatorCalls);
+        Assert.Equal(2, inner.Requests.Count);
+    }
+
+    [Fact]
     [DisplayName("长任务集成：编译/测试失败后带反馈重跑，第二次通过")]
     public async Task ProcessExitEvaluator_RetriesAfterFailure()
     {
@@ -311,5 +393,65 @@ public class TaskLoopTests
             => throw new NotSupportedException();
 
         public void Dispose() => DisposeCount++;
+    }
+
+    private sealed class ScriptedApprovalClient : IChatClient
+    {
+        private readonly Queue<IChatResponse> _responses = new();
+
+        public List<IChatRequest> Requests { get; } = [];
+
+        public void Enqueue(IChatResponse response) => _responses.Enqueue(response);
+
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(_responses.Dequeue());
+        }
+
+        public IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public void Dispose() { }
+    }
+
+    private sealed class ApprovalTestToolProvider : IToolProvider
+    {
+        public Int32 Calls { get; private set; }
+
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            =>
+            [
+                new ChatTool
+                {
+                    Type = "function",
+                    Function = new FunctionDefinition
+                    {
+                        Name = "test_tool",
+                        Description = "Approval test tool",
+                        Parameters = new Dictionary<String, Object> { ["type"] = "object" },
+                    },
+                }
+            ];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<IToolResult>(new ToolResult("tool-ok"));
+        }
+    }
+
+    private sealed class TestDeferredApprovalProvider : IDeferredToolApprovalProvider
+    {
+        public Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+            => Task.FromResult(ToolApprovalResult.Deny);
+
+        public Task<ToolApprovalRequest?> CreateApprovalRequestAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+            => Task.FromResult<ToolApprovalRequest?>(new ToolApprovalRequest
+            {
+                Id = "approval-1",
+                ToolName = toolName,
+                Arguments = argumentsJson,
+            });
     }
 }

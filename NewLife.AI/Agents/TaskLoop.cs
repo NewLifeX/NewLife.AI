@@ -410,6 +410,10 @@ public class TaskLoop
                 {
                     totalModelCalls += toolRun.ModelCalls;
                     totalToolCalls += toolRun.ToolCalls;
+                    // 工具循环的完整工作消息（assistant tool_calls + tool 结果）是下一轮与审批恢复的真实上下文，
+                    // 只保存外层消息会在恢复时找不到待审批调用所挂的 assistant 消息
+                    if (toolRun.Messages is { Count: > 0 })
+                        messages = toolRun.Messages.ToList();
                 }
 
                 if (!output.IsNullOrEmpty())
