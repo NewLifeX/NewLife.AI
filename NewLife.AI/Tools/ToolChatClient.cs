@@ -72,6 +72,9 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>工具审批提供者。设置后在每次工具执行前请求审批，未设置时直接执行</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
+    /// <summary>可选工具审批策略。非空时优先于 <see cref="ApprovalProvider"/>，用于替换权限查询、当场审批与延迟审批单</summary>
+    public IStepToolApprovalPolicy? ApprovalPolicy { get; set; }
+
     /// <summary>是否延迟审批。开启后，需要审批的工具不等待结果，而是创建审批单并以 <see cref="ToolLoopStopReason.WaitingForApproval"/> 结束；
     /// 审批通过后把响应放入 <see cref="ApprovalResponses"/>、待审批单放入 <see cref="PendingApprovals"/> 再调用即可恢复</summary>
     public Boolean DeferApprovals { get; set; }
@@ -1217,15 +1220,19 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
     private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, LoopState state, CancellationToken cancellationToken)
     {
-        if (!DeferApprovals || ApprovalProvider is not IDeferredToolApprovalProvider deferred) return false;
+        if (!DeferApprovals) return false;
+        if (ApprovalPolicy == null && ApprovalProvider is not IDeferredToolApprovalProvider) return false;
 
         foreach (var tc in toolCalls)
         {
             var name = tc.Function?.Name;
             if (name.IsNullOrEmpty()) continue;
-            if (ApprovalProvider.GetToolTier(name) != ToolApprovalTier.Ask) continue;
+            var tier = ApprovalPolicy?.GetToolTier(name) ?? ApprovalProvider!.GetToolTier(name);
+            if (tier != ToolApprovalTier.Ask) continue;
 
-            var request = await deferred.CreateApprovalRequestAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false);
+            var request = ApprovalPolicy != null
+                ? await ApprovalPolicy.CreateDeferredApprovalAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false)
+                : await ((IDeferredToolApprovalProvider)ApprovalProvider!).CreateApprovalRequestAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false);
             if (request == null) continue;
 
             request.ToolCallId = tc.Id;
@@ -1429,7 +1436,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             // 权限三档检查（代码强制原则：权限由代码控制，不依赖提示词约束）
             if (!approved)
             {
-                var tier = ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
+                var tier = ApprovalPolicy?.GetToolTier(toolName) ?? ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
                 if (tier == ToolApprovalTier.Deny)
                 {
                     var result = ToolErrorResult("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", toolName));
@@ -1437,9 +1444,11 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                     return Tag(result);
                 }
 
-                if (tier == ToolApprovalTier.Ask && ApprovalProvider != null)
+                if (tier == ToolApprovalTier.Ask && (ApprovalPolicy != null || ApprovalProvider != null))
                 {
-                    var approval = await ApprovalProvider.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false);
+                    var approval = ApprovalPolicy != null
+                        ? await ApprovalPolicy.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false)
+                        : await ApprovalProvider!.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false);
                     if (!approval.Approved)
                     {
                         var result = ToolErrorResult("USER_DENIED", L.T("Tool {0} was rejected by the user", toolName));

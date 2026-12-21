@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Clients;
+using NewLife.AI.Agents;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
 using NewLife.AI.Tools;
@@ -270,6 +271,79 @@ public class ToolChatClientBudgetTests
         Assert.Equal(2, run.ToolCalls);
         Assert.Equal(1, run.RejectedCalls);
         Assert.Equal(2, provider.Calls.Count);
+    }
+
+    private sealed class DenyApprovalPolicy : IStepToolApprovalPolicy
+    {
+        public Int32 Calls { get; private set; }
+
+        public ToolApprovalTier GetToolTier(String toolName)
+        {
+            Calls++;
+            return ToolApprovalTier.Deny;
+        }
+
+        public Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+            => Task.FromResult(ToolApprovalResult.Allow);
+
+        public Task<ToolApprovalRequest?> CreateDeferredApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+            => Task.FromResult<ToolApprovalRequest?>(null);
+    }
+
+    private sealed class AskApprovalPolicy : IStepToolApprovalPolicy
+    {
+        private readonly Boolean _approved;
+
+        public AskApprovalPolicy(Boolean approved) => _approved = approved;
+
+        public Int32 Requests { get; private set; }
+
+        public ToolApprovalTier GetToolTier(String toolName) => ToolApprovalTier.Ask;
+
+        public Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+        {
+            Requests++;
+            return Task.FromResult(_approved ? ToolApprovalResult.Allow : ToolApprovalResult.Deny);
+        }
+
+        public Task<ToolApprovalRequest?> CreateDeferredApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+            => Task.FromResult<ToolApprovalRequest?>(null);
+    }
+
+    [Fact]
+    [DisplayName("自定义审批策略返回询问并被拒绝时不执行工具")]
+    public async Task CustomApprovalPolicy_AskDenied_SkipsTool()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(ToolRound("tool", ("c1", "test_tool", "{}")));
+        inner.Enqueue(Final("未执行"));
+        var policy = new AskApprovalPolicy(false);
+        using var client = new ToolChatClient(inner, provider) { ApprovalPolicy = policy };
+
+        var response = await client.GetResponseAsync(NewRequest());
+
+        Assert.Equal("未执行", response.Text);
+        Assert.Equal(1, policy.Requests);
+        Assert.Empty(provider.Calls);
+    }
+
+    [Fact]
+    [DisplayName("自定义审批策略被注入后拦截工具执行，不调用原审批提供者")]
+    public async Task CustomApprovalPolicy_DeniesToolAndSkipsProvider()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(ToolRound("tool", ("c1", "test_tool", "{}")));
+        inner.Enqueue(Final("已拒绝"));
+        var policy = new DenyApprovalPolicy();
+        using var client = new ToolChatClient(inner, provider) { ApprovalPolicy = policy };
+
+        var response = await client.GetResponseAsync(NewRequest());
+
+        Assert.Equal("已拒绝", response.Text);
+        Assert.True(policy.Calls >= 1);
+        Assert.Empty(provider.Calls);
     }
 
     [Fact]
