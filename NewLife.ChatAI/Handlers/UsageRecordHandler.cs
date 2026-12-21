@@ -3,6 +3,7 @@
 /// <summary>用量入库处理器。事后通过 <see cref="UsageService"/> 记录 Token 使用、调用次数等度量</summary>
 /// <param name="usageService">用量服务（可为 null）</param>
 [ChatHandlerOrder(After = 9000)]
+[ChatPlugin(true, Group = "Core")]
 public class UsageRecordHandler(UsageService? usageService) : ChatHandlerBase, IChatHandlerScope
 {
     /// <inheritdoc/>

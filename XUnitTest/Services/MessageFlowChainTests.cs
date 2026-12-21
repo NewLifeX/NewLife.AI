@@ -9,6 +9,7 @@ using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
+using NewLife.ChatAI.Handlers;
 using NewLife.ChatAI.Services;
 using Xunit;
 
@@ -81,6 +82,23 @@ public class MessageFlowChainTests
         Assert.False(result.HasError);
         Assert.Equal("ok", result.Content);
         Assert.Equal(0, optional.Calls);
+    }
+
+    [Fact]
+    [DisplayName("关闭可选插件—持久化与用量核心处理器仍被保留")]
+    public void MandatoryChain_KeepsBuiltInPersistenceAndUsage()
+    {
+        var handlers = new IChatHandler[]
+        {
+            new PersistMessageHandler(new ChatSetting()),
+            new UsageRecordHandler(null),
+        };
+
+        var chain = ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.Web);
+
+        Assert.Equal(2, chain.Handlers.Count);
+        Assert.Contains(chain.Handlers, h => h is PersistMessageHandler);
+        Assert.Contains(chain.Handlers, h => h is UsageRecordHandler);
     }
 
     private sealed class TestFlow(IServiceProvider services, ChatSetting setting) : MessageFlow(null!, null, setting, null, null, services)

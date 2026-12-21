@@ -14,6 +14,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>注意：UsageService.Record 由 <c>UsageRecordHandler</c> 负责，本处理器仅写入消息/会话字段。</para>
 /// </remarks>
 [ChatHandlerOrder(9999)]
+[ChatPlugin(true, Group = "Core")]
 public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChatHandlerScope
 {
     /// <inheritdoc/>
