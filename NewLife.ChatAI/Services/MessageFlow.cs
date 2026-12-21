@@ -82,6 +82,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>轮次门禁。由 DI 解析，在处理器链和模型调用之前依次检查</summary>
     protected IReadOnlyList<ITurnGate> TurnGates = services?.GetServices<ITurnGate>().ToArray() ?? [];
 
+    /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
+    private readonly ITurnRunRegistry _turnRuns = new InMemoryTurnRunRegistry();
+
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
@@ -593,14 +596,43 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // 使 handler:OnBefore/核心 LLM 链/ai:tool:loop 全部正确挂到其下
             if (ambientSpan != null) DefaultSpan.Current = ambientSpan;
 
-            await foreach (var ev in ExecuteStreamAsync(flow, cancellationToken).ConfigureAwait(false))
+            if (messageId > 0)
             {
-                yield return ev;
-            }
+                var run = _turnRuns.GetOrCreate(messageId, flow.Conversation?.Id ?? 0);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, run.CancellationToken);
+                try
+                {
+                    await foreach (var ev in ExecuteStreamAsync(flow, linked.Token).ConfigureAwait(false))
+                    {
+                        run.Append(ev);
+                        yield return ev;
+                    }
 
-            // message_done
-            if (!flow.HasError && !cancellationToken.IsCancellationRequested)
-                yield return new ChatStreamEvent { Type = "message_done", MessageId = messageId, Usage = flow.Usage };
+                    if (flow.HasError)
+                        run.TryFail(flow.CancelMessage ?? "STREAM_ERROR", flow.CancelCode ?? "STREAM_ERROR");
+                    else if (linked.IsCancellationRequested)
+                        run.TryCancel();
+                    else
+                        run.TryComplete(flow.Usage);
+                }
+                finally
+                {
+                    _turnRuns.Remove(messageId);
+                }
+
+                // 被用户或调用方取消时不再补发完成事件
+                if (!flow.HasError && !linked.IsCancellationRequested && run.Status == TurnStatus.Completed)
+                    yield return new ChatStreamEvent { Type = "message_done", MessageId = messageId, Usage = flow.Usage };
+            }
+            else
+            {
+                await foreach (var ev in ExecuteStreamAsync(flow, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
+
+                // 无消息编号的纯转发场景不登记运行记录
+                if (!flow.HasError && !cancellationToken.IsCancellationRequested)
+                    yield return new ChatStreamEvent { Type = "message_done", MessageId = messageId, Usage = flow.Usage };
+            }
         }
     }
 
@@ -611,6 +643,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     public virtual Task StopGenerateAsync(Int64 messageId, CancellationToken cancellationToken)
     {
         backgroundService?.Stop(messageId);
+        _turnRuns.Get(messageId)?.TryCancel();
         return Task.CompletedTask;
     }
 
@@ -618,6 +651,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="messageId">消息编号</param>
     /// <returns>后台任务状态信息，不存在返回 null</returns>
     public virtual BackgroundTask? GetBackgroundTask(Int64 messageId) => backgroundService?.GetTask(messageId);
+
+    /// <summary>获取前台轮次的运行记录</summary>
+    /// <param name="messageId">助手消息编号</param>
+    /// <returns>运行记录，不存在或已清理返回 null</returns>
+    public virtual TurnRun? GetTurnRun(Int64 messageId) => _turnRuns.Get(messageId);
 
     /// <summary>后台生成完成回调。确保消息内容已持久化到数据库，作为 PersistMessageHandler.OnAfter 的兜底</summary>
     /// <param name="task">已完成的后台任务</param>

@@ -174,7 +174,7 @@ public class BackgroundGenerationService(ILog log)
         }
         finally
         {
-            task.EndTime = task.Run.EndTime != default ? task.Run.EndTime : DateTime.Now;
+            task.EndTime = DateTime.Now;
             // A-73：仅移除并释放自己持有的 CTS。若同 messageId 已重注册新任务，
             // 当前条目属于新任务，不得误删（否则新任务永久失去取消能力）
             if (_cancellations.TryGetValue(task.MessageId, out var current) && ReferenceEquals(current, cts)
@@ -270,9 +270,6 @@ public class BackgroundTask
 
     /// <summary>底层轮次运行记录，统一承载事件、状态与取消</summary>
     public TurnRun Run { get; internal set; } = new(0);
-
-    /// <summary>事件总数</summary>
-    public Int32 EventCount => Run.EventCount;
 
     /// <summary>读取指定位置的事件</summary>
     /// <param name="index">事件索引</param>

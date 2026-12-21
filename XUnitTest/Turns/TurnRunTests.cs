@@ -65,7 +65,7 @@ public class TurnRunTests
 
     [Fact]
     [DisplayName("取消后成为终态，后续完成或失败都不再生效")]
-    public void Cancel_IsTerminal()
+    public async Task Cancel_IsTerminal()
     {
         var run = new TurnRun(103);
 
@@ -77,7 +77,25 @@ public class TurnRunTests
         Assert.Equal(TurnStatus.Cancelled, run.Status);
 
         run.Append(new ChatStreamEvent { Type = "content_delta", Content = "late" });
-        Assert.Equal(0, run.EventCount);
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in run.ReadEventsAsync(0))
+            events.Add(ev);
+        Assert.Empty(events);
+    }
+
+    [Fact]
+    [DisplayName("取消会触发本轮取消令牌，完成操作不会触发")]
+    public void Cancel_SignalsCancellationToken()
+    {
+        var run = new TurnRun(106);
+        Assert.False(run.CancellationToken.IsCancellationRequested);
+
+        Assert.True(run.TryCancel());
+        Assert.True(run.CancellationToken.IsCancellationRequested);
+
+        var completed = new TurnRun(107);
+        Assert.True(completed.TryComplete());
+        Assert.False(completed.CancellationToken.IsCancellationRequested);
     }
 
     [Fact]
@@ -128,5 +146,45 @@ public class TurnRunTests
         Assert.False(registry.TryCancel(999));
         Assert.True(registry.Remove(201));
         Assert.Null(registry.Get(201));
+    }
+
+    [Fact]
+    [DisplayName("并发完成、失败与取消只有一个操作能写入终态")]
+    public async Task ConcurrentTerminalTransitions_HaveSingleWinner()
+    {
+        for (var round = 0; round < 32; round++)
+        {
+            var run = new TurnRun(300 + round);
+            var tasks = Enumerable.Range(0, 12).Select(index => Task.Run(() => (index % 3) switch
+            {
+                0 => run.TryComplete(new UsageDetails { TotalTokens = index }),
+                1 => run.TryFail("failed", "TEST"),
+                _ => run.TryCancel(),
+            })).ToArray();
+
+            var results = await Task.WhenAll(tasks);
+            Assert.Equal(1, results.Count(static result => result));
+            Assert.True(run.IsTerminal);
+            if (run.Status == TurnStatus.Failed) Assert.Equal("failed", run.ErrorMessage);
+            if (run.Status == TurnStatus.Cancelled) Assert.Equal("CANCELLED", run.ErrorCode);
+        }
+    }
+
+    [Fact]
+    [DisplayName("取消回调抛异常时仍通知等待中的订阅者并保留取消终态")]
+    public async Task CancelCallbackThrows_StillNotifiesSubscribers()
+    {
+        var run = new TurnRun(204);
+        using var registration = run.CancellationToken.Register(static () => { throw new InvalidOperationException("callback failed"); });
+        var reader = Task.Run(async () =>
+        {
+            await foreach (var _ in run.ReadEventsAsync(0)) { }
+        });
+
+        await Task.Delay(50);
+        Assert.Throws<AggregateException>(() => { run.TryCancel(); });
+        await reader.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(TurnStatus.Cancelled, run.Status);
+        Assert.Equal("CANCELLED", run.ErrorCode);
     }
 }

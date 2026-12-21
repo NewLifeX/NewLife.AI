@@ -15,15 +15,12 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
     #region 字段
     private readonly Object _lock = new();
     private readonly List<ChatStreamEvent> _events = [];
-    private TurnStatus _status = TurnStatus.Running;
-    private UsageDetails? _usage;
-    private String? _errorCode;
-    private String? _errorMessage;
-#if NET45
-    private volatile TaskCompletionSource<Boolean> _signal = new();
-#else
-    private volatile TaskCompletionSource<Boolean> _signal = new(TaskCreationOptions.RunContinuationsAsynchronously);
-#endif
+    private volatile TurnStatus _status = TurnStatus.Running;
+    private volatile UsageDetails? _usage;
+    private volatile String? _errorCode;
+    private volatile String? _errorMessage;
+    private readonly CancellationTokenSource _cts = new();
+    private volatile TaskCompletionSource<Boolean> _signal = CreateSignal();
     #endregion
 
     #region 属性
@@ -33,29 +30,23 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
     /// <summary>会话编号</summary>
     public Int64 ConversationId { get; } = conversationId;
 
-    /// <summary>开始时间</summary>
-    public DateTime StartTime { get; } = DateTime.Now;
-
-    /// <summary>结束时间，未结束时为默认值</summary>
-    public DateTime EndTime { get; private set; }
-
     /// <summary>当前状态</summary>
-    public TurnStatus Status { get { lock (_lock) return _status; } }
+    public TurnStatus Status => _status;
+
+    /// <summary>本轮取消令牌。调用 <see cref="TryCancel"/> 时触发，可用于取消正在执行的模型或工具调用。</summary>
+    public CancellationToken CancellationToken => _cts.Token;
 
     /// <summary>是否已经结束（完成、失败或取消）</summary>
     public Boolean IsTerminal => Status != TurnStatus.Running;
 
     /// <summary>最终用量；尚未完成时为空</summary>
-    public UsageDetails? Usage { get { lock (_lock) return _usage; } }
+    public UsageDetails? Usage => _usage;
 
     /// <summary>失败或取消的错误码</summary>
-    public String? ErrorCode { get { lock (_lock) return _errorCode; } }
+    public String? ErrorCode => _errorCode;
 
     /// <summary>失败或取消的错误信息</summary>
-    public String? ErrorMessage { get { lock (_lock) return _errorMessage; } }
-
-    /// <summary>已记录的事件总数</summary>
-    public Int32 EventCount { get { lock (_lock) return _events.Count; } }
+    public String? ErrorMessage => _errorMessage;
     #endregion
 
     #region 事件
@@ -132,9 +123,8 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
         {
             if (_status != TurnStatus.Running) return false;
 
-            _status = TurnStatus.Completed;
             if (usage != null) _usage = usage;
-            EndTime = DateTime.Now;
+            _status = TurnStatus.Completed;
         }
         Notify();
         return true;
@@ -150,10 +140,9 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
         {
             if (_status != TurnStatus.Running) return false;
 
-            _status = TurnStatus.Failed;
             _errorMessage = errorMessage;
             _errorCode = errorCode;
-            EndTime = DateTime.Now;
+            _status = TurnStatus.Failed;
         }
         Notify();
         return true;
@@ -167,11 +156,17 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
         {
             if (_status != TurnStatus.Running) return false;
 
-            _status = TurnStatus.Cancelled;
             _errorCode = "CANCELLED";
-            EndTime = DateTime.Now;
+            _status = TurnStatus.Cancelled;
         }
-        Notify();
+        try
+        {
+            _cts.Cancel();
+        }
+        finally
+        {
+            Notify();
+        }
         return true;
     }
     #endregion
@@ -180,13 +175,18 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
     /// <summary>当前等待句柄的 Task 快照。订阅者必须在读取事件之前取快照，避免丢失通知。</summary>
     internal Task SignalTask => _signal.Task;
 
-    private void Notify()
+    private static TaskCompletionSource<Boolean> CreateSignal()
     {
 #if NET45
-        var old = Interlocked.Exchange(ref _signal, new TaskCompletionSource<Boolean>());
+        return new TaskCompletionSource<Boolean>();
 #else
-        var old = Interlocked.Exchange(ref _signal, new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously));
+        return new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously);
 #endif
+    }
+
+    private void Notify()
+    {
+        var old = Interlocked.Exchange(ref _signal, CreateSignal());
         old.TrySetResult(true);
     }
 
@@ -194,11 +194,7 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
     {
         if (signalTask.IsCompleted) return;
 
-#if NET45
-        var tcs = new TaskCompletionSource<Boolean>();
-#else
-        var tcs = new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously);
-#endif
+        var tcs = CreateSignal();
         using var _ = cancellationToken.Register(static s => ((TaskCompletionSource<Boolean>)s!).TrySetResult(default), tcs);
         await Task.WhenAny(signalTask, tcs.Task).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();

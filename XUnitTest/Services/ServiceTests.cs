@@ -403,9 +403,6 @@ public class ServiceTests
         Assert.Same(task!.Run, run);
         Assert.Equal(TurnStatus.Completed, run!.Status);
         Assert.Equal(5, run.Usage?.TotalTokens);
-        Assert.Equal(3, run.EventCount);
-        Assert.Equal(3, task.EventCount);
-
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in run.ReadEventsAsync(0))
             events.Add(ev);
