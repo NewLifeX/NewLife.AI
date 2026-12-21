@@ -268,13 +268,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         flow.Kind = FlowKind.Regenerate;
         if (flow.Error != null) return null;
 
-        // 软删除旧消息，保留历史版本；为本次重新生成创建新消息实体
+        // 原地重置旧回复：保留消息编号与排序位置，后续消息不受影响；上下文只取该消息之前的历史
         var oldMsg = flow.AssistantMessage;
-        var newMsg = MessageStore.CreateAssistant(oldMsg.ConversationId, oldMsg.ThinkingMode);
-        MessageStore.SoftDelete(oldMsg);
-        flow.HistoryMessages = flow.HistoryMessages.Where(e => e.Id != oldMsg.Id).ToList();
-        flow.HistoryMessages.Add(newMsg);
-        flow.AssistantMessage = newMsg;
+        ResetAssistantForRegenerate(oldMsg);
+        flow.AssistantMessage = oldMsg;
 
         // 显式查找并设置 UserMessage：从历史中取 oldMsg 之前最后一条 user 角色消息
         flow.UserMessage = flow.HistoryMessages.LastOrDefault(e => e.Id < oldMsg.Id && e.Role.EqualIgnoreCase("user"));
@@ -342,6 +339,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (attachmentIds != null) userMessage.Attachments = NormalizeAttachments(attachmentIds);
         userMessage.Update();
 
+        // 编辑后旧后续轮次已失效：软删除所有更晚消息并同步裁剪内存历史，避免旧回复/追问继续送入模型
+        var laterMessages = DbChatMessage.FindAllAfterId(userMessage.ConversationId, userMessage.Id);
+        foreach (var item in laterMessages)
+            MessageStore.SoftDelete(item);
+        flow.HistoryMessages = flow.HistoryMessages.Where(e => e.Id <= userMessage.Id).ToList();
+        for (var i = 0; i < flow.HistoryMessages.Count; i++)
+        {
+            if (flow.HistoryMessages[i].Id == userMessage.Id)
+                flow.HistoryMessages[i] = userMessage;
+        }
+
         // 预分配 AI 回复消息（正文由 PersistMessageHandler/后台兜底事后写入）
         var assistantMsg = MessageStore.CreateAssistant(userMessage.ConversationId, userMessage.ThinkingMode);
         flow.AssistantMessage = assistantMsg;
@@ -396,13 +404,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
         flow[regenKey] = regenCount + 1;
 
-        var newMsg = MessageStore.CreateAssistant(oldMsg.ConversationId, oldMsg.ThinkingMode);
-        if (newMsg.Id <= 0)
-            throw new InvalidOperationException(L.T("Failed to insert new message, no valid Id obtained"));
-        MessageStore.SoftDelete(oldMsg);
-        flow.HistoryMessages = flow.HistoryMessages.Where(e => e.Id != oldMsg.Id).ToList();
-        flow.HistoryMessages.Add(newMsg);
-        flow.AssistantMessage = newMsg;
+        // 原地重置旧回复：保留消息编号与排序位置，后续消息不受影响；上下文只取该消息之前的历史
+        ResetAssistantForRegenerate(oldMsg);
+        flow.AssistantMessage = oldMsg;
 
         // 显式查找并设置 UserMessage：从历史中取 oldMsg 之前最后一条 user 角色消息
         flow.UserMessage = flow.HistoryMessages.LastOrDefault(e => e.Id < oldMsg.Id && e.Role.EqualIgnoreCase("user"));
@@ -418,6 +422,30 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
         await foreach (var ev in RunChainAsync(flow, assistantMessage.Id, null, cancellationToken).ConfigureAwait(false))
             yield return ev;
+    }
+
+    /// <summary>重置重新生成目标消息的旧回复字段，保留消息编号与创建时间</summary>
+    /// <param name="msg">待重新生成的助手消息</param>
+    private static void ResetAssistantForRegenerate(DbChatMessage msg)
+    {
+        msg.Content = null;
+        msg.ThinkingContent = null;
+        msg.SkillNames = null;
+        msg.ToolNames = null;
+        msg.ToolCalls = null;
+        msg.ServerToolCalls = null;
+        msg.ModelName = null;
+        msg.MaxTokens = 0;
+        msg.Temperature = 0;
+        msg.FinishReason = null;
+        msg.InputTokens = 0;
+        msg.OutputTokens = 0;
+        msg.TotalTokens = 0;
+        msg.ElapsedMs = 0;
+        msg.FeedbackType = NewLife.AI.Models.FeedbackType.None;
+        msg.FeedbackReason = null;
+        msg.TraceId = null;
+        msg.Update();
     }
 
     /// <summary>流式发送消息并获取 AI 回复。依次：保存用户消息 → 构建上下文 → 委托管道流式生成 → 持久化结果 → 推送 SSE 事件</summary>
