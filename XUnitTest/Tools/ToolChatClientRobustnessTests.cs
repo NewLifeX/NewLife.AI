@@ -340,6 +340,63 @@ public class ToolChatClientRobustnessTests
         Assert.Equal(2, provider.Calls);
     }
 
+    [Fact]
+    [DisplayName("非流式无Usage：按请求与输出估算并标记Estimated")]
+    public async Task NonStream_MissingUsage_EstimatesUsage()
+    {
+        var provider = new MultiToolProvider();
+        var inner = new FakeInnerClient();
+        var final = new ChatResponse { Object = "chat.completion" };
+        final.Add("这是一段没有用量字段的回答", null, FinishReason.Stop);
+        inner.EnqueueResponse(final);
+        using var client = new ToolChatClient(inner, provider);
+
+        var response = await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "test",
+            Messages = [new ChatMessage { Role = "user", Content = "请回答" }],
+        });
+
+        var usage = response.Usage;
+        Assert.NotNull(usage);
+        Assert.True(usage!.Estimated);
+        Assert.True(usage.InputTokens > 0);
+        Assert.True(usage.OutputTokens > 0);
+        Assert.Equal(usage.InputTokens + usage.OutputTokens, usage.TotalTokens);
+        var run = Assert.IsType<ChatResponse>(response).ToolRun;
+        Assert.NotNull(run?.Usage);
+        Assert.True(run!.Usage!.Estimated);
+        Assert.Equal(usage.TotalTokens, run.Usage.TotalTokens);
+    }
+
+    [Fact]
+    [DisplayName("非流式部分轮缺Usage：累计真实用量并补齐估算")]
+    public async Task NonStream_PartialUsage_AddsEstimate()
+    {
+        var provider = new MultiToolProvider();
+        var inner = new FakeInnerClient();
+        var first = BuildToolRound(("c1", "ok_tool"));
+        first.Usage = new UsageDetails { InputTokens = 10, OutputTokens = 5, TotalTokens = 15 };
+        inner.EnqueueResponse(first);
+        var final = new ChatResponse { Object = "chat.completion" };
+        final.Add("最终回答", null, FinishReason.Stop);
+        inner.EnqueueResponse(final);
+        using var client = new ToolChatClient(inner, provider);
+
+        var response = await client.GetResponseAsync(new ChatRequest
+        {
+            Model = "test",
+            Messages = [new ChatMessage { Role = "user", Content = "请调用工具" }],
+        });
+
+        var usage = response.Usage;
+        Assert.NotNull(usage);
+        Assert.True(usage!.Estimated);
+        Assert.True(usage.TotalTokens > 15);
+        Assert.True(usage.InputTokens > 10);
+        Assert.True(usage.OutputTokens > 5);
+    }
+
     /// <summary>把 ToolRegistry 包成可记录调用次数的工具提供者</summary>
     private sealed class RegistryProvider : IToolProvider
     {
