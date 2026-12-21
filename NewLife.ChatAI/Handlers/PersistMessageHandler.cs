@@ -228,6 +228,8 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
         };
         if (context[TurnOutcome.ContextKey] is TurnOutcome outcome && outcome.Warnings.Count > 0)
             meta.ValidationWarnings = [.. outcome.Warnings];
+        if (context[TurnOutcome.ContextKey] is TurnOutcome outcomeWithItems && outcomeWithItems.Items.Count > 0)
+            meta.ValidationItems = new Dictionary<String, Object?>(outcomeWithItems.Items, StringComparer.OrdinalIgnoreCase);
         if (context is MessageFlowContext flowContext && flowContext.Profile != null)
         {
             meta.TurnProfileName = flowContext.Profile.Name;

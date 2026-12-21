@@ -55,6 +55,9 @@ public class ChatContextMeta
     /// <summary>轮次校验告警。由 ITurnValidator 写入，只记录，不修改回复正文</summary>
     public IList<String> ValidationWarnings { get; set; } = [];
 
+    /// <summary>轮次校验元数据。由 ITurnValidator 写入，键与结构由校验器约定</summary>
+    public IDictionary<String, Object?> ValidationItems { get; set; } = new Dictionary<String, Object?>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>本轮使用的插件配置名。来自 TurnProfile.Name</summary>
     public String? TurnProfileName { get; set; }
 
