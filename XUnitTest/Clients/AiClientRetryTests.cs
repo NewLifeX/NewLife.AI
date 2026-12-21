@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -168,4 +169,45 @@ data: [DONE]
     }
 
     #endregion
+
+    [Fact]
+    [DisplayName("流式错误响应体读取失败_仍释放响应对象")]
+    public async Task Stream_ErrorBodyReadFails_DisposesResponse()
+    {
+        var content = new ThrowingContent();
+        var handler = new CountingHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = content });
+        using var client = CreateClient(0);
+        client.HttpClient = new HttpClient(handler);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync(CreateRequest())) { }
+        });
+
+        Assert.IsType<IOException>(ex.InnerException);
+        Assert.True(content.Disposed, "错误响应体读取失败时也必须释放 HttpResponseMessage");
+        Assert.Equal(1, handler.Count);
+    }
+
+    /// <summary>读取时抛异常的错误响应体，用于验证释放路径</summary>
+    private sealed class ThrowingContent : HttpContent
+    {
+        /// <summary>是否已被释放</summary>
+        public Boolean Disposed { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+            => throw new IOException("read failed");
+
+        protected override Boolean TryComputeLength(out Int64 length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override void Dispose(Boolean disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
 }

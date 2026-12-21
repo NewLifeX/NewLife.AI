@@ -695,11 +695,17 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
         var resp = await HttpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
         {
-            var errBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-            if (errBody.IsNullOrEmpty()) errBody = resp.ReasonPhrase;
-            resp.Dispose();
-            throw CreateApiException((Int32)resp.StatusCode, errBody);
-            //throw new HttpRequestException($"AI 服务商[{Name}]返回错误 {(Int32)resp.StatusCode}: {errBody}");
+            try
+            {
+                var errBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (errBody.IsNullOrEmpty()) errBody = resp.ReasonPhrase;
+                throw CreateApiException((Int32)resp.StatusCode, errBody);
+                //throw new HttpRequestException($"AI 服务商[{Name}]返回错误 {(Int32)resp.StatusCode}: {errBody}");
+            }
+            finally
+            {
+                resp.Dispose();
+            }
         }
         return resp;
     }

@@ -39,7 +39,12 @@ public class AiClientRegistry
         if (_descriptors.TryGetValue(descriptor.Code, out var old))
         {
             if (!old.DisplayName.IsNullOrEmpty() && !old.DisplayName.Equals(descriptor.DisplayName, StringComparison.OrdinalIgnoreCase))
-                _displayNames.TryRemove(old.DisplayName, out _);
+            {
+                // 仅当索引仍指向被替换的旧描述符时才移除：不同服务商可以共用显示名，
+                // 后注册者拥有该显示名，不能因旧编码改名而误删另一个服务商的别名
+                if (_displayNames.TryGetValue(old.DisplayName, out var mapped) && ReferenceEquals(mapped, old))
+                    _displayNames.TryRemove(old.DisplayName, out _);
+            }
         }
 
         _descriptors[descriptor.Code] = descriptor;

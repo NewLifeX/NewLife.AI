@@ -167,6 +167,20 @@ public class AiProviderTests
     }
 
     [Fact]
+    [DisplayName("Register 重注册改名_不误删其他服务商共用的显示名")]
+    public void Register_OverwriteDisplayName_DoesNotRemoveOtherProviderAlias()
+    {
+        var registry = new AiClientRegistry();
+        registry.Register(new AiClientDescriptor { Code = "A", DisplayName = "共用名", DefaultEndpoint = "https://a.com", Protocol = "OpenAI", Factory = opts => new OpenAIChatClient(opts) });
+        registry.Register(new AiClientDescriptor { Code = "B", DisplayName = "共用名", DefaultEndpoint = "https://b.com", Protocol = "OpenAI", Factory = opts => new OpenAIChatClient(opts) });
+        registry.Register(new AiClientDescriptor { Code = "A", DisplayName = "A新名", DefaultEndpoint = "https://a.com", Protocol = "OpenAI", Factory = opts => new OpenAIChatClient(opts) });
+
+        Assert.Equal("B", registry.GetDescriptor("共用名")?.Code);
+        Assert.Equal("A", registry.GetDescriptor("A新名")?.Code);
+        Assert.Equal("A新名", registry.GetDescriptor("A")?.DisplayName);
+    }
+
+    [Fact]
     [DisplayName("Register(委托工厂)—AOT 首选入口，元数据取自特性且实例由工厂创建")]
     public void Register_Factory_RegistersInheritedAttributes()
     {
