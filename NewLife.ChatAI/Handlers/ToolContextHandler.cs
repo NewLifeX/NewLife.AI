@@ -157,13 +157,6 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         // 获取全量工具列表（null=不过滤）用于总数判断
         var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).ToList();
 
-        // 联网检索是显式请求和时效性问答的兜底能力。已注册但未进入原生触发词命中时，
-        // 仍允许模型自主决定是否调用，避免工具记录被关闭或触发词未覆盖时静默丢失。
-        if (allTools.Any(t => t.Function?.Name?.EqualIgnoreCase("web_search") == true))
-        {
-            context.SelectedTools.Add("web_search");
-        }
-
         // 旧工具名统一解析成正式名，避免历史 ToolNames / tool_call 里的别名把已改名的工具挡在 Schema 外
         if (toolRegistry != null && context.SelectedTools.Count > 0)
         {
