@@ -46,7 +46,7 @@ public class TurnProfileTests
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
-    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, ITurnCompletedHandler
+    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, IToolLoopObserver, ITurnCompletedHandler
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -57,6 +57,10 @@ public class TurnProfileTests
         public ValueTask RewriteAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public IAsyncEnumerable<ChatStreamEvent> BeforeDoneAsync(IChatContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public IAsyncEnumerable<ChatStreamEvent> AfterStreamAsync(IChatContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask OnToolStartingAsync(IChatContext? chatContext, String toolName, String? arguments, ToolCallContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask OnToolCompletedAsync(IChatContext? chatContext, String toolName, String? arguments, IToolResult result, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask OnLoopIterationAsync(IChatContext? chatContext, ToolLoopState state, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask OnApprovalRequiredAsync(IChatContext? chatContext, ToolRunResult run, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
@@ -111,6 +115,8 @@ public class TurnProfileTests
         services.AddSingleton<ITurnResultRewriter>(all);
         services.AddSingleton<ITurnStreamObserver>(web);
         services.AddSingleton<ITurnStreamObserver>(all);
+        services.AddSingleton<IToolLoopObserver>(web);
+        services.AddSingleton<IToolLoopObserver>(all);
         services.AddSingleton<ITurnCompletedHandler>(web);
         services.AddSingleton<ITurnCompletedHandler>(all);
         using var provider = services.BuildServiceProvider();
@@ -125,6 +131,7 @@ public class TurnProfileTests
         AssertScoped(gatewayProfile.Validators, web, all, false);
         AssertScoped(gatewayProfile.ResultRewriters, web, all, false);
         AssertScoped(gatewayProfile.StreamObservers, web, all, false);
+        AssertScoped(gatewayProfile.ToolObservers, web, all, false);
         AssertScoped(gatewayProfile.CompletedHandlers, web, all, false);
         AssertScoped(webProfile.Gates, web, all, true);
         AssertScoped(webProfile.Contributors, web, all, true);
@@ -133,6 +140,7 @@ public class TurnProfileTests
         AssertScoped(webProfile.Validators, web, all, true);
         AssertScoped(webProfile.ResultRewriters, web, all, true);
         AssertScoped(webProfile.StreamObservers, web, all, true);
+        AssertScoped(webProfile.ToolObservers, web, all, true);
         AssertScoped(webProfile.CompletedHandlers, web, all, true);
     }
 
@@ -153,9 +161,11 @@ public class TurnProfileTests
         var fold = new StepContextFoldPolicy();
         var failure = new StepFailurePolicy();
         var approval = new StubApprovalPolicy();
+        var toolObserver = new ScopedPlugin(ChatFlowSource.Web);
         var profile = new TurnProfile
         {
             Name = "web-test",
+            DeferToolApprovals = true,
             BudgetPolicy = budget,
             DedupPolicy = dedup,
             ToolResultFactory = resultFactory,
@@ -163,6 +173,7 @@ public class TurnProfileTests
             FailurePolicy = failure,
             ApprovalPolicy = approval,
         };
+        profile.ToolObservers.Add(toolObserver);
         using var client = new ToolChatClient(new DummyInnerClient());
 
         profile.ApplyTo(client);
@@ -173,6 +184,8 @@ public class TurnProfileTests
         Assert.Same(fold, client.ContextFoldPolicy);
         Assert.Same(failure, client.FailurePolicy);
         Assert.Same(approval, client.ApprovalPolicy);
+        Assert.True(client.DeferApprovals);
+        Assert.Same(toolObserver, Assert.Single(client.ToolObservers));
     }
 
     [Fact]

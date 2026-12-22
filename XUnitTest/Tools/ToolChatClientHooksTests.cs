@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Agents;
 using NewLife.AI.Clients;
+using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using Xunit;
@@ -76,6 +77,34 @@ public class ToolChatClientHooksTests
         }
 
         public void Dispose() { }
+    }
+
+    private sealed class FakeToolLoopObserver : IToolLoopObserver
+    {
+        public List<String> StartingTools { get; } = [];
+        public List<String> CompletedTools { get; } = [];
+        public Int32 Iterations { get; private set; }
+
+        public ValueTask OnToolStartingAsync(IChatContext? chatContext, String toolName, String? arguments, ToolCallContext context, CancellationToken cancellationToken = default)
+        {
+            StartingTools.Add(toolName);
+            context["Observed"] = true;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnToolCompletedAsync(IChatContext? chatContext, String toolName, String? arguments, IToolResult result, CancellationToken cancellationToken = default)
+        {
+            CompletedTools.Add(toolName);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnLoopIterationAsync(IChatContext? chatContext, ToolLoopState state, CancellationToken cancellationToken = default)
+        {
+            Iterations++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask OnApprovalRequiredAsync(IChatContext? chatContext, ToolRunResult run, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
     private sealed class FakeDeferredApprovalProvider : IDeferredToolApprovalProvider
@@ -198,6 +227,27 @@ public class ToolChatClientHooksTests
 
         Assert.Equal(1, starting);
         Assert.Equal(1, completed);
+    }
+
+    [Fact]
+    [DisplayName("工具循环观察者：开始/完成/轮次回调触发且可共享调用上下文")]
+    public async Task ToolObservers_AreInvoked()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        inner.Enqueue(ToolRound("c1", "{\"i\":1}"));
+        inner.Enqueue(Final("done"));
+
+        var observer = new FakeToolLoopObserver();
+        using var client = new ToolChatClient(inner, provider);
+        client.ToolObservers.Add(observer);
+
+        await client.GetResponseAsync(NewRequest());
+
+        Assert.Equal(["test_tool"], observer.StartingTools);
+        Assert.Equal(["test_tool"], observer.CompletedTools);
+        Assert.Equal(1, observer.Iterations);
+        Assert.Equal(true, provider.LastContext!["Observed"]);
     }
 
     [Fact]
