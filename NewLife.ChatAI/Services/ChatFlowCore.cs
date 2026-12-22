@@ -915,6 +915,7 @@ public class ChatFlowCore(
         PrepareCapture(context, budget.InputBudget);
         var req = ChatRequest.Create(sendMessages, context.Options, stream: true);
         req["IChatContext"] = context;
+        req["ToolApprovalContext"] = CreateToolApprovalContext(context);
         // 供 ToolChatClient 逐轮守卫（估算+内容截断）使用；-1 表示不限制
         req["MaxInputTokens"] = budget.InputBudget;
 
@@ -1143,11 +1144,36 @@ public class ChatFlowCore(
         PrepareCapture(context, budget.InputBudget);
         var req = ChatRequest.Create(sendMessages, context.Options, stream: false);
         req["IChatContext"] = context;
+        req["ToolApprovalContext"] = CreateToolApprovalContext(context);
         req["MaxInputTokens"] = budget.InputBudget;
         var response = ChatResponse.From(await pipeline.GetResponseAsync(req, cancellationToken).ConfigureAwait(false));
 
         var choice = response.Messages?.FirstOrDefault();
         var message = choice?.Message;
+        // 非流式同样需要把工具循环终止原因和工作消息回写上下文，供持久化处理器区分“等待审批”与“正常完成”
+        var toolRun = response.ToolRun ?? pipeline.FindInner<ToolChatClient>()?.LastRun;
+        if (toolRun != null)
+        {
+            context["ToolRun"] = toolRun;
+            if (toolRun.StopReason == ToolLoopStopReason.WaitingForApproval)
+            {
+                context["ToolStopReason"] = nameof(ToolLoopStopReason.WaitingForApproval);
+                Log.Warn("Tool loop is waiting for human approval");
+                if (context.ContentBuilder.Length == 0)
+                    context.ContentBuilder.Append("\n\n> 任务已暂停，等待人工审批。批准后会自动继续。");
+            }
+
+            // 从本轮当前用户消息之后的工具工作消息还原工具调用与结果，供消息落库与恢复后的界面展示。
+            // 延迟审批恢复时，原 assistant(tool_calls) 与后续工具轮次都在当前用户消息之后，需要一并纳入。
+            var scanStart = sendMessages.Count;
+            for (var i = sendMessages.Count - 1; i >= 0; i--)
+            {
+                if (!sendMessages[i].Role.EqualIgnoreCase("user")) continue;
+                scanStart = i + 1;
+                break;
+            }
+            ApplyToolCallsFromRun(context, toolRun, scanStart);
+        }
         if (message != null)
         {
             if (!String.IsNullOrEmpty(message.ReasoningContent)) context.ThinkingBuilder.Append(message.ReasoningContent);
@@ -1250,8 +1276,22 @@ public class ChatFlowCore(
             RequestPolicies = [.. RequestPolicies],
             RequestObservers = [.. RequestObservers],
         };
-        if (ConfigureToolClient != null)
-            options.ConfigureToolClient = ConfigureToolClient;
+        if (ConfigureToolClient != null || request.PendingApprovals is { Count: > 0 })
+        {
+            options.ConfigureToolClient = client =>
+            {
+                ConfigureToolClient?.Invoke(client);
+                // 延迟审批恢复：把检查点里的待审批单与最终批复注入本次工具循环；
+                // 恢复期间新触发的写操作继续延迟审批，不能阻塞后台作业线程等待人工确认
+                if (request.PendingApprovals is { Count: > 0 } pending)
+                {
+                    client.PendingApprovals = [.. pending];
+                    client.DeferApprovals = true;
+                }
+                if (request.ApprovalResponses is { Count: > 0 } responses)
+                    client.ApprovalResponses = [.. responses];
+            };
+        }
         options.StepLoopFactory = StepLoopFactory;
 
         return ChatClientPipeline.Create(rawClient, options);
@@ -1260,6 +1300,64 @@ public class ChatFlowCore(
     #endregion
 
     #region 辅助
+
+    /// <summary>从当前消息流上下文构造请求级审批上下文，交给工具循环与审批提供者</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <returns>审批上下文</returns>
+    private static ToolApprovalContext CreateToolApprovalContext(MessageFlowContext context)
+    {
+        var projectId = 0;
+#if STARCHAT
+        projectId = context.Conversation?.ProjectId ?? 0;
+#endif
+        return new ToolApprovalContext
+        {
+            UserId = context.UserId,
+            ProjectId = projectId,
+            ConversationId = context.Conversation?.Id ?? 0,
+            AssistantMessageId = context.AssistantMessage?.Id ?? 0,
+        };
+    }
+
+    /// <summary>从工具循环工作消息中提取本轮新增的工具调用与结果，回填到上下文收集器供持久化</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="run">工具循环运行结果</param>
+    /// <param name="startIndex">本轮新增消息的起始下标</param>
+    private static void ApplyToolCallsFromRun(MessageFlowContext context, ToolRunResult run, Int32 startIndex)
+    {
+        var messages = run.Messages;
+        if (messages == null || messages.Count == 0) return;
+        if (startIndex < 0) startIndex = 0;
+
+        var results = new Dictionary<String, AiChatMessage>(StringComparer.Ordinal);
+        for (var i = startIndex; i < messages.Count; i++)
+        {
+            var item = messages[i];
+            if (item.Role.EqualIgnoreCase("tool") && !item.ToolCallId.IsNullOrEmpty())
+                results[item.ToolCallId] = item;
+        }
+
+        for (var i = startIndex; i < messages.Count; i++)
+        {
+            var item = messages[i];
+            if (!item.Role.EqualIgnoreCase("assistant") || item.ToolCalls == null) continue;
+
+            foreach (var call in item.ToolCalls)
+            {
+                var name = call.Function?.Name;
+                if (name.IsNullOrEmpty()) continue;
+
+                results.TryGetValue(call.Id ?? "", out var toolMessage);
+                // 尚在等待审批的调用只有模型发出的 tool_calls，没有工具结果；待恢复执行后再落终态，避免写入无法更新的 Calling 行
+                if (toolMessage == null) continue;
+                var content = toolMessage.Content as String;
+                var isError = ToolError.IsToolError(content);
+                UpsertToolCall(context.ToolCalls, call.Id, name, call.Function?.Arguments,
+                    isError ? ToolCallStatus.Error : ToolCallStatus.Done,
+                    content, content);
+            }
+        }
+    }
 
     /// <summary>构建失败事件并标记上下文错误状态</summary>
     private static ChatStreamEvent Fail(MessageFlowContext context, String code, String message)

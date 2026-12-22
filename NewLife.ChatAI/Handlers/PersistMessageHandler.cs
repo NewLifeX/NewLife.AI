@@ -142,7 +142,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                     if (checkpoint != null)
                     {
                         var waitingApproval = (context["ToolStopReason"] as String) == "WaitingForApproval";
-                        checkpoint.Status = context.HasError ? 3 : waitingApproval ? 1 : 2;
+                        // 只有真正完成才置 2；等待审批置 1，失败/取消置 3
+                        checkpoint.Status = context.HasError || completed.Status == TurnStatus.Cancelled ? 3 : waitingApproval ? 1 : 2;
                         checkpoint.Update();
                     }
                 }

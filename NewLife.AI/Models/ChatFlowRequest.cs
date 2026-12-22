@@ -1,5 +1,7 @@
+using NewLife.AI.Agents;
 using NewLife.AI.Handlers;
 using NewLife.AI.Interfaces;
+using NewLife.AI.Tools;
 using NewLife.AI.Turns;
 
 namespace NewLife.AI.Models;
@@ -71,4 +73,10 @@ public class ChatFlowRequest
 
     /// <summary>是否在客户端管道最内层装配字节统计。默认 true；网关纯透传可关闭以保持旧行为</summary>
     public Boolean EnableUsageByte { get; set; } = true;
+
+    /// <summary>延迟审批恢复时的待审批工具调用。非空时注入工具循环并从检查点工作消息恢复</summary>
+    public IList<ToolApprovalRequest>? PendingApprovals { get; set; }
+
+    /// <summary>延迟审批恢复时的审批结果。批准与拒绝都交还工具循环，拒绝作为 USER_DENIED 工具结果继续</summary>
+    public IList<ToolApprovalResponse>? ApprovalResponses { get; set; }
 }

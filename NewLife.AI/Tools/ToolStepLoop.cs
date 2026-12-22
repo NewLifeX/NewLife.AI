@@ -383,7 +383,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             });
 
             // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求
-            if (await CreateDeferredApprovalsAsync(toolCalls, state, cancellationToken).ConfigureAwait(false))
+            if (await CreateDeferredApprovalsAsync(toolCalls, state, request, cancellationToken).ConfigureAwait(false))
             {
                 await ToolLoopEventDispatcher.FireApprovalRequiredAsync(BuildRunResult(state, accumulatedUsage), cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
                 break;
@@ -839,7 +839,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             });
 
             // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求
-            if (await CreateDeferredApprovalsAsync(toolCalls, state, cancellationToken).ConfigureAwait(false))
+            if (await CreateDeferredApprovalsAsync(toolCalls, state, request, cancellationToken).ConfigureAwait(false))
             {
                 var pendingRun = BuildRunResult(state, accumulatedUsage);
                 await ToolLoopEventDispatcher.FireApprovalRequiredAsync(pendingRun, cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
@@ -1096,9 +1096,9 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     }
 
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
-    private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, ToolStepRunState state, CancellationToken cancellationToken)
+    private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, ToolStepRunState state, IChatRequest request, CancellationToken cancellationToken)
     {
-        var requests = await ToolApprovalPlanner.CreateDeferredApprovalsAsync(toolCalls, DeferApprovals, ApprovalPolicy, ApprovalProvider, cancellationToken).ConfigureAwait(false);
+        var requests = await ToolApprovalPlanner.CreateDeferredApprovalsAsync(toolCalls, DeferApprovals, ApprovalPolicy, ApprovalProvider, ToolApprovalContext.FromRequest(request), cancellationToken).ConfigureAwait(false);
         if (requests.Count == 0) return false;
 
         state.PendingApprovals.AddRange(requests);

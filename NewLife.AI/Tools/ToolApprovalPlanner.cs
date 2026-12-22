@@ -11,6 +11,7 @@ internal static class ToolApprovalPlanner
     /// <param name="deferApprovals">是否开启延迟审批</param>
     /// <param name="approvalPolicy">当前审批策略；非空时优先于旧提供者</param>
     /// <param name="approvalProvider">旧审批提供者</param>
+    /// <param name="approvalContext">请求级审批上下文；支持上下文感知的提供者据此写入用户、项目、会话归属</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>已创建并补齐调用信息的审批单列表；无待审批项时为空</returns>
     public static async Task<IReadOnlyList<ToolApprovalRequest>> CreateDeferredApprovalsAsync(
@@ -18,6 +19,7 @@ internal static class ToolApprovalPlanner
         Boolean deferApprovals,
         IStepToolApprovalPolicy? approvalPolicy,
         IToolApprovalProvider? approvalProvider,
+        ToolApprovalContext? approvalContext,
         CancellationToken cancellationToken)
     {
         var requests = new List<ToolApprovalRequest>();
@@ -33,9 +35,19 @@ internal static class ToolApprovalPlanner
             var tier = approvalPolicy?.GetToolTier(targetName) ?? approvalProvider!.GetToolTier(targetName);
             if (tier != ToolApprovalTier.Ask) continue;
 
-            var request = approvalPolicy != null
-                ? await approvalPolicy.CreateDeferredApprovalAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false)
-                : await ((IDeferredToolApprovalProvider)approvalProvider!).CreateApprovalRequestAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false);
+            ToolApprovalRequest? request;
+            if (approvalPolicy != null)
+            {
+                request = await approvalPolicy.CreateDeferredApprovalAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false);
+            }
+            else if (approvalContext != null && approvalProvider is IToolApprovalContextProvider contextProvider)
+            {
+                request = await contextProvider.CreateApprovalRequestAsync(targetName, targetArgs, approvalContext, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                request = await ((IDeferredToolApprovalProvider)approvalProvider!).CreateApprovalRequestAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false);
+            }
             if (request == null) continue;
 
             request.ToolCallId = tc.Id;

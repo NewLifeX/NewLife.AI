@@ -84,9 +84,20 @@ public sealed class ToolExecutor : IToolExecutor
 
                 if (tier == ToolApprovalTier.Ask && (approvalPolicy != null || approvalProvider != null))
                 {
-                    var approval = approvalPolicy != null
-                        ? await approvalPolicy.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false)
-                        : await approvalProvider!.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false);
+                    ToolApprovalResult approval;
+                    var approvalContext = ToolApprovalContext.FromRequest(request.Context?.Request);
+                    if (approvalPolicy != null)
+                    {
+                        approval = await approvalPolicy.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (approvalContext != null && approvalProvider is IToolApprovalContextProvider contextProvider)
+                    {
+                        approval = await contextProvider.RequestApprovalAsync(approvalName, approvalArgs, approvalContext, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        approval = await approvalProvider!.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false);
+                    }
                     if (!approval.Approved)
                     {
                         var result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", approvalName));
