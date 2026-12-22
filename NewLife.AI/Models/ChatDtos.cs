@@ -113,4 +113,7 @@ public record MessageDto(Int64 Id, Int64 ConversationId, String Role, String Con
 
     /// <summary>任务标识。任务模式续跑消息所属任务，非任务消息为空</summary>
     public String? TaskId { get; set; }
+
+    /// <summary>运行编号。非 0 表示子代理运行写入父会话的通知消息</summary>
+    public Int64 RunId { get; set; }
 }

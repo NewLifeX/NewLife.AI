@@ -34,7 +34,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
 {
     /// <inheritdoc/>
     /// <remarks>网关透传模式下工具由客户端管理，不进入服务端工具选择</remarks>
-    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule;
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule | ChatFlowSource.SubAgent;
 
     /// <inheritdoc/>
     public async ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
@@ -46,6 +46,8 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             return;
 
         var providers = toolProviders.ToArray();
+        var hiddenTools = context[ChatContextKeys.HiddenToolNames] as ISet<String>;
+        Boolean IsHidden(String? name) => !name.IsNullOrEmpty() && hiddenTools != null && hiddenTools.Contains(name);
         var messages = context.ContextMessages;
         var lastUserContent = context.UserMessage?.Content;
         var lastAssistantContent = context.AssistantMessage?.Content;
@@ -62,6 +64,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         var allToolNames = providers.SelectMany(p => p.GetTools(null) ?? [])
             .Select(t => t.Function?.Name)
             .OfType<String>()
+            .Where(n => !IsHidden(n))
             .ToList();
         if (toolRegistry != null)
         {
@@ -150,8 +153,14 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             }
         }
 
+        // 入口可声明本轮隐藏的工具（如子智能体屏蔽交互工具），选择与目录阶段都不暴露
+        if (hiddenTools is { Count: > 0 })
+        {
+            foreach (var name in hiddenTools) draft.SelectedTools.Remove(name);
+        }
+
         // 获取全量工具列表（null=不过滤）用于总数判断
-        var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).ToList();
+        var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).Where(t => !IsHidden(t.Function?.Name)).ToList();
 
         // 旧工具名统一解析成正式名，避免历史 ToolNames / tool_call 里的别名把已改名的工具挡在 Schema 外
         if (toolRegistry != null && draft.SelectedTools.Count > 0)
@@ -182,6 +191,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             .SelectMany(p => p.GetTools(emptySet) ?? [])
             .Select(t => t.Function?.Name)
             .OfType<String>()
+            .Where(n => !IsHidden(n))
             .ToList();
         var systemNames = systemToolNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var remaining = threshold - draft.SelectedTools.Count;
@@ -256,7 +266,12 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
 
         // 超出仓位的工具以纯文本目录注入尾部动态段（不含参数签名，防止 LLM 在无完整 schema 时直接 tool_call）
         // 目录随工具清单变化，属于轮次级内容；放尾部避免每次工具变化都把整段历史缓存冲掉
-        var catalog = ToolDiscoveryProvider.BuildToolCatalog(providers, draft.SelectedTools);
+        var catalogExclude = new HashSet<String>(draft.SelectedTools, StringComparer.OrdinalIgnoreCase);
+        if (hiddenTools != null)
+        {
+            foreach (var name in hiddenTools) catalogExclude.Add(name);
+        }
+        var catalog = ToolDiscoveryProvider.BuildToolCatalog(providers, catalogExclude);
         if (!catalog.IsNullOrWhiteSpace())
         {
             draft.TailSegments.Add(catalog);

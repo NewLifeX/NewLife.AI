@@ -25,12 +25,16 @@ internal sealed class ToolRequestComposer
     public ToolRequestPlan CreatePlan(IChatRequest request)
     {
         var (mergedTools, toolMap, providerToolNames) = GetMergedTools(request);
+        var hiddenToolNames = request[ChatContextKeys.HiddenToolNames] is IEnumerable<String> hidden
+            ? new HashSet<String>(hidden, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         if (mergedTools.Count == 0)
             return new ToolRequestPlan
             {
                 MergedTools = mergedTools,
                 ToolMap = toolMap,
                 ProviderToolNames = providerToolNames,
+                HiddenToolNames = hiddenToolNames,
             };
 
         return new ToolRequestPlan
@@ -38,6 +42,7 @@ internal sealed class ToolRequestComposer
             MergedTools = mergedTools,
             ToolMap = toolMap,
             ProviderToolNames = providerToolNames,
+            HiddenToolNames = hiddenToolNames,
             DirectToolNames = GetDirectToolNames(mergedTools),
             Options = MergeToolOptions(request, mergedTools),
             ToolsTokens = TokenEstimator.EstimateTokens(mergedTools),

@@ -52,11 +52,11 @@ public class PersistMessageHandlerTests
         var handler = new PersistMessageHandler(setting);
         var scope = Assert.IsAssignableFrom<ITurnSourceScope>(handler);
 
-        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Schedule, scope.SupportedSources);
+        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Schedule | ChatFlowSource.SubAgent, scope.SupportedSources);
 
         setting.EnableGatewayDomainMode = true;
 
-        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Gateway | ChatFlowSource.Schedule, scope.SupportedSources);
+        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Gateway | ChatFlowSource.Schedule | ChatFlowSource.SubAgent, scope.SupportedSources);
     }
 
     #region OnBefore — 总是返回 CompletedTask

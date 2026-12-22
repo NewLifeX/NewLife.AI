@@ -22,6 +22,9 @@ public enum ChatFlowSource
     /// <summary>定时任务（<c>ChatJobSchedulerService</c> → <c>MessageFlowForSchedule</c>）</summary>
     Schedule = 8,
 
-    /// <summary>所有来源（Web | Gateway | Channel | Schedule）</summary>
-    All = Web | Gateway | Channel | Schedule,
+    /// <summary>子智能体（<c>SubAgentRuntime</c> → <c>MessageFlowForSubAgent</c>）</summary>
+    SubAgent = 16,
+
+    /// <summary>所有来源（Web | Gateway | Channel | Schedule | SubAgent）</summary>
+    All = Web | Gateway | Channel | Schedule | SubAgent,
 }

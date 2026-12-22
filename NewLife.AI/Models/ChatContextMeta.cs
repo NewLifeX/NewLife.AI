@@ -155,4 +155,7 @@ public static class ChatContextKeys
 
     /// <summary>步骤循环本步的工具集投影结果（<see cref="NewLife.AI.Tools.ToolSetUpdate"/>）。工具集发生变化时写入，供请求观察者记录 toolset.change</summary>
     public const String ToolSetUpdate = "ChatContext.ToolSetUpdate";
+
+    /// <summary>本轮隐藏的工具名称集合。用于入口在工具目录与选择阶段排除不适合当前场景的工具</summary>
+    public const String HiddenToolNames = "ChatContext.HiddenToolNames";
 }

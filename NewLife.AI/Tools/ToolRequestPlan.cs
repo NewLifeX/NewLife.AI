@@ -17,6 +17,9 @@ internal sealed class ToolRequestPlan
     /// <summary>本轮直接暴露给模型的工具名集合；无工具时为空</summary>
     public ISet<String>? DirectToolNames { get; init; }
 
+    /// <summary>入口声明隐藏的工具名集合。这些名字不算客户端工具，调用时走工具执行器返回不可用错误</summary>
+    public ISet<String> HiddenToolNames { get; init; } = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>合并工具定义后的请求选项</summary>
     public ChatOptions Options { get; init; } = new();
 
@@ -29,5 +32,6 @@ internal sealed class ToolRequestPlan
     public Boolean HasClientToolCalls(IList<ToolCall> toolCalls)
         => toolCalls.Any(tc => tc.Function?.Name != null
             && !ToolMap.ContainsKey(tc.Function.Name)
-            && !ProviderToolNames.Contains(tc.Function.Name));
+            && !ProviderToolNames.Contains(tc.Function.Name)
+            && !HiddenToolNames.Contains(tc.Function.Name));
 }

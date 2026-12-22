@@ -66,13 +66,14 @@ public class UsageRecordHandlerTests
     }
 
     [Fact]
-    [DisplayName("来源范围—声明 Web、Channel 与 Schedule，网关由入口 profile 过滤")]
+    [DisplayName("来源范围—声明 Web、Channel、Schedule 与 SubAgent，网关由入口 profile 过滤")]
     public void SupportedSources_ExcludeGateway()
     {
         var handler = new UsageRecordHandler(null);
 
-        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule, handler.SupportedSources);
+        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule | ChatFlowSource.SubAgent, handler.SupportedSources);
         Assert.False(handler.SupportedSources.HasFlag(ChatFlowSource.Gateway));
+        Assert.True(handler.SupportedSources.HasFlag(ChatFlowSource.SubAgent));
     }
 
     [Fact]
