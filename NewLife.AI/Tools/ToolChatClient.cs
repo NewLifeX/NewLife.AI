@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using NewLife.AI.Agents;
@@ -75,6 +74,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <summary>可选工具审批策略。非空时优先于 <see cref="ApprovalProvider"/>，用于替换权限查询、当场审批与延迟审批单</summary>
     public IStepToolApprovalPolicy? ApprovalPolicy { get; set; }
 
+    /// <summary>工具执行器。为空时使用内置执行器，按提供者路由、审批策略与熔断配置执行</summary>
+    public IToolExecutor? ToolExecutor { get; set; }
+
+    private IToolExecutor? _defaultToolExecutor;
+    private IToolExecutor DefaultToolExecutor => _defaultToolExecutor ??= new ToolExecutor();
+
     /// <summary>是否延迟审批。开启后，需要审批的工具不等待结果，而是创建审批单并以 <see cref="ToolLoopStopReason.WaitingForApproval"/> 结束；
     /// 审批通过后把响应放入 <see cref="ApprovalResponses"/>、待审批单放入 <see cref="PendingApprovals"/> 再调用即可恢复</summary>
     public Boolean DeferApprovals { get; set; }
@@ -102,9 +107,6 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
     /// <summary>工具执行回调。每次工具调用完成后触发，供外部监听工具调用情况。回调异常不中断工具执行</summary>
     public Func<ToolCallEventArgs, Task>? OnToolExecuted { get; set; }
-
-    /// <summary>各 Provider 的熔断器实例（按 Provider+工具名 组合键索引，见 ExecuteToolAsync）</summary>
-    private readonly ConcurrentDictionary<(IToolProvider, String), CircuitBreakerPolicy> _breakers = new();
 
     private Int32 _escalationThreshold = 3;
     /// <summary>连续失败升级阈值。整轮工具调用连续失败达到此次数后，向 LLM 注入警告提示换思路。默认 3；设为 0 或负数时禁用升级检测</summary>
@@ -278,7 +280,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 else if (!TryReserveToolCall(budget, state))
                 {
                     state.RejectedCalls++;
-                    tasks[i] = Task.FromResult<IToolResult>(ToolErrorResult("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
+                    tasks[i] = Task.FromResult<IToolResult>(ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
                 }
                 else
                 {
@@ -693,7 +695,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
                 if (!TryReserveToolCall(budget, state))
                 {
                     state.RejectedCalls++;
-                    tasks[i] = Task.FromResult<IToolResult>(ToolErrorResult("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
+                    tasks[i] = Task.FromResult<IToolResult>(ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
                     continue;
                 }
 
@@ -894,7 +896,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             if (count > maxRepeated)
             {
                 state.RejectedCalls++;
-                return ToolErrorResult("REPEATED_CALL_LIMIT", L.T("Tool {0} has been called with the same arguments {1} times; this call was rejected. Use the existing results or change the arguments.", name, count - 1));
+                return ToolResultHelper.Error("REPEATED_CALL_LIMIT", L.T("Tool {0} has been called with the same arguments {1} times; this call was rejected. Use the existing results or change the arguments.", name, count - 1));
             }
         }
 
@@ -927,7 +929,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         if (toolResult is ToolResult { IsError: false } tr && tr["DedupPlaceholder"] is true
             && dedupCache.TryGetValue(key, out var cached) && cached != null)
             toolResult = ToolResultFactory.BuildReuseResult(name, cached);
-        else if (!toolResult.IsError && GetUserContent(toolResult) != null)
+        else if (!toolResult.IsError && ToolResultHelper.ProjectUser(toolResult) != null)
         {
             dedupCache[key] = toolResult;
             // show_* 跨轮去重：仅首次真实执行成功后才占键（T-4——原在执行前占键：首次执行失败后模型重试
@@ -940,8 +942,8 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         // 失败登记：同参失败写入请求级集合，供后续轮次相同调用直接拦截（防反复重试同一失败调用）
         if (toolResult.IsError && !state.FailedKeys.ContainsKey(key))
         {
-            var reason = GetUserContent(toolResult) ?? GetLlmContent(toolResult, name);
-            state.FailedKeys[key] = TruncateSummary(reason) ?? "Unknown error";
+            var reason = ToolResultHelper.ProjectUser(toolResult) ?? ToolResultHelper.ProjectLlm(toolResult, name);
+            state.FailedKeys[key] = ToolResultHelper.TruncateSummary(reason) ?? "Unknown error";
         }
 
         var elapsedMs = toolResult is ToolResult tr2 ? tr2["ElapsedMs"].ToLong() : 0;
@@ -951,7 +953,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
         state.Steps.Add(summary);
 
         // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
-        var llmContent = GetLlmContent(toolResult, name);
+        var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
         var llmResult = TruncateResult(llmContent, tc.Id, name, request?.ConversationId);
         workMessages.Add(new ChatMessage
         {
@@ -962,7 +964,7 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
 
         // SSE 事件数据（流式方 yield）：取用户内容（不截断——ToolResultMaxChars 仅控制发给 AI 的内容长度，
         // 给用户展示的 SVG/HTML/图表 JSON 必须完整，否则前端解析失败）
-        var userContent = GetUserContent(toolResult);
+        var userContent = ToolResultHelper.ProjectUser(toolResult);
         var eventType = toolResult.IsError ? "error" : "done";
         // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
         // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
@@ -1189,12 +1191,12 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
             IToolResult result;
             if (!approval.Approved)
             {
-                result = ToolErrorResult("USER_DENIED", L.T("Tool {0} was rejected by the user", name));
+                result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", name));
             }
             else if (!TryReserveToolCall(ResolveBudget(), state))
             {
                 state.RejectedCalls++;
-                result = ToolErrorResult("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed."));
+                result = ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed."));
             }
             else
             {
@@ -1384,257 +1386,29 @@ public class ToolChatClient(IChatClient innerClient, params IToolProvider[] prov
     /// <param name="context">工具调用上下文，透传至工具方法</param>
     /// <param name="parentSpan">父级埋点</param>
     /// <param name="cancellationToken">取消令牌</param>
-    private async Task<IToolResult> ExecuteToolAsync(String toolName, String? argumentsJson, Dictionary<String, IToolProvider> toolMap, ToolCallContext context, ISpan? parentSpan, CancellationToken cancellationToken, Boolean approved = false)
-    {
-        // async iterator 跨 yield 不保留 AsyncLocal：工具调用发生在多次 yield 之后，当前上下文已不是 ai:tool:loop。
-        // NewSpan 前重新挂载父级埋点为当前上下文，使 ParentId/TraceId 由 Start 自然继承；并行多工具各自重挂互不污染。
-        // （此前 NewSpan 后补 ParentId 的方案不修 TraceId，且工具存活期间上下文不一致）
-        if (parentSpan != null) DefaultSpan.Current = parentSpan;
-
-        using var span = Tracer?.NewSpan($"ai:tool:{toolName}", argumentsJson);
-        var sw = Stopwatch.StartNew();
-
-        // 把执行耗时写进结果，供 ToolRunResult.Steps 使用；所有返回路径都经过这里
-        IToolResult Tag(IToolResult result)
+    /// <param name="approved">是否已经通过审批</param>
+    private Task<IToolResult> ExecuteToolAsync(String toolName, String? argumentsJson, Dictionary<String, IToolProvider> toolMap, ToolCallContext context, ISpan? parentSpan, CancellationToken cancellationToken, Boolean approved = false)
+        => (ToolExecutor ?? DefaultToolExecutor).ExecuteAsync(new ToolExecutionRequest
         {
-            if (result is ToolResult tr) tr["ElapsedMs"] = sw.ElapsedMilliseconds;
-            return result;
-        }
-
-        // 工具回调辅助方法：安全调用 OnToolExecuted，回调异常不中断工具执行
-        async Task FireCallbackAsync(IToolResult result)
-        {
-            if (OnToolExecuted == null) return;
-            try
-            {
-                var content = GetUserContent(result) ?? GetLlmContent(result, toolName);
-                var summary = TruncateSummary(content);
-                var args = new ToolCallEventArgs(toolName, argumentsJson, summary, result.IsError, sw.ElapsedMilliseconds);
-                await OnToolExecuted(args).ConfigureAwait(false);
-            }
-            catch
-            {
-                // 回调异常不应中断工具执行流程
-            }
-        }
-
-        // 先尝试从预构建路由表查找，找不到则动态 fallback（目录调用：AI 在 system 中看到工具名但未获得 schema）
-        var isCatalogCall = !toolMap.TryGetValue(toolName, out var provider);
-        try
-        {
-            if (isCatalogCall)
-            {
-                foreach (var p in Providers)
-                {
-                    var tools = p.GetTools(new HashSet<String>([toolName]));
-                    if (tools != null && tools.Count > 0) { provider = p; break; }
-                }
-                if (provider == null)
-                    throw new InvalidOperationException(L.T("Tool not found: '{0}', searched {1} in {2} providers", toolName, toolMap.Count, Providers.Count));
-            }
-
-            // 权限三档检查（代码强制原则：权限由代码控制，不依赖提示词约束）
-            if (!approved)
-            {
-                var tier = ApprovalPolicy?.GetToolTier(toolName) ?? ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
-                if (tier == ToolApprovalTier.Deny)
-                {
-                    var result = ToolErrorResult("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", toolName));
-                    await FireCallbackAsync(result).ConfigureAwait(false);
-                    return Tag(result);
-                }
-
-                if (tier == ToolApprovalTier.Ask && (ApprovalPolicy != null || ApprovalProvider != null))
-                {
-                    var approval = ApprovalPolicy != null
-                        ? await ApprovalPolicy.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false)
-                        : await ApprovalProvider!.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false);
-                    if (!approval.Approved)
-                    {
-                        var result = ToolErrorResult("USER_DENIED", L.T("Tool {0} was rejected by the user", toolName));
-                        await FireCallbackAsync(result).ConfigureAwait(false);
-                        return Tag(result);
-                    }
-                }
-            }
-            // tier == Allow 或已带审批通过：直接放行
-
-            // 熔断检查：Open 状态直接降级，避免雪崩效应。按 Provider+工具名 粒度熔断，避免单工具连续失败连坐同 Provider 全部工具
-            var breakerKey = (provider!, toolName);
-            var breaker = _breakers.GetOrAdd(breakerKey, _ => new CircuitBreakerPolicy(FailureThreshold, CooldownSeconds));
-            if (!breaker.TryAcquire())
-            {
-                var remaining = breaker.RemainingCooldownSeconds;
-                var result = ToolErrorResult("CIRCUIT_OPEN", L.T("The tool provider is temporarily unavailable (circuit open) and is expected to recover in {0}s. Contact the administrator to reset the circuit breaker if a retry is needed now", remaining));
-                await FireCallbackAsync(result).ConfigureAwait(false);
-                return Tag(result);
-            }
-
-            IToolResult callResult;
-            try
-            {
-                callResult = await provider!.CallToolAsync(toolName, argumentsJson, context, cancellationToken).ConfigureAwait(false);
-                breaker.RecordSuccess();
-
-                // 记录工具返回结果的总字符长度，替代原始大对象序列化，避免大结果在埋点中二次膨胀
-                if (callResult != null)
-                {
-                    span?.Value = callResult.Contents.Sum(c => c.Data?.Length ?? 0);
-                }
-            }
-            catch (ToolParameterException)
-            {
-                breaker.ReleaseProbe();
-                throw;
-            }
-            catch (ToolException)
-            {
-                breaker.ReleaseProbe();
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                breaker.ReleaseProbe();
-                throw;
-            }
-            catch (Exception)
-            {
-                breaker.RecordFailure();
-                throw;
-            }
-
-            // 工具返回 null 视为执行失败，转为错误结果避免下游 NRE
-            callResult ??= ToolErrorResult("NULL_RESULT", L.T("Tool {0} returned an empty result", toolName));
-
-            // 规范输出必须通过自身 Schema；失败时按结构化错误回喂，避免模型消费脏数据
-            if (!callResult.IsError && callResult is IStructuredToolResult { Output: { } output } && !output.TryValidate(out var outputError))
-            {
-                var invalid = ToolErrorResult("INVALID_TOOL_OUTPUT", L.T("Tool {0} output did not match its schema: {1}", toolName, outputError ?? "unknown error"));
-                await FireCallbackAsync(invalid).ConfigureAwait(false);
-                return Tag(invalid);
-            }
-
-            await FireCallbackAsync(callResult).ConfigureAwait(false);
-            return Tag(callResult);
-        }
-        catch (ToolParameterException ex)
-        {
-            span?.SetError(ex, null);
-            WriteLog("Tool {0} parameter error: {1}", toolName, ex.Message);
-            // 附上这个工具当前的参数说明，让模型知道该怎样改，而不是只收到一句转换失败
-            var scheme = provider != null ? GetSchemaHint(toolName, provider) : null;
-            var result = BuildArgumentError(toolName, ex.Message, scheme);
-            await FireCallbackAsync(result).ConfigureAwait(false);
-            return Tag(result);
-        }
-        catch (ToolException toolEx)
-        {
-            // 工具方法抛出的结构化异常（含 ForUser/ForLlm 受众分离），包装为 ToolResult 以保留受众信息
-            span?.SetError(toolEx, null);
-
-            // 自动构建 ForLlm——工具只需提供差异化恢复指引，框架负责拼接：
-            // 1. 拼接 ForUser 错误描述（若 ForLlm 未以 ForUser 开头，避免重复）
-            // 2. 拼接工具名前缀 [xxx 调用失败]（若工具未自带）
-            var toolPrefix = L.T("[{0} call failed] ", toolName);
-            var llmContent = toolEx.ForLlm ?? String.Empty;
-            if (!llmContent.IsNullOrEmpty() &&
-                !llmContent.StartsWith(toolEx.ForUser ?? String.Empty, StringComparison.Ordinal))
-            {
-                llmContent = $"{toolEx.ForUser}。{llmContent}";
-            }
-            if (!llmContent.StartsWith(toolPrefix))
-                llmContent = $"{toolPrefix}{llmContent}";
-
-            var result = ToolResult.ForAudiences(toolEx.ForUser, llmContent, true);
-            await FireCallbackAsync(result).ConfigureAwait(false);
-            return Tag(result);
-        }
-        catch (Exception ex)
-        {
-            span?.SetError(ex, null);
-            // 记录完整异常（含堆栈），否则 EXECUTION_ERROR 仅回传 ex.Message，生产事故无法定位根因
-            WriteLog("Tool {0} execution error: {1}", toolName, ex);
-            if (ex is OperationCanceledException) throw;
-
-            // 目录调用（AI 未拿到 schema 就猜参数）：返回 INVALID_ARGUMENTS + schema hint，引导模型修正
-            if (isCatalogCall && provider != null)
-            {
-                var hint = GetSchemaHint(toolName, provider);
-                var result = ToolErrorResult("INVALID_ARGUMENTS", ex.Message, hint);
-                await FireCallbackAsync(result).ConfigureAwait(false);
-                return Tag(result);
-            }
-            // 意外故障仍是错误结果，但前端只拿到可读提示，原始异常留在日志里排查
-            var errorResult = ToolErrorResult("EXECUTION_ERROR", ex.Message, null, L.T("The tool could not complete. Please try again later."));
-            await FireCallbackAsync(errorResult).ConfigureAwait(false);
-            return Tag(errorResult);
-        }
-    }
-
-    /// <summary>从 IToolResult 中提取 LLM 受众内容。无 Llm 内容时返回占位文本</summary>
-    /// <param name="result">工具结果</param>
-    /// <param name="toolName">工具名称</param>
-    /// <returns>LLM 受众内容或占位文本</returns>
-    private static String GetLlmContent(IToolResult result, String toolName) => ToolResultProjection.ProjectLlm(result, toolName);
-
-    /// <summary>从 IToolResult 中提取前端用户内容</summary>
-    /// <param name="result">工具结果</param>
-    /// <returns>用户受众内容或 null</returns>
-    private static String? GetUserContent(IToolResult result) => ToolResultProjection.ProjectUser(result);
-
-    /// <summary>截断工具结果摘要到合理长度（默认 200 字符），供回调事件使用</summary>
-    /// <param name="content">原始内容</param>
-    /// <param name="maxLength">最大字符数，默认 200</param>
-    /// <returns>截断后的摘要</returns>
-    private static String? TruncateSummary(String? content, Int32 maxLength = 200)
-    {
-        if (String.IsNullOrWhiteSpace(content)) return content;
-        if (content!.Length <= maxLength) return content;
-        return content[..maxLength] + "...";
-    }
-
+            ToolName = toolName,
+            ArgumentsJson = argumentsJson,
+            Context = context,
+            ToolMap = toolMap,
+            Providers = Providers,
+            ParentSpan = parentSpan,
+            Approved = approved,
+            ApprovalPolicy = ApprovalPolicy,
+            ApprovalProvider = ApprovalProvider,
+            FailureThreshold = FailureThreshold,
+            CooldownSeconds = CooldownSeconds,
+            OnToolExecuted = OnToolExecuted,
+            Tracer = Tracer,
+            Log = Log,
+        }, cancellationToken);
     /// <summary>检查指定工具的执行结果是否包含 LLM 受众内容</summary>
     private static Boolean HasLlmAudience(Dictionary<String, IToolResult> results, String toolName)
         => results.TryGetValue(toolName, out var result)
             && (result is IStructuredToolResult { Output: { Json.Length: > 0 } } || result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm)));
-
-    /// <summary>创建错误工具结果</summary>
-    private static ToolResult ToolErrorResult(String code, String message, String? hint = null, String? forUser = null)
-    {
-        var error = ToolError.Create(code, message, hint, forUser);
-        // 有面向用户的文案时只序列化用户版本，避免技术细节从前端展示漏出
-        return new ToolResult(forUser == null ? error.ToJson() : error.ToUserJson(code)) { IsError = true };
-    }
-
-    /// <summary>为模型构造可修正的结构化参数错误，前端仅显示简短说明，不输出内部类型名或参数全文。</summary>
-    private static ToolResult BuildArgumentError(String toolName, String detail, String? suggestedFix)
-    {
-        var hint = suggestedFix ?? L.T("Rewrite the arguments as native JSON according to the schema. Do not send arrays or objects as strings.");
-        var error = ToolError.Create("INVALID_ARGUMENTS", L.T("Invalid parameter for tool {0}: {1}", toolName, detail), hint,
-            L.T("The tool arguments are invalid. Please try again."));
-        return new ToolResult(error.ToUserJson("INVALID_ARGUMENTS")) { IsError = true };
-    }
-
-    /// <summary>从 Provider 中提取工具的参数 Schema，作为 INVALID_ARGUMENTS 错误的修复建议</summary>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="provider">已定位的工具提供者</param>
-    /// <returns>Schema 提示文本，无法获取时返回 null</returns>
-    private static String? GetSchemaHint(String toolName, IToolProvider provider)
-    {
-        try
-        {
-            var allTools = provider.GetTools(null);
-            var match = allTools?.FirstOrDefault(t => t.Function?.Name != null &&
-                String.Equals(t.Function.Name, toolName, StringComparison.OrdinalIgnoreCase));
-            var schema = match?.Function?.Parameters;
-            if (schema == null) return null;
-            return L.T("Tool {0} expects this parameter schema: {1}. Retry according to the schema.", toolName, schema.ToJson());
-        }
-        catch
-        {
-            return null;
-        }
-    }
 
     /// <summary>合并流式 tool_call 增量到收集列表。OpenAI 流式协议中 tool_calls 分块到达</summary>
     private static void MergeToolCallDelta(List<ToolCall> collector, ToolCall delta)
