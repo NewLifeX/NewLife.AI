@@ -45,7 +45,7 @@ public class TurnProfileTests
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
-    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnCompletedHandler
+    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnCompletedHandler
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -53,6 +53,7 @@ public class TurnProfileTests
         public ValueTask<String?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask<OutputGuardResult> CheckAsync(OutputChunk chunk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask ValidateAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask RewriteAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
@@ -103,6 +104,8 @@ public class TurnProfileTests
         services.AddSingleton<IOutputGuard>(all);
         services.AddSingleton<ITurnValidator>(web);
         services.AddSingleton<ITurnValidator>(all);
+        services.AddSingleton<ITurnResultRewriter>(web);
+        services.AddSingleton<ITurnResultRewriter>(all);
         services.AddSingleton<ITurnCompletedHandler>(web);
         services.AddSingleton<ITurnCompletedHandler>(all);
         using var provider = services.BuildServiceProvider();
@@ -115,12 +118,14 @@ public class TurnProfileTests
         AssertScoped(gatewayProfile.AnswerSources, web, all, false);
         AssertScoped(gatewayProfile.OutputGuards, web, all, false);
         AssertScoped(gatewayProfile.Validators, web, all, false);
+        AssertScoped(gatewayProfile.ResultRewriters, web, all, false);
         AssertScoped(gatewayProfile.CompletedHandlers, web, all, false);
         AssertScoped(webProfile.Gates, web, all, true);
         AssertScoped(webProfile.Contributors, web, all, true);
         AssertScoped(webProfile.AnswerSources, web, all, true);
         AssertScoped(webProfile.OutputGuards, web, all, true);
         AssertScoped(webProfile.Validators, web, all, true);
+        AssertScoped(webProfile.ResultRewriters, web, all, true);
         AssertScoped(webProfile.CompletedHandlers, web, all, true);
     }
 

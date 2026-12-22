@@ -42,6 +42,7 @@ public class ChatFlowCore(
     IEnumerable<ITurnContributor>? contributors = null,
     IEnumerable<IAnswerSource>? answerSources = null,
     IEnumerable<ITurnValidator>? validators = null,
+    IEnumerable<ITurnResultRewriter>? resultRewriters = null,
     IEnumerable<ITurnCompletedHandler>? completedHandlers = null)
 {
     #region 属性
@@ -69,6 +70,9 @@ public class ChatFlowCore(
 
     /// <summary>轮次校验器。在内容生成后、事后持久化前补充告警或元数据</summary>
     public IList<ITurnValidator> Validators { get; } = validators?.ToList() ?? [];
+
+    /// <summary>轮次结果改写器。在最终正文生成后、持久化前按规则改写最终结果</summary>
+    public IList<ITurnResultRewriter> ResultRewriters { get; } = resultRewriters?.ToList() ?? [];
 
     /// <summary>轮次完成处理器。在旧事后处理器跑完后执行幂等副作用</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = completedHandlers?.ToList() ?? [];
@@ -329,16 +333,7 @@ public class ChatFlowCore(
     {
         if (Validators.Count == 0) return;
 
-        var outcome = new TurnOutcome
-        {
-            MessageId = context.AssistantMessage?.Id ?? 0,
-            ConversationId = context.Conversation?.Id ?? 0,
-            Content = context.ContentBuilder.ToString(),
-            ThinkingContent = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : null,
-            FinishReason = context.FinishReason,
-            Usage = context.Usage,
-            HasError = context.HasError,
-        };
+        var outcome = BuildOutcome(context);
         foreach (var validator in Validators)
         {
             try
@@ -354,6 +349,62 @@ public class ChatFlowCore(
                 outcome.Warnings.Add(L.T("Validator {0} failed: {1}", validator.GetType().Name, ex.Message));
                 Log.Error("Validator [{0}] failed: {1}", validator.GetType().Name, ex.Message);
             }
+        }
+
+        context[TurnOutcome.ContextKey] = outcome;
+    }
+
+    private static TurnOutcome BuildOutcome(MessageFlowContext context) => new()
+    {
+        MessageId = context.AssistantMessage?.Id ?? 0,
+        ConversationId = context.Conversation?.Id ?? 0,
+        Content = context.ContentBuilder.ToString(),
+        ThinkingContent = context.ThinkingBuilder.Length > 0 ? context.ThinkingBuilder.ToString() : null,
+        FinishReason = context.FinishReason,
+        Usage = context.Usage,
+        HasError = context.HasError,
+    };
+
+    /// <summary>在持久化前执行结果改写器；正文或思考内容变化时回写上下文收集器与助手消息。</summary>
+    private async Task ApplyResultRewritersAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        if (ResultRewriters.Count == 0) return;
+
+        var outcome = context[TurnOutcome.ContextKey] as TurnOutcome ?? BuildOutcome(context);
+        foreach (var rewriter in ResultRewriters)
+        {
+            try
+            {
+                await rewriter.RewriteAsync(outcome, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Result rewriter [{0}] failed: {1}", rewriter.GetType().Name, ex.Message);
+            }
+        }
+
+        var content = outcome.Content ?? String.Empty;
+        if (!String.Equals(context.ContentBuilder.ToString(), content, StringComparison.Ordinal))
+        {
+            context.ContentBuilder.Clear();
+            context.ContentBuilder.Append(content);
+        }
+        if (context.AssistantMessage != null && !String.Equals(context.AssistantMessage.Content, content, StringComparison.Ordinal))
+            context.AssistantMessage.Content = content;
+
+        if (outcome.ThinkingContent != null)
+        {
+            if (!String.Equals(context.ThinkingBuilder.ToString(), outcome.ThinkingContent, StringComparison.Ordinal))
+            {
+                context.ThinkingBuilder.Clear();
+                context.ThinkingBuilder.Append(outcome.ThinkingContent);
+            }
+            if (context.AssistantMessage != null && !String.Equals(context.AssistantMessage.ThinkingContent, outcome.ThinkingContent, StringComparison.Ordinal))
+                context.AssistantMessage.ThinkingContent = outcome.ThinkingContent;
         }
 
         context[TurnOutcome.ContextKey] = outcome;
@@ -591,7 +642,10 @@ public class ChatFlowCore(
         }
 
         if (!context.HasError && !cancellationToken.IsCancellationRequested)
+        {
             await ValidateOutcomeAsync(context, cancellationToken).ConfigureAwait(false);
+            await ApplyResultRewritersAsync(context, cancellationToken).ConfigureAwait(false);
+        }
 
         // 4. OnAfter
         foreach (var handler in chain.AfterHandlers)
@@ -691,7 +745,10 @@ public class ChatFlowCore(
         }
 
         if (!context.HasError && !cancellationToken.IsCancellationRequested)
+        {
             await ValidateOutcomeAsync(context, cancellationToken).ConfigureAwait(false);
+            await ApplyResultRewritersAsync(context, cancellationToken).ConfigureAwait(false);
+        }
 
         foreach (var handler in chain.AfterHandlers)
         {

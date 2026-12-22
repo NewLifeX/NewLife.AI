@@ -611,6 +611,40 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("轮次结果改写器_非流式改写最终正文并写回结果")]
+    public async Task ChatAsync_TurnResultRewriter_RewritesFinalContent()
+    {
+        var rewriter = new DelegateTurnResultRewriter(outcome => outcome.Content = "已安全改写");
+        var core = new ChatFlowCore(new FakeChatClient(), resultRewriters: [rewriter]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.False(result.HasError);
+        Assert.Equal("已安全改写", result.Content);
+        Assert.Equal(1, rewriter.Calls);
+        Assert.Equal("已安全改写", rewriter.Last!.Content);
+    }
+
+    [Fact]
+    [DisplayName("轮次结果改写器_流式改写持久化正文且不撤回已发增量")]
+    public async Task StreamAsync_TurnResultRewriter_RewritesOutcomeBeforeAfterHandlers()
+    {
+        var handler = new CaptureOutcomeHandler();
+        var rewriter = new DelegateTurnResultRewriter(outcome => outcome.Content = "已安全改写");
+        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]), resultRewriters: [rewriter]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Equal(1, rewriter.Calls);
+        Assert.Equal("已安全改写", handler.Outcome!.Content);
+        Assert.Equal("已安全改写", handler.ContentBuilderText);
+    }
+
+    [Fact]
     [DisplayName("轮次完成处理器_在事后处理器之后收到最终结果与用量")]
     public async Task ChatAsync_TurnCompletedHandler_ReceivesCompleted()
     {
@@ -826,9 +860,24 @@ public class ChatFlowCoreTests
         }
     }
 
+    private sealed class DelegateTurnResultRewriter(Action<TurnOutcome> rewrite) : ITurnResultRewriter
+    {
+        public Int32 Calls { get; private set; }
+        public TurnOutcome? Last { get; private set; }
+
+        public ValueTask RewriteAsync(TurnOutcome outcome, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            Last = outcome;
+            rewrite(outcome);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class CaptureOutcomeHandler : IChatHandler
     {
         public TurnOutcome? Outcome { get; private set; }
+        public String? ContentBuilderText { get; private set; }
 
         public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
 
@@ -837,6 +886,7 @@ public class ChatFlowCoreTests
         public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
         {
             Outcome = context[TurnOutcome.ContextKey] as TurnOutcome;
+            ContentBuilderText = context.ContentBuilder.ToString();
             return Task.CompletedTask;
         }
 
