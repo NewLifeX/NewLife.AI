@@ -487,7 +487,7 @@ public class ChatFlowCoreTests
     {
         var client = new FakeChatClient();
         var handler = new CaptureContentHandler();
-        var source = new DelegateAnswerSource(_ => "缓存答案");
+        var source = new DelegateAnswerSource(_ => AnswerSourceResult.FromText("缓存答案"));
         var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), answerSources: [source]);
 
         var events = new List<ChatStreamEvent>();
@@ -502,6 +502,8 @@ public class ChatFlowCoreTests
         Assert.Equal("hello", source.Seen[0].Input);
         Assert.Equal(1, source.Seen[0].UserId);
         Assert.Equal(1, source.Seen[0].ConversationId);
+        Assert.Equal(FlowKind.Stream, source.Seen[0].Kind);
+        Assert.NotNull(source.Seen[0].Context);
     }
 
     [Fact]
@@ -509,7 +511,7 @@ public class ChatFlowCoreTests
     public async Task ChatAsync_AnswerSource_ReturnsCachedAnswer()
     {
         var client = new FakeChatClient();
-        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => "缓存答案")]);
+        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => AnswerSourceResult.FromText("缓存答案"))]);
 
         var result = await core.ChatAsync(CreateRequest());
 
@@ -525,7 +527,7 @@ public class ChatFlowCoreTests
         var client = new FakeChatClient();
         var handler = new CaptureContentHandler();
         var guard = new DelegateOutputGuard(_ => OutputGuardResult.Rewrite("安全答案"));
-        var source = new DelegateAnswerSource(_ => "敏感答案");
+        var source = new DelegateAnswerSource(_ => AnswerSourceResult.FromText("敏感答案"));
         var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard], answerSources: [source]);
 
         var events = new List<ChatStreamEvent>();
@@ -567,6 +569,62 @@ public class ChatFlowCoreTests
 
         Assert.Equal(1, client.StreamCalls);
         Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+    }
+
+    [Fact]
+    [DisplayName("回答来源_结构化结果回放思考/工具/引用并跳过贡献者")]
+    public async Task StreamAsync_AnswerSource_ReplaysStructuredResultWithoutContributors()
+    {
+        var client = new FakeChatClient();
+        var result = new AnswerSourceResult
+        {
+            Content = "缓存正文",
+            ThinkingContent = "缓存思考",
+            WebCitations = """[{"url_citation":{"url":"https://example.com","title":"Example"}}]""",
+        };
+        result.ToolCalls.Add(new ToolCallDto("call-1", "search_web", ToolCallStatus.Done, "{}", "结果"));
+        var source = new DelegateAnswerSource(_ => result);
+        var contributor = new DelegateTurnContributor(_ => throw new InvalidOperationException("contributor should not run"));
+        var core = new ChatFlowCore(client, contributors: [contributor], answerSources: [source]);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(CreateRequest()))
+            events.Add(ev);
+
+        Assert.Equal(0, client.StreamCalls);
+        Assert.DoesNotContain(events, e => e.Type == "error");
+        Assert.Contains(events, e => e.Type == "thinking_delta" && e.Content == "缓存思考");
+        Assert.Contains(events, e => e.Type == "tool_call_start" && e.ToolCallId == "call-1");
+        Assert.Contains(events, e => e.Type == "tool_call_done" && e.ToolCallId == "call-1");
+        Assert.Equal("缓存正文", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Contains(events, e => e.Type == "web_citation" && e.WebCitations!.Contains("https://example.com"));
+        Assert.Contains(events, e => e.Type == "message_done");
+    }
+
+    [Fact]
+    [DisplayName("回答来源_非流式结构化结果写回正文/思考/工具/引用")]
+    public async Task ChatAsync_AnswerSource_AppliesStructuredResult()
+    {
+        var client = new FakeChatClient();
+        var result = new AnswerSourceResult
+        {
+            Content = "缓存正文",
+            ThinkingContent = "缓存思考",
+            WebCitations = """[{"url_citation":{"url":"https://example.com","title":"Example"}}]""",
+        };
+        result.ToolCalls.Add(new ToolCallDto("call-1", "search_web", ToolCallStatus.Done, "{}", "结果"));
+        var core = new ChatFlowCore(client, answerSources: [new DelegateAnswerSource(_ => result)]);
+
+        var reply = await core.ChatAsync(CreateRequest());
+
+        Assert.False(reply.HasError);
+        Assert.Equal(0, client.ChatCalls);
+        Assert.Equal("缓存正文", reply.Content);
+        Assert.Equal("缓存思考", reply.Thinking);
+        var tool = Assert.Single(reply.ToolCalls);
+        Assert.Equal("call-1", tool.Id);
+        Assert.Equal("结果", tool.Result);
+        Assert.Contains("https://example.com", reply.WebCitations);
     }
 
     [Fact]
@@ -835,14 +893,14 @@ public class ChatFlowCoreTests
         }
     }
 
-    private sealed class DelegateAnswerSource(Func<AnswerSourceContext, String?> answer) : IAnswerSource
+    private sealed class DelegateAnswerSource(Func<AnswerSourceContext, AnswerSourceResult?> answer) : IAnswerSource
     {
         public List<AnswerSourceContext> Seen { get; } = [];
 
-        public ValueTask<String?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default)
+        public ValueTask<AnswerSourceResult?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default)
         {
             Seen.Add(context);
-            return new ValueTask<String?>(answer(context));
+            return new ValueTask<AnswerSourceResult?>(answer(context));
         }
     }
 

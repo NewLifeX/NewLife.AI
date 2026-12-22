@@ -77,7 +77,7 @@ public static class ChatAIExtensions
         // OnBefore 与 OnAfter 均按注册顺序正序执行，顺序意义：见 Doc/L2-IChatHandler架构.md
         // 不再注册 ContextRoundsHandler：已移除会话轮数硬限制（对齐竞品，轮数不是资源，Token 才是，由滑动窗口 + TokenBudgetFilter 兜底）
         services.AddSingleton<SuggestedCacheHandler>();
-        services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. OnBefore 命中缓存 + Interceptor 短路 LLM
+        services.AddSingleton<NewLife.AI.Turns.IAnswerSource>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. 命中缓存时直接回答并跳过模型
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 轮次完成后落库消息/会话
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. 轮次完成后回写推荐缓存
         services.AddSingleton<SkillActivationHandler>();

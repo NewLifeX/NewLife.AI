@@ -1,4 +1,4 @@
-﻿#nullable enable
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
@@ -42,9 +43,15 @@ public class SuggestedCacheOwnershipTests : IClassFixture<ChatAIWebAppFactory>
                 UserMessage = new DbChatMessage { Content = question },
             };
 
-            await new SuggestedCacheHandler(ChatSetting.Current).OnBefore(context, CancellationToken.None);
+            var result = await new SuggestedCacheHandler(ChatSetting.Current).TryAnswerAsync(new AnswerSourceContext
+            {
+                Kind = context.Kind,
+                Input = question,
+                Context = context,
+            }, CancellationToken.None);
 
-            Assert.Equal(ChatFlowControl.SkipRemaining, context.FlowControl);
+            Assert.NotNull(result);
+            Assert.Equal("SHARED_RECOMMENDED_ANSWER", result!.Content);
             var hit = Assert.IsType<SuggestedQuestion>(context["SuggestedHit"]);
             Assert.Equal(cached.Id, hit.Id);
         }
@@ -73,9 +80,14 @@ public class SuggestedCacheOwnershipTests : IClassFixture<ChatAIWebAppFactory>
                 UserMessage = new DbChatMessage { Content = question + "_OTHER" },
             };
 
-            await new SuggestedCacheHandler(ChatSetting.Current).OnBefore(context, CancellationToken.None);
+            var result = await new SuggestedCacheHandler(ChatSetting.Current).TryAnswerAsync(new AnswerSourceContext
+            {
+                Kind = context.Kind,
+                Input = question + "_OTHER",
+                Context = context,
+            }, CancellationToken.None);
 
-            Assert.Equal(ChatFlowControl.Continue, context.FlowControl);
+            Assert.Null(result);
             Assert.Null(context["SuggestedHit"]);
         }
         finally
@@ -103,9 +115,15 @@ public class SuggestedCacheOwnershipTests : IClassFixture<ChatAIWebAppFactory>
                 UserMessage = new DbChatMessage { Content = question },
             };
 
-            await new SuggestedCacheHandler(ChatSetting.Current).OnBefore(context, CancellationToken.None);
+            var result = await new SuggestedCacheHandler(ChatSetting.Current).TryAnswerAsync(new AnswerSourceContext
+            {
+                Kind = context.Kind,
+                Input = question,
+                Context = context,
+            }, CancellationToken.None);
 
-            Assert.Equal(ChatFlowControl.SkipRemaining, context.FlowControl);
+            Assert.NotNull(result);
+            Assert.Equal("OWNER_PRIVATE_ANSWER", result!.Content);
             var hit = Assert.IsType<SuggestedQuestion>(context["SuggestedHit"]);
             Assert.Equal(cached.Id, hit.Id);
             await Task.Delay(100);

@@ -50,7 +50,7 @@ public class TurnProfileTests
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public ValueTask<String?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public ValueTask<AnswerSourceResult?> TryAnswerAsync(AnswerSourceContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask<OutputGuardResult> CheckAsync(OutputChunk chunk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask ValidateAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask RewriteAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();

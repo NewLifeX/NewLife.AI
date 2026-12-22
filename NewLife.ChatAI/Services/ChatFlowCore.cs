@@ -268,7 +268,7 @@ public class ChatFlowCore(
     /// <param name="context">消息流上下文</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>完整答案或空</returns>
-    private async Task<String?> TryAnswerSourcesAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    private async Task<AnswerSourceResult?> TryAnswerSourcesAsync(MessageFlowContext context, CancellationToken cancellationToken)
     {
         if (AnswerSources.Count == 0) return null;
 
@@ -277,13 +277,15 @@ public class ChatFlowCore(
             UserId = context.UserId,
             ConversationId = context.Conversation?.Id ?? 0,
             Input = GetTurnInput(context),
+            Kind = context.Kind,
+            Context = context,
         };
         foreach (var source in AnswerSources)
         {
             try
             {
                 var answer = await source.TryAnswerAsync(sourceContext, cancellationToken).ConfigureAwait(false);
-                if (!answer.IsNullOrEmpty()) return answer;
+                if (answer != null) return answer;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -302,27 +304,97 @@ public class ChatFlowCore(
         return null;
     }
 
-    /// <summary>把直接答案当成一个可见块：经过输出守卫、写入正文收集器，再补发完成事件。</summary>
+    /// <summary>把回答来源结果当成可见输出：经过输出守卫，写入收集器，并补齐思考、工具调用、引用与完成事件。</summary>
     /// <param name="context">消息流上下文</param>
-    /// <param name="answer">完整回答</param>
+    /// <param name="result">回答来源返回的直接结果</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>流式事件</returns>
-    private async IAsyncEnumerable<ChatStreamEvent> EmitDirectAnswerAsync(MessageFlowContext context, String answer, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamEvent> EmitAnswerResultAsync(MessageFlowContext context, AnswerSourceResult result, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var (guarded, guardError, guardCancelled) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(answer), cancellationToken).ConfigureAwait(false);
-        if (guardCancelled) yield break;
-        if (guardError != null)
+        if (!result.ThinkingContent.IsNullOrEmpty())
         {
-            yield return guardError;
-            yield break;
+            var (guardedThinking, thinkingError, thinkingCancelled) = await GuardOutputAsync(context, ChatStreamEvent.ThinkingDelta(result.ThinkingContent), cancellationToken).ConfigureAwait(false);
+            if (thinkingCancelled) yield break;
+            if (thinkingError != null)
+            {
+                yield return thinkingError;
+                yield break;
+            }
+            if (guardedThinking?.Content != null)
+            {
+                context.ThinkingBuilder.Append(guardedThinking.Content);
+                yield return guardedThinking;
+            }
         }
-        if (guarded?.Content != null) context.ContentBuilder.Append(guarded.Content);
-        if (guarded != null) yield return guarded;
+
+        if (result.ToolCalls.Count > 0)
+        {
+            context.ToolCalls.AddRange(result.ToolCalls);
+            foreach (var tc in result.ToolCalls)
+            {
+                if (tc.Id.IsNullOrEmpty()) continue;
+
+                yield return ChatStreamEvent.ToolCallStart(tc.Id, tc.Name, tc.Arguments);
+                if (tc.Status == ToolCallStatus.Error || tc.IsError == true)
+                {
+                    var error = tc.Result ?? tc.LlmResult ?? String.Empty;
+                    var failed = ChatStreamEvent.ToolCallError(tc.Id, error);
+                    failed.Name = tc.Name;
+                    yield return failed;
+                }
+                else
+                {
+                    var done = ChatStreamEvent.ToolCallDone(tc.Id, tc.Result);
+                    done.Name = tc.Name;
+                    yield return done;
+                }
+            }
+        }
+
+        if (!result.ServerToolCalls.IsNullOrEmpty())
+            context["ServerToolCalls"] = result.ServerToolCalls;
+        if (!result.WebCitations.IsNullOrEmpty())
+            context["WebCitations"] = result.WebCitations;
+
+        if (!String.IsNullOrEmpty(result.Content))
+        {
+            var (guarded, guardError, guardCancelled) = await GuardOutputAsync(context, ChatStreamEvent.ContentDelta(result.Content), cancellationToken).ConfigureAwait(false);
+            if (guardCancelled) yield break;
+            if (guardError != null)
+            {
+                yield return guardError;
+                yield break;
+            }
+            if (guarded?.Content != null) context.ContentBuilder.Append(guarded.Content);
+            if (guarded != null) yield return guarded;
+        }
+
+        if (!result.WebCitations.IsNullOrEmpty())
+            yield return ChatStreamEvent.WebCitationEvent(result.WebCitations!);
+
         if (!context.HasError && !cancellationToken.IsCancellationRequested)
         {
             context.FinishReason ??= "stop";
             yield return ChatStreamEvent.MessageDone(context.Usage, finishReason: context.FinishReason);
         }
+    }
+
+    /// <summary>非流式回答来源结果：直接写入上下文收集器，供统一输出守卫、改写与持久化。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="result">回答来源返回的直接结果</param>
+    private static void ApplyAnswerResult(MessageFlowContext context, AnswerSourceResult result)
+    {
+        if (!result.ThinkingContent.IsNullOrEmpty())
+            context.ThinkingBuilder.Append(result.ThinkingContent);
+        if (result.ToolCalls.Count > 0)
+            context.ToolCalls.AddRange(result.ToolCalls);
+        if (!result.ServerToolCalls.IsNullOrEmpty())
+            context["ServerToolCalls"] = result.ServerToolCalls;
+        if (!result.WebCitations.IsNullOrEmpty())
+            context["WebCitations"] = result.WebCitations;
+        if (!String.IsNullOrEmpty(result.Content))
+            context.ContentBuilder.Append(result.Content);
+        context.FinishReason ??= "stop";
     }
 
     /// <summary>把本轮结果整理成 TurnOutcome 交给校验器；校验器异常只追加告警，不改变正文或轮次结果。</summary>
@@ -595,15 +667,17 @@ public class ChatFlowCore(
         if (beforeFailed)
             yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "HANDLER_ERROR", context.CancelMessage ?? "处理器执行失败", beforeError);
 
+        AnswerSourceResult? directAnswer = null;
         if (!beforeFailed && context.FlowControl == ChatFlowControl.Continue)
-            await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
+        {
+            if (AnswerSources.Count > 0)
+                directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+            if (directAnswer == null && context.FlowControl == ChatFlowControl.Continue)
+                await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
+        }
 
         // 2. 合并 system 片段
         FlushSystemSegments(context);
-
-        String? directAnswer = null;
-        if (!beforeFailed && context.FlowControl == ChatFlowControl.Continue && AnswerSources.Count > 0)
-            directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
 
         // 3. 模型核心
         var coreHookRun = false;
@@ -611,7 +685,7 @@ public class ChatFlowCore(
         {
             if (directAnswer != null)
             {
-                await foreach (var ev in EmitDirectAnswerAsync(context, directAnswer, cancellationToken).ConfigureAwait(false))
+                await foreach (var ev in EmitAnswerResultAsync(context, directAnswer, cancellationToken).ConfigureAwait(false))
                     yield return ev;
             }
             else
@@ -696,31 +770,19 @@ public class ChatFlowCore(
             if (context.FlowControl != ChatFlowControl.Continue) break;
         }
 
+        AnswerSourceResult? directAnswer = null;
         if (context.FlowControl == ChatFlowControl.Continue)
-            await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
+        {
+            if (AnswerSources.Count > 0)
+                directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+            if (directAnswer == null && context.FlowControl == ChatFlowControl.Continue)
+                await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
+        }
 
         FlushSystemSegments(context);
 
-        String? directAnswer = null;
-        if (context.FlowControl == ChatFlowControl.Continue && AnswerSources.Count > 0)
-            directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
-
         if (directAnswer != null)
-        {
-            context.ContentBuilder.Append(directAnswer);
-            context.FinishReason ??= "stop";
-        }
-        else if (context.FlowControl == ChatFlowControl.SkipRemaining && context["SuggestedHit"] is SuggestedQuestion cached)
-        {
-            // 仅回放已存在的源消息；缺失时恢复模型调用
-            if (DbChatMessage.FindById(cached.MessageId) != null)
-                await ReplaySuggestedCacheAsync(context, cached, cancellationToken).ConfigureAwait(false);
-            else
-            {
-                context.FlowControl = ChatFlowControl.Continue;
-                await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
-            }
-        }
+            ApplyAnswerResult(context, directAnswer);
         else if (context.FlowControl != ChatFlowControl.Cancel)
         {
             await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
@@ -1149,26 +1211,6 @@ public class ChatFlowCore(
                 yield break;
             }
         }
-    }
-
-    /// <summary>非流式缓存回放。复用与流式相同的缓存文本和工具记录，但不发起模型请求</summary>
-    /// <param name="context">对话上下文</param>
-    /// <param name="cached">命中的推荐问题缓存</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    private static async Task ReplaySuggestedCacheAsync(MessageFlowContext context, SuggestedQuestion cached, CancellationToken cancellationToken)
-    {
-        var source = DbChatMessage.FindById(cached.MessageId);
-        if (source == null) return;
-
-        context.Content = source.Content;
-        context.ThinkingContent = source.ThinkingContent;
-        context.ToolCalls.AddRange(SuggestedCacheHandler.ParseToolCalls(source.ToolCalls));
-        context["ServerToolCalls"] = source.ServerToolCalls;
-
-        // 以下保持与流式回放一致：缓存回放不发起模型调用、不消耗用量
-        var citations = SuggestedCacheHandler.ExtractWebCitations(source.ServerToolCalls);
-        if (!citations.IsNullOrEmpty()) context["WebCitations"] = citations;
-        await Task.CompletedTask;
     }
 
     /// <summary>非流式模型调用</summary>
