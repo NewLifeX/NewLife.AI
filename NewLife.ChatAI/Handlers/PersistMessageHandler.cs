@@ -114,7 +114,11 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                     assistantMsg.SkillNames = String.Join(",", activatedSkills);
 
                 // 用量与请求参数（不记录到 UsageService，仅写入消息字段）
-                ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, (context as MessageFlowContext)?.DeferredError?.Message);
+                var errorDetail = (context as MessageFlowContext)?.DeferredError?.Message;
+                // 非流式异常/取消在核心收口后直接通知完成处理器，没有经过适配器的 DeferredError；
+                // 回退使用 CancelMessage，避免持久化只留下通用“[生成失败]”而丢失真实错误原因。
+                if (errorDetail.IsNullOrEmpty()) errorDetail = context.CancelMessage;
+                ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, errorDetail);
                 ApplyRequestParams(assistantMsg, context.ModelConfig, context);
 
                 // 轮次状态：错误 → 失败；调用方取消 → 取消；其余正常保存 → 已完成。
@@ -214,6 +218,9 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
 
     private static Boolean ShouldPersist(IChatContext context)
     {
+        // TurnProfile.Persist=false 是显式的临时/无存储模式：贡献者和完成处理器都不得写消息快照或正文。
+        if (context is MessageFlowContext flow && flow.Profile?.Persist == false) return false;
+
         // 入口来源范围已由 TurnProfile 按 SupportedSources 筛选；此处只判断网关密钥是否开启记录（非网关请求缺省为 true）
         return MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey);
     }

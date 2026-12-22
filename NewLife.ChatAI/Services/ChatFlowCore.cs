@@ -126,23 +126,35 @@ public class ChatFlowCore(
         var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Chat;
         ApplyRequestCapabilities(context);
+        context.Profile ??= request.Profile;
 
         try
         {
             await InvokeNonStreamAsync(context, request, cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            context.HasError = true;
             context.CancelCode ??= "CANCELED";
             context.CancelMessage ??= "请求已取消";
+            // 先按调用方取消通知完成处理器，再对调用方返回错误结果；否则非流式占位永远不会落终态。
+            await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+            context.HasError = true;
         }
         catch (Exception ex)
         {
             context.HasError = true;
-            context.CancelCode ??= "CHAT_ERROR";
-            context.CancelMessage ??= ex.Message;
-            Log.Error("Chat generation failed: {0}", ex.Message);
+            if (ex is OperationCanceledException)
+            {
+                context.CancelCode ??= "CANCELED";
+                context.CancelMessage ??= ex.Message;
+            }
+            else
+            {
+                context.CancelCode ??= "CHAT_ERROR";
+                context.CancelMessage ??= ex.Message;
+                Log.Error("Chat generation failed: {0}", ex.Message);
+            }
+            await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
         }
 
         return new ChatFlowResult
@@ -171,6 +183,7 @@ public class ChatFlowCore(
         var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Stream;
         ApplyRequestCapabilities(context);
+        context.Profile ??= request.Profile;
 
         var model = request.Model?.Code ?? "";
         yield return ChatStreamEvent.MessageStart(request.AssistantMessageId, model, request.UserMessageId);
@@ -199,6 +212,8 @@ public class ChatFlowCore(
     #endregion
 
     #region 编排
+
+    private const String CompletionNotifiedKey = "__TurnCompletedNotified";
 
     /// <summary>依次执行准入检查。任一拒绝或抛异常时写入错误状态并返回 true。</summary>
     /// <param name="context">消息流上下文</param>
@@ -489,6 +504,8 @@ public class ChatFlowCore(
     private async Task NotifyTurnCompletedAsync(MessageFlowContext context, CancellationToken cancellationToken)
     {
         if (CompletedHandlers.Count == 0) return;
+        if (context[CompletionNotifiedKey] is true) return;
+        context[CompletionNotifiedKey] = true;
 
         var status = context.HasError ? TurnStatus.Failed
             : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
@@ -1237,6 +1254,29 @@ public class ChatFlowCore(
             }
         }
         context.FinishReason = choice?.FinishReason?.ToApiString();
+        if (toolRun != null)
+        {
+            switch (toolRun.StopReason)
+            {
+                case ToolLoopStopReason.ContextLimit:
+                    Log.Warn("Context window budget exceeded; interrupting the tool call loop");
+                    Fail(context, ChatErrorHelper.ContextTooLongCode,
+                        ChatErrorHelper.BuildContextLimitMessage(model.ContextLength > 0 ? (Int64?)model.ContextLength : null));
+                    break;
+                case ToolLoopStopReason.BudgetExhausted:
+                    Log.Warn("Tool loop run budget exhausted");
+                    Fail(context, "TOOL_BUDGET_EXHAUSTED", L.T("The run budget was exhausted before the task could finish. Narrow the task or increase the budget."));
+                    break;
+                case ToolLoopStopReason.MaxConsecutiveErrors:
+                    Log.Warn("Tool loop stopped after repeated consecutive errors");
+                    Fail(context, "TOOL_CONSECUTIVE_ERRORS", L.T("Tool calls failed repeatedly; the task was stopped. Check the tool configuration or try a different approach."));
+                    break;
+                case ToolLoopStopReason.Cancelled:
+                    Log.Warn("Tool loop was cancelled");
+                    Fail(context, "TOOL_CANCELLED", L.T("The task was cancelled before it could finish."));
+                    break;
+            }
+        }
         if (context.Usage != null) context.Usage.FinishReason = context.FinishReason;
     }
 

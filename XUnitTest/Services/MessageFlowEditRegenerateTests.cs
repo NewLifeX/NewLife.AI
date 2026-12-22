@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -110,6 +111,94 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         Assert.Equal("ORIGINAL_A2_8D2B", active[3].Content);
 
         Cleanup(conversation.Id);
+    }
+
+    [DatabaseFact]
+    [DisplayName("并发重生成—同一消息仅允许一个生产者")]
+    public async Task RegenerateStream_ConcurrentSameMessage_OnlyOneProducer()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var user = AddUserMessage(conversation.Id, "并发重生成问题", model);
+        var assistant = AddAssistantMessage(conversation.Id, "旧回答", model);
+        var client = new GatedChatClient("并发重生成回答");
+        try
+        {
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow1 = new TestFlow(modelService, setting, client, handlerServices);
+            var flow2 = new TestFlow(modelService, setting, client, handlerServices);
+            var firstEvents = new ConcurrentQueue<ChatStreamEvent>();
+            var secondEvents = new ConcurrentQueue<ChatStreamEvent>();
+
+            var firstTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow1.RegenerateStreamAsync(assistant.Id, 1, CancellationToken.None))
+                    firstEvents.Enqueue(ev);
+            });
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var secondTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow2.RegenerateStreamAsync(assistant.Id, 1, CancellationToken.None))
+                    secondEvents.Enqueue(ev);
+            });
+
+            // 第二个调用应当立即报“进行中”；旧实现则会进入同一个模型客户端并阻塞。
+            for (var i = 0; i < 250 && secondEvents.IsEmpty && Volatile.Read(ref client.Calls) <= 1; i++)
+                await Task.Delay(20);
+
+            client.Release.TrySetResult(true);
+            await Task.WhenAll(firstTask, secondTask).WaitAsync(TimeSpan.FromSeconds(20));
+
+            Assert.Equal(1, client.Calls);
+            var rejected = Assert.Single(secondEvents);
+            Assert.Equal("error", rejected.Type);
+            Assert.Equal("TURN_IN_PROGRESS", rejected.Code);
+            AssertNoError(firstEvents.ToArray());
+            Assert.Single(firstEvents, e => e.Type == "message_done");
+            var saved = DbChatMessage.FindById(assistant.Id);
+            Assert.NotNull(saved);
+            Assert.Equal("并发重生成回答", saved!.Content);
+            Assert.Equal(TurnStatus.Completed, saved.TurnStatus);
+        }
+        finally
+        {
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("非流式重生成失败—完成处理器收口为 Failed，不留 Running 占位")]
+    public async Task RegenerateMessage_ProviderFailure_PersistsFailed()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var user = AddUserMessage(conversation.Id, "失败重生成问题", model);
+        var assistant = AddAssistantMessage(conversation.Id, "旧回答", model);
+        try
+        {
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, new ThrowingChatClient("provider down"), handlerServices);
+
+            var result = await flow.RegenerateMessageAsync(assistant.Id, 1, CancellationToken.None);
+
+            Assert.Null(result);
+            var saved = DbChatMessage.FindById(assistant.Id);
+            Assert.NotNull(saved);
+            Assert.Equal(TurnStatus.Failed, saved!.TurnStatus);
+            Assert.Equal("CHAT_ERROR", saved.ErrorCode);
+            Assert.Equal("error", saved.FinishReason);
+        }
+        finally
+        {
+            Cleanup(conversation.Id);
+        }
     }
 
     [DatabaseFact]
@@ -489,6 +578,7 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         var persist = new PersistMessageHandler(setting);
         services.AddSingleton<ITurnContributor>(persist);
         services.AddSingleton<ITurnCompletedHandler>(persist);
+        services.AddSingleton<ITurnHost>(new InMemoryTurnHost());
         return services.BuildServiceProvider();
     }
 
@@ -557,6 +647,21 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
             chunk.AddDelta(reply, null, FinishReason.Stop);
             chunk.Usage = new UsageDetails { InputTokens = 1, OutputTokens = 1, TotalTokens = 2 };
             yield return chunk;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingChatClient(String message) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(message);
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            if (cancellationToken.IsCancellationRequested) yield break;
+            throw new InvalidOperationException(message);
         }
 
         public void Dispose() { }

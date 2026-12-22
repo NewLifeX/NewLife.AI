@@ -815,6 +815,92 @@ public class ChatFlowCoreTests
         Assert.Equal(1, loop.Calls);
     }
 
+    [Theory]
+    [InlineData(ToolLoopStopReason.ContextLimit, ChatErrorHelper.ContextTooLongCode)]
+    [InlineData(ToolLoopStopReason.BudgetExhausted, "TOOL_BUDGET_EXHAUSTED")]
+    [InlineData(ToolLoopStopReason.MaxConsecutiveErrors, "TOOL_CONSECUTIVE_ERRORS")]
+    [InlineData(ToolLoopStopReason.Cancelled, "TOOL_CANCELLED")]
+    [DisplayName("非流式步骤循环_上下文超限/预算耗尽/连续失败/取消转为失败终态")]
+    public async Task ChatAsync_ToolLoopTerminalReasons_SetError(ToolLoopStopReason reason, String expectedCode)
+    {
+        var loop = new FakeStepLoop("部分回答", reason);
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new FakeChatClient(), tools: [new DummyToolProvider()], toolSetting: new StubToolSetting(), completedHandlers: [completed])
+        {
+            StepLoopFactory = (inner, providers) => loop,
+        };
+        var request = CreateRequest();
+        request.EnableTools = true;
+
+        var result = await core.ChatAsync(request);
+
+        Assert.True(result.HasError);
+        Assert.Equal(expectedCode, result.ErrorCode);
+        Assert.Equal("error", result.FinishReason);
+        Assert.Equal(1, completed.Calls);
+        Assert.Equal(TurnStatus.Failed, completed.Last!.Status);
+    }
+
+    [Fact]
+    [DisplayName("非流式异常_仍通知完成处理器并标记失败")]
+    public async Task ChatAsync_ProviderException_NotifiesFailedCompletion()
+    {
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new ThrowingChatClient(), completedHandlers: [completed]);
+
+        var result = await core.ChatAsync(CreateRequest());
+
+        Assert.True(result.HasError);
+        Assert.Equal("CHAT_ERROR", result.ErrorCode);
+        Assert.Equal(1, completed.Calls);
+        Assert.Equal(TurnStatus.Failed, completed.Last!.Status);
+        Assert.Equal("CHAT_ERROR", completed.Last.ErrorCode);
+    }
+
+    [Fact]
+    [DisplayName("非流式调用方取消_仍通知完成处理器并标记取消")]
+    public async Task ChatAsync_CallerCancellation_NotifiesCancelledCompletion()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new CancellingChatClient(), completedHandlers: [completed]);
+
+        var result = await core.ChatAsync(CreateRequest(), cts.Token);
+
+        Assert.True(result.HasError);
+        Assert.Equal("CANCELED", result.ErrorCode);
+        Assert.Equal(1, completed.Calls);
+        Assert.Equal(TurnStatus.Cancelled, completed.Last!.Status);
+        Assert.Equal("CANCELED", completed.Last.ErrorCode);
+    }
+
+    [Fact]
+    [DisplayName("复用已有上下文_仍从请求补写 TurnProfile")]
+    public async Task ChatAsync_ExistingContext_InheritsRequestProfile()
+    {
+        var profile = new TurnProfile { Name = "adapter-profile" };
+        var request = CreateRequest();
+        request.Profile = profile;
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var context = new MessageFlowContext
+        {
+            UserId = request.UserId,
+            Conversation = new Conversation { Id = request.ConversationId },
+            ModelConfig = (ModelConfig)request.Model!,
+            ContextMessages = request.Messages,
+            Options = request.Options,
+            Source = request.Source,
+        };
+        var core = new ChatFlowCore(new FakeChatClient(), completedHandlers: [completed]) { Context = context };
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        Assert.Same(profile, context.Profile);
+        Assert.Same(profile, Assert.IsType<MessageFlowContext>(completed.Last!.Context).Profile);
+    }
+
     #region 辅助
 
     private static async IAsyncEnumerable<ChatStreamEvent> CoreHookEvents(String content)
@@ -973,14 +1059,17 @@ public class ChatFlowCoreTests
         public Int32 ToolResultMaxChars => 0;
     }
 
-    private sealed class FakeStepLoop(String reply) : IStepLoop
+    private sealed class FakeStepLoop(String reply, ToolLoopStopReason stopReason = ToolLoopStopReason.Completed) : IStepLoop
     {
         public Int32 Calls { get; private set; }
 
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
         {
             Calls++;
-            var response = new ChatResponse();
+            var response = new ChatResponse
+            {
+                ToolRun = new ToolRunResult { StopReason = stopReason },
+            };
             response.Add(reply, finishReason: FinishReason.Stop);
             return Task.FromResult<IChatResponse>(response);
         }
@@ -992,6 +1081,37 @@ public class ChatFlowCoreTests
             chunk.AddDelta(reply, finishReason: FinishReason.Stop);
             yield return chunk;
             await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("provider unavailable");
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            if (cancellationToken.IsCancellationRequested) yield break;
+            throw new InvalidOperationException("provider unavailable");
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class CancellingChatClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new OperationCanceledException("caller cancelled", cancellationToken);
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            if (!cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException("caller cancelled", cancellationToken);
+            yield break;
         }
 
         public void Dispose() { }

@@ -13,7 +13,7 @@ public sealed class TurnProfile
     /// <summary>本轮入口来源，供按入口选择插件与策略</summary>
     public ChatFlowSource Source { get; set; } = ChatFlowSource.Web;
 
-    /// <summary>是否持久化本轮消息</summary>
+    /// <summary>完成阶段是否允许持久化处理器写本轮消息与快照。入口预创建的占位行不由此开关控制</summary>
     public Boolean Persist { get; set; } = true;
 
     /// <summary>是否启用工具循环</summary>

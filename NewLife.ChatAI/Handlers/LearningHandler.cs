@@ -24,6 +24,8 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
     /// <returns></returns>
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
+        // 只从成功完成的轮次学习，失败/取消/进行中的半截输出不触发分析。
+        if (!completed.Succeeded) return ValueTask.CompletedTask;
         if (completed.Context != null)
             return new ValueTask(RunAfterAsync(completed.Context, cancellationToken));
         return ValueTask.CompletedTask;

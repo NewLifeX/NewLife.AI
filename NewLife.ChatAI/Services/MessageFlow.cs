@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -93,6 +94,12 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
     private static readonly KeyedAsyncLock _requestGates = new();
 
+    /// <summary>同一会话的完整发送在进程内串行化，避免自动续答与用户发送并发生成同一会话</summary>
+    private static readonly KeyedAsyncLock _conversationGates = new();
+
+    /// <summary>同一消息的重生成在进程内互斥，避免两个生产者共享同一个 TurnRun 并交错写回消息</summary>
+    private static readonly ConcurrentDictionary<Int64, Byte> _regeneratingMessages = new();
+
     /// <summary>发送认领在共享缓存中的保留秒数</summary>
     private const Int32 RequestClaimExpiration = 86400;
 
@@ -104,6 +111,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     #endregion
 
     #region 生成入口
+
+    /// <summary>获取同一会话发送的进程内互斥令牌；释放前同会话的下一轮发送会等待</summary>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>释放后允许同会话下一轮进入的令牌</returns>
+    protected static ValueTask<IDisposable> LockConversationAsync(Int64 conversationId, CancellationToken cancellationToken = default)
+        => _conversationGates.LockAsync($"conversation:{conversationId}", cancellationToken);
 
     /// <summary>创建模型客户端。派生类可覆盖，用于测试或替换客户端实现。</summary>
     /// <param name="model">模型配置</param>
@@ -199,6 +213,38 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
             yield return ev;
         }
+    }
+
+    /// <summary>后台轮次流适配：底层薄通道不产出边界事件，这里在成功收尾时补上携带最终用量的唯一 message_done。</summary>
+    /// <param name="flow">流程上下文</param>
+    /// <param name="messageId">助手消息编号</param>
+    /// <param name="cancellationToken">后台任务的取消令牌</param>
+    /// <returns>事件序列</returns>
+    private async IAsyncEnumerable<ChatStreamEvent> ExecuteBackgroundStreamAsync(MessageFlowContext flow, Int64 messageId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var hasError = false;
+        await foreach (var ev in ExecuteStreamAsync(flow, cancellationToken).ConfigureAwait(false))
+        {
+            if (ev.Type is "message_start" or "message_done") continue;
+            if (ev.Type == "error")
+            {
+                hasError = true;
+                flow.HasError = true;
+                flow.CancelCode ??= ev.Code;
+                flow.CancelMessage ??= ev.Message;
+            }
+            yield return ev;
+        }
+
+        if (hasError || flow.HasError || cancellationToken.IsCancellationRequested) yield break;
+
+        yield return new ChatStreamEvent
+        {
+            Type = "message_done",
+            MessageId = flow.AssistantMessage?.Id ?? messageId,
+            Usage = flow.Usage,
+            FinishReason = flow.FinishReason,
+        };
     }
 
     /// <summary>用薄通道执行非流式核心，并复用适配器已构建的上下文</summary>
@@ -341,6 +387,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>更新后的消息 DTO，失败时返回 null</returns>
     public virtual async Task<MessageDto?> RegenerateMessageAsync(Int64 messageId, Int32 userId, CancellationToken cancellationToken)
     {
+        using var regeneration = TryBeginRegenerate(messageId);
+        if (regeneration == null) return null;
+        if (GetTurnRun(messageId) is { Status: TurnStatus.Running }) return null;
+
         // Step1: 验证参数与准备
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.Regenerate;
@@ -460,6 +510,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>SSE 事件流</returns>
     public virtual async IAsyncEnumerable<ChatStreamEvent> RegenerateStreamAsync(Int64 messageId, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        using var regeneration = TryBeginRegenerate(messageId);
+        if (regeneration == null || GetTurnRun(messageId) is { Status: TurnStatus.Running })
+        {
+            yield return ChatStreamEvent.ErrorEvent("TURN_IN_PROGRESS", "上一轮仍在生成，请等待完成或先停止后再重新生成");
+            yield break;
+        }
+
         // Step 1: 验证参数与准备
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.RegenerateStream;
@@ -536,15 +593,18 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     public virtual async IAsyncEnumerable<ChatStreamEvent> StreamMessageAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         IDisposable? gate = null;
+        IDisposable? conversationGate = null;
         if (!request.ClientRequestId.IsNullOrEmpty())
             gate = await _requestGates.LockAsync($"{conversationId}:{request.ClientRequestId}", cancellationToken).ConfigureAwait(false);
         try
         {
+            conversationGate = await LockConversationAsync(conversationId, cancellationToken).ConfigureAwait(false);
             await foreach (var ev in StreamMessageCoreAsync(conversationId, request, userId, cancellationToken).ConfigureAwait(false))
                 yield return ev;
         }
         finally
         {
+            conversationGate?.Dispose();
             gate?.Dispose();
         }
     }
@@ -705,9 +765,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (bgTask != null)
         {
             var hasError = false;
+            var hasDone = false;
             await foreach (var ev in backgroundService!.Subscribe(existing.Id, cancellationToken).ConfigureAwait(false))
             {
                 if (ev.Type == "error") hasError = true;
+                else if (ev.Type == "message_done") hasDone = true;
                 yield return ev;
                 if (hasError) break;
             }
@@ -717,7 +779,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             {
                 if (run.Status == TurnStatus.Failed)
                     yield return ChatStreamEvent.ErrorEvent("STREAM_ERROR", bgTask.Error ?? run.ErrorMessage ?? "本轮生成失败");
-                else if (run.Status == TurnStatus.Completed)
+                else if (run.Status == TurnStatus.Completed && !hasDone)
                     yield return new ChatStreamEvent { Type = "message_done", MessageId = existing.Id, Usage = bgTask.Usage ?? CreateUsage(existing), FinishReason = existing.FinishReason };
             }
             yield break;
@@ -841,13 +903,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             // SSE 通过 Subscribe 回放 BackgroundTask.Events 中的事件
             backgroundService!.Register(
                 messageId,
-                ExecuteStreamAsync(flow, CancellationToken.None),
+                ExecuteBackgroundStreamAsync(flow, messageId, CancellationToken.None),
                 task => OnBackgroundCompleteAsync(task, flow));
 
             var hasError = false;
+            var hasDone = false;
             await foreach (var ev in backgroundService.Subscribe(messageId, cancellationToken).ConfigureAwait(false))
             {
                 if (ev.Type == "error") hasError = true;
+                else if (ev.Type == "message_done") hasDone = true;
                 yield return ev;
                 if (hasError) break;
             }
@@ -863,7 +927,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 }
             }
 
-            if (!hasError && !cancellationToken.IsCancellationRequested)
+            if (!hasError && !cancellationToken.IsCancellationRequested && !hasDone)
             {
                 var bgTask = backgroundService.GetTask(messageId);
                 // 已被停止的轮次不再发送完成事件，避免把取消显示成正常完成
@@ -979,6 +1043,25 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         backgroundService?.Stop(messageId);
         _turnHost.Cancel(messageId);
         return Task.CompletedTask;
+    }
+
+    /// <summary>开始一次同消息号的重生成租约；进程内同一消息同时只允许一次重生成。</summary>
+    /// <param name="messageId">助手消息编号</param>
+    /// <returns>释放租约；已有重生成在进行时返回空</returns>
+    private static IDisposable? TryBeginRegenerate(Int64 messageId)
+        => _regeneratingMessages.TryAdd(messageId, 0) ? new RegenerateLease(messageId) : null;
+
+    /// <summary>重生成租约，释放时只移除自己占用的消息编号</summary>
+    /// <param name="messageId">助手消息编号</param>
+    private sealed class RegenerateLease(Int64 messageId) : IDisposable
+    {
+        private Int32 _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                _regeneratingMessages.TryRemove(messageId, out _);
+        }
     }
 
     /// <summary>获取后台生成任务状态。用户切换会话再切回时，可获取后台已生成的内容</summary>

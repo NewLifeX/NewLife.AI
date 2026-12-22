@@ -135,6 +135,8 @@ public static class ChatAIExtensions
         services.AddSingleton<IToolProvider, DbToolProvider>();
 
         services.AddSingleton<BackgroundGenerationService>();
+        services.TryAddSingleton<NewLife.AI.Turns.ITurnHost>(sp => new NewLife.AI.Services.CompositeTurnHost(
+            new NewLife.AI.Turns.InMemoryTurnHost(), sp.GetRequiredService<BackgroundGenerationService>()));
         services.AddSingleton<MemoryService>();
         services.AddSingleton<ConversationAnalysisService>();
         services.AddHttpClient("McpClient");

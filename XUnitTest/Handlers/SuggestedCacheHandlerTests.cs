@@ -76,9 +76,32 @@ public class SuggestedCacheHandlerTests
         context.ContentBuilder.Append("model answer");
         var before = setting.CacheSwitchReads;
 
-        await handler.HandleAsync(new TurnCompleted { Context = context }, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = context, Status = TurnStatus.Completed }, CancellationToken.None);
 
         Assert.Equal(before + 1, setting.CacheSwitchReads);
+    }
+
+    [Theory]
+    [InlineData(TurnStatus.Running)]
+    [InlineData(TurnStatus.Failed)]
+    [InlineData(TurnStatus.Cancelled)]
+    [DisplayName("完成处理器—非 Completed 状态不回写推荐问题缓存")]
+    public async Task HandleAsync_NonCompleted_DoesNotWriteBack(TurnStatus status)
+    {
+        var setting = new TestChatSetting();
+        var handler = new SuggestedCacheHandler(setting);
+        var context = new MessageFlowContext
+        {
+            Kind = FlowKind.Stream,
+            UserMessage = new DbChatMessage { Content = "推荐问题" },
+            AssistantMessage = new DbChatMessage { ConversationId = 7 },
+        };
+        context.ContentBuilder.Append("partial answer");
+        var before = setting.CacheSwitchReads;
+
+        await handler.HandleAsync(new TurnCompleted { Context = context, Status = status }, CancellationToken.None);
+
+        Assert.Equal(before, setting.CacheSwitchReads);
     }
 
     [Fact]

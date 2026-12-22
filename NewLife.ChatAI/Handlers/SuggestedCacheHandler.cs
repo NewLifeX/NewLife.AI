@@ -21,6 +21,8 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
     /// <returns></returns>
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
+        // 失败/取消的半截输出不是有效答案，不能回写推荐问题缓存。
+        if (!completed.Succeeded) return ValueTask.CompletedTask;
         if (completed.Context is IChatContext context)
             return new ValueTask(WriteBackAsync(context));
         return ValueTask.CompletedTask;

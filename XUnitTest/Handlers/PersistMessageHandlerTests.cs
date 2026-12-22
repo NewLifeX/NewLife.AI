@@ -354,6 +354,23 @@ public class PersistMessageHandlerTests
         Assert.Contains("tools=True", flow.UserMessage.ContextMeta);
     }
 
+    [Fact]
+    [DisplayName("OnAfter—TurnProfile.Persist=false 时不写助手消息")]
+    public async Task OnAfter_ProfilePersistFalse_SkipsPersistence()
+    {
+        var handler = new PersistMessageHandler(ChatSetting.Current);
+        var flow = BuildFlow();
+        flow.Profile = new TurnProfile { Name = "ephemeral", Persist = false };
+        flow.UserMessage = new DbChatMessage { Id = 2, Role = "user" };
+        flow.AssistantMessage!.Content = "before";
+        flow.ContentBuilder.Append("after");
+
+        await RunCompletedAsync(handler, flow);
+
+        Assert.Equal("before", flow.AssistantMessage.Content);
+        Assert.Null(flow.UserMessage.ContextMeta);
+    }
+
     #endregion
 
     // ── 工厂方法 ──────────────────────────────────────────────────────────

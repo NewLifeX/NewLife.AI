@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
+using NewLife.AI.Services;
 using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
@@ -152,6 +153,146 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
         }
     }
 
+    [DatabaseFact]
+    [DisplayName("后台成功—TurnRun 含唯一 message_done 与用量，元数据含 TurnProfile")]
+    public async Task StreamMessage_BackgroundSuccess_RunContainsDoneAndUsage()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var background = services.GetRequiredService<BackgroundGenerationService>();
+        var previousBackground = setting.BackgroundGeneration;
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var client = new GatedChatClient("后台完成回答");
+
+        try
+        {
+            setting.BackgroundGeneration = true;
+            var persist = new PersistMessageHandler(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
+                .AddSingleton<ITurnHost>(new CompositeTurnHost(new InMemoryTurnHost(), background))
+                .BuildServiceProvider();
+            var flow = new TestFlow(modelService, setting, client, handlerServices, background);
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = "bg-ok-" + Guid.NewGuid().ToString("N") };
+
+            var events = new List<ChatStreamEvent>();
+            var consumeTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                {
+                    lock (events) events.Add(ev);
+                }
+            });
+
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var assistantId = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Last(e => e.Role == "assistant").Id;
+            client.Release.TrySetResult(true);
+            await consumeTask.WaitAsync(TimeSpan.FromSeconds(20));
+
+            var done = Assert.Single(events, e => e.Type == "message_done");
+            Assert.Equal(2, done.Usage?.TotalTokens);
+            var run = await WaitForTerminalRunAsync(flow, assistantId);
+            Assert.NotNull(run);
+            Assert.Equal(TurnStatus.Completed, run!.Status);
+            Assert.Equal(2, run.Usage?.TotalTokens);
+
+            var runEvents = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.AttachTurnAsync(assistantId))
+                runEvents.Add(ev);
+            var runDone = Assert.Single(runEvents, e => e.Type == "message_done");
+            Assert.Equal(runEvents.Count - 1, runDone.Seq);
+            Assert.Equal(2, runDone.Usage?.TotalTokens);
+
+            var task = background.GetTask(assistantId);
+            Assert.NotNull(task);
+            Assert.Equal(2, task!.Usage?.TotalTokens);
+            Assert.Equal(2, task.Run.Usage?.TotalTokens);
+
+            await WaitUntilAsync(() =>
+            {
+                var saved = DbChatMessage.FindById(assistantId);
+                var user = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).FirstOrDefault(e => e.Role == "user");
+                return saved?.TurnStatus == TurnStatus.Completed && user?.ContextMeta?.Contains("TestFlow", StringComparison.Ordinal) == true;
+            });
+            var stored = DbChatMessage.FindById(assistantId);
+            Assert.NotNull(stored);
+            Assert.Equal("后台完成回答", stored!.Content);
+            var storedUser = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).First(e => e.Role == "user");
+            Assert.Contains("TestFlow", storedUser.ContextMeta);
+        }
+        finally
+        {
+            setting.BackgroundGeneration = previousBackground;
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("后台错误事件—Run/Task/消息均落 Failed，不被 Completed 覆盖")]
+    public async Task StreamMessage_BackgroundErrorEvent_RemainsFailed()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var background = services.GetRequiredService<BackgroundGenerationService>();
+        var previousBackground = setting.BackgroundGeneration;
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+
+        try
+        {
+            setting.BackgroundGeneration = true;
+            var persist = new PersistMessageHandler(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
+                .AddSingleton<ITurnHost>(new CompositeTurnHost(new InMemoryTurnHost(), background))
+                .BuildServiceProvider();
+            var flow = new TestFlow(modelService, setting, new ThrowingChatClient("后台模型失败"), handlerServices, background);
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = "bg-error-" + Guid.NewGuid().ToString("N") };
+
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                events.Add(ev);
+
+            var error = Assert.Single(events, e => e.Type == "error");
+            Assert.False(String.IsNullOrEmpty(error.Code));
+            var expectedCode = error.Code!;
+            var assistantId = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Last(e => e.Role == "assistant").Id;
+            var run = await WaitForTerminalRunAsync(flow, assistantId);
+            Assert.NotNull(run);
+            Assert.Equal(TurnStatus.Failed, run!.Status);
+            Assert.Equal(expectedCode, run.ErrorCode);
+            Assert.False(String.IsNullOrEmpty(run.ErrorMessage));
+
+            await WaitUntilAsync(() => background.GetTask(assistantId) is { Status: BackgroundTaskStatus.Failed });
+            var task = background.GetTask(assistantId)!;
+            Assert.Equal(TurnStatus.Failed, task.Run.Status);
+            Assert.Equal(expectedCode, task.Run.ErrorCode);
+            Assert.Equal("后台模型失败", task.Error);
+
+            await WaitUntilAsync(() => DbChatMessage.FindById(assistantId)?.TurnStatus == TurnStatus.Failed);
+            var saved = DbChatMessage.FindById(assistantId)!;
+            Assert.Equal(TurnStatus.Failed, saved.TurnStatus);
+            Assert.Equal(expectedCode, saved.ErrorCode);
+
+            var runEvents = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.AttachTurnAsync(assistantId))
+                runEvents.Add(ev);
+            Assert.DoesNotContain(runEvents, e => e.Type == "message_done");
+            Assert.Contains(runEvents, e => e.Type == "error");
+        }
+        finally
+        {
+            setting.BackgroundGeneration = previousBackground;
+            Cleanup(conversation.Id);
+        }
+    }
+
     private static async Task<TurnRun?> WaitForTerminalRunAsync(MessageFlow flow, Int64 messageId)
     {
         TurnRun? run = null;
@@ -206,8 +347,8 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
         Conversation.FindById(conversationId)?.Delete();
     }
 
-    private sealed class TestFlow(ModelService modelService, ChatSetting setting, IChatClient client, IServiceProvider handlerServices)
-        : MessageFlow(modelService, null, setting, null, Logger.Null, handlerServices)
+    private sealed class TestFlow(ModelService modelService, ChatSetting setting, IChatClient client, IServiceProvider handlerServices, BackgroundGenerationService? backgroundService = null)
+        : MessageFlow(modelService, backgroundService, setting, null, Logger.Null, handlerServices)
     {
         protected override IChatClient? CreateClient(ModelConfig model) => client;
     }
@@ -229,6 +370,21 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
             chunk.AddDelta(reply, null, FinishReason.Stop);
             chunk.Usage = new UsageDetails { InputTokens = 1, OutputTokens = 1, TotalTokens = 2 };
             yield return chunk;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingChatClient(String message) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(message);
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            if (cancellationToken.IsCancellationRequested) yield break;
+            throw new InvalidOperationException(message);
         }
 
         public void Dispose() { }

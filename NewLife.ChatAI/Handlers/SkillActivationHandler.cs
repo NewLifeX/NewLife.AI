@@ -197,6 +197,8 @@ public class SkillActivationHandler(SkillService? skillService) : ITurnContribut
     /// <inheritdoc/>
     public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
+        // 失败/取消的轮次不累计技能使用次数。
+        if (!completed.Succeeded) return ValueTask.CompletedTask;
         if (completed.Context is not IChatContext context) return ValueTask.CompletedTask;
         if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return ValueTask.CompletedTask;
         if (skillService == null || context.SkillId <= 0 || context.UserId <= 0) return ValueTask.CompletedTask;

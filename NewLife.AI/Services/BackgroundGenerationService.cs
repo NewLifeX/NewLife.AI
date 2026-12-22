@@ -123,6 +123,9 @@ public class BackgroundGenerationService(ILog log)
     private async Task ConsumeAsync(BackgroundTask task, IAsyncEnumerable<ChatStreamEvent> eventStream, Func<BackgroundTask, Task>? onComplete, CancellationTokenSource cts)
     {
         var cancellationToken = cts.Token;
+        var hasDone = false;
+        String? errorCode = null;
+        String? errorMessage = null;
         try
         {
             await foreach (var ev in eventStream.WithCancellation(cancellationToken).ConfigureAwait(false))
@@ -159,17 +162,38 @@ public class BackgroundGenerationService(ILog log)
                         UpdateToolCall(task.ToolCalls, ev.ToolCallId, ev.Name, false, ev.Error);
                         break;
                     case "message_done":
+                        hasDone = true;
                         task.Usage = ev.Usage;
                         break;
                     case "error":
-                        task.Error = ev.Message;
+                        errorCode = ev.Code ?? "STREAM_ERROR";
+                        errorMessage = ev.Error ?? ev.Message ?? "STREAM_ERROR";
+                        task.Error = errorMessage;
                         break;
                 }
             }
 
-            task.Run.TryComplete(task.Usage);
+            if (errorMessage != null)
+            {
+                // error 事件是协议级失败终态，不能按普通 EOF 补成功。
+                task.Run.TryFail(errorMessage, errorCode);
+            }
+            else
+            {
+                // 统一保证成功轮次带唯一的 message_done；MessageFlow 会在更外层提供含最终 Usage 的版本。
+                if (!hasDone && task.Run.Status == TurnStatus.Running)
+                {
+                    task.Run.Append(new ChatStreamEvent
+                    {
+                        Type = "message_done",
+                        MessageId = task.MessageId,
+                        Usage = task.Usage,
+                    });
+                }
+                task.Run.TryComplete(task.Usage);
+            }
             task.Status = ToBackgroundStatus(task.Run.Status);
-            log?.Info("Background generation completed, message {0}, content length {1}", task.MessageId, task.ContentBuilder.Length);
+            log?.Info("Background generation finished, message {0}, status {1}, content length {2}", task.MessageId, task.Run.Status, task.ContentBuilder.Length);
         }
         catch (OperationCanceledException)
         {
@@ -204,7 +228,10 @@ public class BackgroundGenerationService(ILog log)
                 }
             });
 
-            if (onComplete != null)
+            // 同 messageId 已重注册时旧任务不再是当前任务，禁止旧回调覆盖新轮次结果。
+            if (onComplete != null
+                && _tasks.TryGetValue(task.MessageId, out var currentTask)
+                && ReferenceEquals(currentTask, task))
             {
                 try
                 {

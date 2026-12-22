@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
@@ -445,6 +446,95 @@ public class ServiceTests
         Assert.Equal("boom", run.ErrorMessage);
         Assert.Equal("STREAM_ERROR", run.ErrorCode);
         Assert.Equal(BackgroundTaskStatus.Failed, task!.Status);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—error 事件结束为失败而非 Completed")]
+    public async Task BackgroundGenerationService_ErrorEvent_MarksFailed()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        async IAsyncEnumerable<ChatStreamEvent> ErrorStream([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Yield();
+            yield return ChatStreamEvent.ErrorEvent("LIMIT", "配额超限");
+        }
+        svc.Register(7040, ErrorStream());
+        await Task.Delay(200);
+
+        var task = svc.GetTask(7040);
+        Assert.NotNull(task);
+        Assert.Equal(BackgroundTaskStatus.Failed, task!.Status);
+        Assert.Equal(TurnStatus.Failed, task.Run.Status);
+        Assert.Equal("LIMIT", task.Run.ErrorCode);
+        Assert.Equal("配额超限", task.Run.ErrorMessage);
+        Assert.Equal("配额超限", task.Error);
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—成功流缺少完成事件时补齐 message_done")]
+    public async Task BackgroundGenerationService_StreamWithoutDone_AppendsTerminalDone()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        async IAsyncEnumerable<ChatStreamEvent> NoDoneStream([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Yield();
+            yield return ChatStreamEvent.ContentDelta("A");
+        }
+        svc.Register(7041, NoDoneStream());
+        await Task.Delay(200);
+
+        var run = svc.GetRun(7041);
+        Assert.NotNull(run);
+        Assert.Equal(TurnStatus.Completed, run!.Status);
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in run.ReadEventsAsync(0))
+            events.Add(ev);
+        Assert.Equal(new[] { "content_delta", "message_done" }, events.Select(e => e.Type).ToArray());
+        Assert.Equal(new[] { 0, 1 }, events.Select(e => e.Seq!.Value).ToArray());
+    }
+
+    [Fact]
+    [DisplayName("BackgroundGenerationService—同编号重注册后旧任务回调不再覆盖")]
+    public async Task BackgroundGenerationService_ReplacedTask_SkipsOldOnComplete()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        var oldStarted = new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newCompleted = new TaskCompletionSource<Boolean>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Int32 oldCallbacks = 0;
+        Int32 newCallbacks = 0;
+
+        async IAsyncEnumerable<ChatStreamEvent> OldStream([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            oldStarted.TrySetResult(true);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            yield break;
+        }
+        async IAsyncEnumerable<ChatStreamEvent> NewStream([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Yield();
+            yield return ChatStreamEvent.ContentDelta("new");
+            yield return ChatStreamEvent.MessageDone();
+        }
+
+        svc.Register(7050, OldStream(), _ =>
+        {
+            Interlocked.Increment(ref oldCallbacks);
+            return Task.CompletedTask;
+        });
+        await oldStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        svc.Register(7050, NewStream(), _ =>
+        {
+            Interlocked.Increment(ref newCallbacks);
+            newCompleted.TrySetResult(true);
+            return Task.CompletedTask;
+        });
+        await newCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+
+        Assert.Equal(0, Volatile.Read(ref oldCallbacks));
+        Assert.Equal(1, Volatile.Read(ref newCallbacks));
+        Assert.Equal(BackgroundTaskStatus.Completed, svc.GetTask(7050)!.Status);
     }
 
     [Fact]
