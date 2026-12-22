@@ -125,17 +125,23 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             EnableFilters = enableFilters,
             Persist = true,
         };
-        foreach (var gate in TurnGates) profile.Gates.Add(gate);
-        foreach (var contributor in Contributors) profile.Contributors.Add(contributor);
-        foreach (var source in AnswerSources) profile.AnswerSources.Add(source);
-        foreach (var guard in OutputGuards) profile.OutputGuards.Add(guard);
-        foreach (var validator in Validators) profile.Validators.Add(validator);
-        foreach (var completed in CompletedHandlers)
-        {
-            if (completed is ITurnCompletedSourceScope scope && !scope.SupportedSources.HasFlag(ProfileSource)) continue;
-            profile.CompletedHandlers.Add(completed);
-        }
+        var current = ProfileSource;
+        AddSupported(profile.Gates, TurnGates);
+        AddSupported(profile.Contributors, Contributors);
+        AddSupported(profile.AnswerSources, AnswerSources);
+        AddSupported(profile.OutputGuards, OutputGuards);
+        AddSupported(profile.Validators, Validators);
+        AddSupported(profile.CompletedHandlers, CompletedHandlers);
         return profile;
+
+        void AddSupported<T>(IList<T> target, IReadOnlyList<T> source) where T : class
+        {
+            foreach (var item in source)
+            {
+                if (item is ITurnSourceScope scope && !scope.SupportedSources.HasFlag(current)) continue;
+                target.Add(item);
+            }
+        }
     }
 
     /// <summary>创建消息层核心。派生类可覆盖以替换处理器、过滤器或工具装配。</summary>
