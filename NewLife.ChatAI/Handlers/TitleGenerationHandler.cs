@@ -12,7 +12,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
 [ChatHandlerOrder(30)]
-public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ChatHandlerBase, IChatHandlerScope, ITurnCompletedHandler, ITurnCompletedSourceScope
+public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ITurnContributor, ITurnCompletedHandler, ITurnCompletedSourceScope
 {
     /// <summary>内联标题待返回标记。OnBefore 选择服务商内联标题时设置，OnAfter 据此决定是否回退</summary>
     public const String InlineTitlePendingKey = "InlineTitlePending";
@@ -28,9 +28,6 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
 
     /// <summary>日志（供派生类访问）</summary>
     protected readonly ILog? Log = log;
-
-    /// <inheritdoc/>
-    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
 
     /// <summary>轮次完成副作用：内联标题未返回时回退到轻量模型异步生成</summary>
     /// <param name="completed">本轮完成信息</param>
@@ -48,23 +45,21 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
     public virtual ChatFlowSource SupportedSources => ChatFlowSource.Web;
 
     /// <inheritdoc/>
-    public virtual ChatHandlerTier Tier => ChatHandlerTier.Full;
-
-    /// <inheritdoc/>
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
-        if (!setting.AutoGenerateTitle) return Task.CompletedTask;
-        if (context is not MessageFlowContext flow) return Task.CompletedTask;
+        if (!setting.AutoGenerateTitle) return ValueTask.CompletedTask;
+        if (draft.Context is not MessageFlowContext flow) return ValueTask.CompletedTask;
+        var context = flow;
 
         // 已有实质助手回复则跳过（标题已定型）；预插入的空内容占位消息不计入
-        if (flow.HistoryMessages.Any(m => m.Role.EqualIgnoreCase("assistant") && !m.Content.IsNullOrEmpty())) return Task.CompletedTask;
+        if (flow.HistoryMessages.Any(m => m.Role.EqualIgnoreCase("assistant") && !m.Content.IsNullOrEmpty())) return ValueTask.CompletedTask;
 
         var userContent = context.UserMessage?.Content;
         var titleText = ExtractTitleText(userContent);
         if (titleText.IsNullOrEmpty() && !context.UserMessage?.Attachments.IsNullOrEmpty() == true)
             titleText = "[图片] 对话";
 
-        if (titleText.IsNullOrEmpty()) return Task.CompletedTask;
+        if (titleText.IsNullOrEmpty()) return ValueTask.CompletedTask;
 
         // 服务商内联标题（DeepSeek）：首轮长消息由主回答顺带生成，无需额外请求；短消息仍走下方直接采用/后台生成
         var cleanMsg = titleText.Replace("\n", " ").Replace("\r", "").Trim();
@@ -72,12 +67,12 @@ public class TitleGenerationHandler(ModelService modelService, IChatSetting sett
         {
             context.Options[ChatOptions.EnableTitleKey] = true;
             context[InlineTitlePendingKey] = true;
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
 
         // 异步生成：与主 LLM 调用并行执行，不阻塞响应流
         _ = Task.Run(() => GenerateTitleAsync(flow, titleText, CancellationToken.None));
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>

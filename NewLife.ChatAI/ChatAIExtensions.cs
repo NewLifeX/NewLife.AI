@@ -82,7 +82,7 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatHandler, SkillActivationHandler>();  // 2. OnBefore 技能解析与注入 / OnAfter 技能计数
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor, ToolContextHandler>();      // 2.5 工具仓位填充与选择 / 超仓工具目录注入
         services.AddSingleton<TitleGenerationHandler>();
-        services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. OnBefore 选择/启动内联标题
+        services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. 选择/启动内联标题
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. 轮次完成后回退生成标题
         services.AddSingleton<LearningHandler>();
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<LearningHandler>()); // 4. 注入记忆

@@ -106,7 +106,7 @@ public class TitleGenerationHandlerTests
 
         // 传入一个不是 MessageFlowContext 的假上下文
         var fakeContext = new FakeContext();
-        await handler.OnBefore(fakeContext, CancellationToken.None);
+        await RunContributeAsync(handler, fakeContext);
         // 无异常即通过（早返回路径）
     }
 
@@ -123,7 +123,7 @@ public class TitleGenerationHandlerTests
             HasError = false,
         };
         // 不会抛异常（无后台任务启动）
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class TitleGenerationHandlerTests
             Conversation = new Conversation { MessageCount = 0 },
             HasError = true,
         };
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
     }
 
     [Fact]
@@ -153,7 +153,7 @@ public class TitleGenerationHandlerTests
             Conversation = new Conversation { MessageCount = 5 },
             HasError = false,
         };
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class TitleGenerationHandlerTests
             HasError = false,
             UserMessage = new DbChatMessage { Content = null },
         };
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
     }
 
     #endregion
@@ -187,7 +187,7 @@ public class TitleGenerationHandlerTests
             UserMessage = new DbChatMessage { Content = "这是一条超过十六个字的用户消息内容" },
         };
 
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
 
         Assert.True(flow.Options[ChatOptions.EnableTitleKey] is true);
         Assert.True(flow[TitleGenerationHandler.InlineTitlePendingKey] is true);
@@ -205,7 +205,7 @@ public class TitleGenerationHandlerTests
             UserMessage = new DbChatMessage { Content = "你好" },
         };
 
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
 
         Assert.Null(flow.Options[ChatOptions.EnableTitleKey]);
         Assert.Null(flow[TitleGenerationHandler.InlineTitlePendingKey]);
@@ -223,7 +223,7 @@ public class TitleGenerationHandlerTests
             HistoryMessages = [new DbChatMessage { Role = "assistant", Content = "已有回复" }],
         };
 
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
 
         Assert.Null(flow.Options[ChatOptions.EnableTitleKey]);
         Assert.Null(flow[TitleGenerationHandler.InlineTitlePendingKey]);
@@ -328,10 +328,29 @@ public class TitleGenerationHandlerTests
     {
         var setting = new ChatSetting();
         var handler = new TitleGenerationHandler(null!, setting, null, null, null);
-        await handler.OnBefore(new FakeContext(), CancellationToken.None);
+        await RunContributeAsync(handler, new FakeContext());
     }
 
     #endregion
+
+    private static async Task RunContributeAsync(TitleGenerationHandler handler, IChatContext context)
+    {
+        var draft = new TurnDraft { Context = context };
+        foreach (var segment in context.SystemSegments)
+            draft.SystemSegments.Add(segment);
+        foreach (var segment in context.TailSegments)
+            draft.TailSegments.Add(segment);
+        draft.SelectedTools.UnionWith(context.SelectedTools);
+        await handler.ContributeAsync(draft, default);
+        context.SystemSegments.Clear();
+        foreach (var segment in draft.SystemSegments)
+            context.SystemSegments.Add(segment);
+        context.TailSegments.Clear();
+        foreach (var segment in draft.TailSegments)
+            context.TailSegments.Add(segment);
+        context.SelectedTools.Clear();
+        context.SelectedTools.UnionWith(draft.SelectedTools);
+    }
 
     // ── 测试辅助 ──────────────────────────────────────────────────────────
 
