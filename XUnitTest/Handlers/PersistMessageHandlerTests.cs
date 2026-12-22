@@ -17,6 +17,33 @@ namespace XUnitTest.Handlers;
 [DisplayName("PersistMessageHandler 测试")]
 public class PersistMessageHandlerTests
 {
+    private static async Task RunContributeAsync(PersistMessageHandler handler, IChatContext context)
+    {
+        var draft = new TurnDraft { Context = context };
+        foreach (var segment in context.SystemSegments)
+            draft.SystemSegments.Add(segment);
+        foreach (var segment in context.TailSegments)
+            draft.TailSegments.Add(segment);
+        draft.SelectedTools.UnionWith(context.SelectedTools);
+        await handler.ContributeAsync(draft, default);
+        context.SystemSegments.Clear();
+        foreach (var segment in draft.SystemSegments)
+            context.SystemSegments.Add(segment);
+        context.TailSegments.Clear();
+        foreach (var segment in draft.TailSegments)
+            context.TailSegments.Add(segment);
+        context.SelectedTools.Clear();
+        context.SelectedTools.UnionWith(draft.SelectedTools);
+    }
+
+    private static async Task RunCompletedAsync(PersistMessageHandler handler, IChatContext context, CancellationToken cancellationToken = default)
+    {
+        var status = context.HasError ? TurnStatus.Failed
+            : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
+            : TurnStatus.Completed;
+        await handler.HandleAsync(new TurnCompleted { Context = context, Status = status }, cancellationToken);
+    }
+
     #region OnBefore — 总是返回 CompletedTask
 
     [Fact]
@@ -24,7 +51,8 @@ public class PersistMessageHandlerTests
     public async Task OnBefore_AlwaysReturnsImmediately()
     {
         var handler = new PersistMessageHandler(ChatSetting.Current);
-        await handler.OnBefore(BuildFlow(withAssistantMessage: false), CancellationToken.None);
+        var flow = BuildFlow(withAssistantMessage: false);
+        await RunContributeAsync(handler, flow);
     }
 
     #endregion
@@ -36,7 +64,7 @@ public class PersistMessageHandlerTests
     public async Task OnAfter_NotFlowContext_ReturnsImmediately()
     {
         var handler = new PersistMessageHandler(ChatSetting.Current);
-        await handler.OnAfter(new FakeContext(), CancellationToken.None);
+        await RunCompletedAsync(handler, new FakeContext());
     }
 
     [DatabaseFact]
@@ -46,7 +74,7 @@ public class PersistMessageHandlerTests
         var handler = new PersistMessageHandler(ChatSetting.Current);
         var flow = BuildFlow(withAssistantMessage: false);
 
-        await handler.OnAfter(flow, CancellationToken.None);
+        await RunCompletedAsync(handler, flow);
         // 无异常即通过
     }
 
@@ -65,7 +93,7 @@ public class PersistMessageHandlerTests
 
         // 注意：OnAfter 最终会调用 assistantMsg.Update()，这需要 DB。
         // 此处测试提前检查，通过捕获异常后验证字段已写入
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常，仍然验证字段赋值发生 */ }
 
         Assert.Equal("回复正文", flow.AssistantMessage.Content);
@@ -81,7 +109,7 @@ public class PersistMessageHandlerTests
         flow.HasError = true;
         // ContentBuilder 为空
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         Assert.Equal("[生成失败]", flow.AssistantMessage.Content);
@@ -95,7 +123,7 @@ public class PersistMessageHandlerTests
         var flow = BuildFlow(withAssistantMessage: true);
         flow.ThinkingBuilder.Append("这是思考内容");
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         Assert.Equal("[已中断]", flow.AssistantMessage.Content);
@@ -112,7 +140,7 @@ public class PersistMessageHandlerTests
         flow.ContentBuilder.Append("部分回复");
         flow.DeferredError = new ChatStreamEvent { Type = "error", Message = "⚠️ 生成已中断：额度不足" };
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         var content = flow.AssistantMessage.Content;
@@ -131,7 +159,7 @@ public class PersistMessageHandlerTests
         flow.HasError = true;
         flow.DeferredError = new ChatStreamEvent { Type = "error", Message = "⚠️ 生成已中断：未开通" };
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         var content = flow.AssistantMessage.Content;
@@ -150,7 +178,7 @@ public class PersistMessageHandlerTests
         flow.ContentBuilder.Append("回复内容");
         flow.Usage = new UsageDetails { InputTokens = 15, OutputTokens = 30, TotalTokens = 45, ElapsedMs = 500 };
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         Assert.Equal(15, flow.AssistantMessage.InputTokens);
@@ -168,7 +196,7 @@ public class PersistMessageHandlerTests
         flow.ToolCalls.Add(new ToolCallDto("tool-1", "search_web", ToolCallStatus.Done));
         flow.ToolCalls.Add(new ToolCallDto("tool-2", "read_file", ToolCallStatus.Done));
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* 忽略 DB 异常 */ }
 
         Assert.Contains("search_web", flow.AssistantMessage.ToolNames);
@@ -189,7 +217,7 @@ public class PersistMessageHandlerTests
         flow[MessageFlowForGateway.EnableRecordingItemKey] = false;
         flow.ContentBuilder.Append("网关回复");
 
-        await handler.OnAfter(flow, CancellationToken.None);
+        await RunCompletedAsync(handler, flow);
 
         // 跳过持久化：内容不写入消息实体，也不会触发 DB 异常
         Assert.Null(flow.AssistantMessage.Content);
@@ -207,7 +235,7 @@ public class PersistMessageHandlerTests
         flow.ContextMessages.Add(new AiChatMessage { Role = "user", Content = "你好" });
 
         // 跳过时不会调用 Update（DB 未就绪也不应抛异常）
-        await handler.OnBefore(flow, CancellationToken.None);
+        await RunContributeAsync(handler, flow);
 
         Assert.Null(flow.UserMessage.ThinkingContent);
     }
@@ -221,7 +249,7 @@ public class PersistMessageHandlerTests
         flow.Source = ChatFlowSource.Gateway;
         flow.ContentBuilder.Append("网关回复");
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.Equal("网关回复", flow.AssistantMessage.Content);
@@ -236,7 +264,7 @@ public class PersistMessageHandlerTests
         flow.AssistantMessage.TurnStatus = TurnStatus.Running;
         flow.ContentBuilder.Append("正常回复");
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.Equal(TurnStatus.Completed, flow.AssistantMessage.TurnStatus);
@@ -252,7 +280,7 @@ public class PersistMessageHandlerTests
         flow.HasError = true;
         flow.CancelCode = "PROVIDER_ERROR";
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.Equal(TurnStatus.Failed, flow.AssistantMessage.TurnStatus);
@@ -268,7 +296,7 @@ public class PersistMessageHandlerTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        try { await handler.OnAfter(flow, cts.Token); }
+        try { await RunCompletedAsync(handler, flow, cts.Token); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.Equal(TurnStatus.Cancelled, flow.AssistantMessage.TurnStatus);
@@ -286,7 +314,7 @@ public class PersistMessageHandlerTests
         outcome.Items["checked"] = true;
         flow[TurnOutcome.ContextKey] = outcome;
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.NotNull(flow.UserMessage.ContextMeta);
@@ -303,7 +331,7 @@ public class PersistMessageHandlerTests
         flow.UserMessage = new DbChatMessage { Id = 2, Role = "user" };
         flow.Profile = new TurnProfile { Name = "web-test", EnableTools = true };
 
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await RunCompletedAsync(handler, flow); }
         catch { /* DB 未就绪时忽略持久化异常 */ }
 
         Assert.NotNull(flow.UserMessage.ContextMeta);

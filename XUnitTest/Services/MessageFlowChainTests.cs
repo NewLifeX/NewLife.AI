@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
@@ -85,18 +86,15 @@ public class MessageFlowChainTests
     }
 
     [Fact]
-    [DisplayName("关闭可选插件—持久化核心处理器保留，用量已迁出旧链")]
-    public void MandatoryChain_KeepsPersistenceWhileUsageMovedToCompleted()
+    [DisplayName("持久化迁出旧链—改由贡献者与完成处理器承担，用量也不再实现旧接口")]
+    public void PersistMovedToContributorAndCompleted_NotInLegacyChain()
     {
-        var handlers = new IChatHandler[]
-        {
-            new PersistMessageHandler(new ChatSetting()),
-        };
+        var persist = new PersistMessageHandler(new ChatSetting());
 
-        var chain = ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.Web);
-
-        Assert.Single(chain.Handlers);
-        Assert.Contains(chain.Handlers, h => h is PersistMessageHandler);
+        Assert.IsAssignableFrom<ITurnContributor>(persist);
+        Assert.IsAssignableFrom<ITurnCompletedHandler>(persist);
+        Assert.False(persist is IChatHandler);
+        Assert.Empty(ChatHandlerChain.BuildMandatory([], ChatFlowSource.Web).Handlers);
         Assert.False(new UsageRecordHandler(null) is IChatHandler);
     }
 

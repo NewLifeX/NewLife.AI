@@ -418,8 +418,10 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         try
         {
             var usageService = new CountingUsageService(setting);
+            var persist = new PersistMessageHandler(setting);
             using var handlerServices = new ServiceCollection()
-                .AddSingleton<IChatHandler>(new PersistMessageHandler(setting))
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
                 .AddSingleton<ITurnCompletedHandler>(new UsageRecordHandler(usageService))
                 .BuildServiceProvider();
             var client = new ScriptedChatClient("用量测试回答");
@@ -484,7 +486,9 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
     private static ServiceProvider CreateHandlerServices(ChatSetting setting)
     {
         var services = new ServiceCollection();
-        services.AddSingleton<IChatHandler>(new PersistMessageHandler(setting));
+        var persist = new PersistMessageHandler(setting);
+        services.AddSingleton<ITurnContributor>(persist);
+        services.AddSingleton<ITurnCompletedHandler>(persist);
         return services.BuildServiceProvider();
     }
 

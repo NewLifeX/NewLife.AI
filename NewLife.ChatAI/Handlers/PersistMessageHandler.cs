@@ -14,24 +14,17 @@ namespace NewLife.ChatAI.Handlers;
 /// 写入 <c>flow.AssistantMessage</c> / <c>flow.UserMessage</c> / <c>flow.Conversation</c> 实体。</para>
 /// <para>注意：UsageService.Record 由 <c>UsageRecordHandler</c> 负责，本处理器仅写入消息/会话字段。</para>
 /// </remarks>
-[ChatHandlerOrder(9999)]
 [ChatPlugin(true, Group = "Core")]
-public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChatHandlerScope
+public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITurnCompletedHandler
 {
-    /// <inheritdoc/>
-    /// <remarks>持久化处理器适用于所有来源</remarks>
-    public ChatFlowSource SupportedSources => ChatFlowSource.All;
-
-    /// <inheritdoc/>
-    /// <remarks>持久化是核心能力，始终保留在链中</remarks>
-    public ChatHandlerTier Tier => ChatHandlerTier.Core;
-
     ///// <inheritdoc/>
     //public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
 
     /// <inheritdoc/>
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
+        if (draft.Context is not IChatContext context) return ValueTask.CompletedTask;
+
         // 未开启持久化时跳过数据库写入（网关场景：领域模式开启且密钥记录开关开启才记录；渠道场景：领域模式开启才持久化）
         if (context.Source.HasFlag(ChatFlowSource.Web) ||
             context.Source.HasFlag(ChatFlowSource.Gateway) && setting.EnableGatewayDomainMode
@@ -46,8 +39,8 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             {
                 // Before 阶段 AvailableToolNames 尚未填充（由 BuildPipelineClient 在 Core 阶段填充），
                 // 此处保存用户 @引用的工具（SelectedTools），After 阶段再覆盖为实际注入 LLM 的工具
-                if (context.SelectedTools.Count > 0)
-                    userMessage.ToolNames = String.Join(",", context.SelectedTools);
+                if (draft.SelectedTools.Count > 0)
+                    userMessage.ToolNames = String.Join(",", draft.SelectedTools);
                 userMessage.Update();
             }
 
@@ -66,12 +59,14 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             }
         }
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
-    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
+        if (completed.Context is not IChatContext context) return ValueTask.CompletedTask;
+
         // 未开启持久化时跳过数据库写入（网关场景：领域模式开启且密钥记录开关开启才记录；渠道场景：领域模式开启才持久化）
         if (context.Source.HasFlag(ChatFlowSource.Web) ||
             context.Source.HasFlag(ChatFlowSource.Gateway) && setting.EnableGatewayDomainMode
@@ -126,7 +121,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
                 // 轮次状态：错误 → 失败；调用方取消 → 取消；其余正常保存 → 已完成。
                 // 后台停止不经过调用方令牌，完成后由 OnBackgroundCompleteAsync 按任务终态校正。
                 var turnStatus = context.HasError ? TurnStatus.Failed
-                    : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
+                    : completed.Status == TurnStatus.Cancelled ? TurnStatus.Cancelled
                     : TurnStatus.Completed;
                 assistantMsg.TurnStatus = turnStatus;
                 assistantMsg.ErrorCode = turnStatus == TurnStatus.Failed ? (context.CancelCode ?? "STREAM_ERROR")
@@ -190,7 +185,7 @@ public class PersistMessageHandler(ChatSetting setting) : ChatHandlerBase, IChat
             }
         }
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotFilter 采集事实，这里补齐哈希、模型参数与分段来源</summary>

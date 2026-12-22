@@ -78,6 +78,7 @@ public static class ChatAIExtensions
         // 不再注册 ContextRoundsHandler：已移除会话轮数硬限制（对齐竞品，轮数不是资源，Token 才是，由滑动窗口 + TokenBudgetFilter 兜底）
         services.AddSingleton<SuggestedCacheHandler>();
         services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. OnBefore 命中缓存 + Interceptor 短路 LLM
+        services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 轮次完成后落库消息/会话
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. 轮次完成后回写推荐缓存
         services.AddSingleton<SkillActivationHandler>();
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<SkillActivationHandler>());  // 2. 技能解析与注入
@@ -90,7 +91,8 @@ public static class ChatAIExtensions
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<LearningHandler>()); // 4. 注入记忆
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<LearningHandler>()); // 4. 轮次完成后触发自学习分析
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler, UsageRecordHandler>(); // 5. 轮次完成后写入用量
-        services.AddSingleton<IChatHandler, PersistMessageHandler>();   // 6. OnAfter 最后落库消息/会话
+        services.AddSingleton<PersistMessageHandler>();
+        services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 最后快照落库
 
         // 请求快照过滤器：必须位于过滤器链最后一环，采集工具装配完成后的头/中/尾 system、历史窗口与工具定义
         services.AddSingleton<IChatFilter, ContextSnapshotFilter>();

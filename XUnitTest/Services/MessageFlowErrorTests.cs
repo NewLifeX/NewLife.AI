@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using NewLife.AI.Handlers;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
@@ -80,7 +81,7 @@ public class MessageFlowErrorTests
         Assert.Same(ev, flow.DeferredError);
 
         var handler = new PersistMessageHandler(new ChatSetting());
-        try { await handler.OnAfter(flow, CancellationToken.None); }
+        try { await handler.HandleAsync(new TurnCompleted { Context = flow, Status = TurnStatus.Completed }, CancellationToken.None); }
         catch { /* 单元测试无数据库时忽略 Update 异常，字段赋值已完成 */ }
 
         var content = flow.AssistantMessage.Content;
