@@ -8,6 +8,7 @@ using NewLife.AI.Filters;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Turns;
 using NewLife.AI.Tools;
+using NewLife.Caching;
 using NewLife.ChatAI.Handlers;
 using NewLife.Collections;
 using NewLife.Log;
@@ -99,6 +100,12 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
     private static readonly KeyedAsyncLock _requestGates = new();
+
+    /// <summary>发送认领在共享缓存中的保留秒数</summary>
+    private const Int32 RequestClaimExpiration = 86400;
+
+    /// <summary>共享认领缓存。由宿主注入缓存提供者，单机为内存缓存，多实例可切换为 Redis</summary>
+    private readonly ICache _requestCache = services?.GetService<ICacheProvider>()?.Cache ?? MemoryCache.Instance;
 
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
@@ -555,12 +562,20 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>SSE 事件流</returns>
     private async IAsyncEnumerable<ChatStreamEvent> StreamMessageCoreAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        if (!request.ClientRequestId.IsNullOrEmpty())
+        var clientRequestId = request.ClientRequestId;
+        var requestHash = clientRequestId.IsNullOrEmpty() ? null : ComputeRequestHash(request);
+        var claimKey = clientRequestId.IsNullOrEmpty() ? null : GetRequestClaimKey(conversationId, clientRequestId!);
+        if (!clientRequestId.IsNullOrEmpty())
         {
-            var existing = DbChatMessage.FindAssistantByClientRequestId(conversationId, request.ClientRequestId);
-            if (existing != null)
+            var existingClaim = _requestCache.Get<TurnRequestClaim>(claimKey!);
+            if (existingClaim != null)
             {
-                await foreach (var ev in ReplayExistingTurnAsync(existing, conversationId, request, cancellationToken).ConfigureAwait(false))
+                if (!String.Equals(existingClaim.RequestHash, requestHash, StringComparison.Ordinal))
+                {
+                    yield return ChatStreamEvent.ErrorEvent("REQUEST_ID_CONFLICT", "相同请求编号已用于不同参数的请求");
+                    yield break;
+                }
+                await foreach (var ev in ReplayClaimedTurnAsync(existingClaim, conversationId, cancellationToken).ConfigureAwait(false))
                     yield return ev;
                 yield break;
             }
@@ -591,12 +606,51 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             conversation.Update();
         }
 
-        // 保存用户消息
-        var userMsg = MessageStore.CreateUser(conversationId, request.Content, request.ThinkingMode, model.Code,
-            request.AttachmentIds is { Count: > 0 } ? request.AttachmentIds.ToJson() : null);
+        // 用宿主共享缓存认领请求：单机为内存缓存，多实例切换 Redis 后由原子 Add 保证只被一个实例处理。
+        TurnRequestClaim? claim = null;
+        if (!clientRequestId.IsNullOrEmpty())
+        {
+            claim = TryClaimRequest(claimKey!, requestHash!, out var owned);
+            if (!owned)
+            {
+                if (claim == null) throw new InvalidOperationException("请求认领写入后立即失效");
+                if (!String.Equals(claim.RequestHash, requestHash, StringComparison.Ordinal))
+                {
+                    yield return ChatStreamEvent.ErrorEvent("REQUEST_ID_CONFLICT", "相同请求编号已用于不同参数的请求");
+                    yield break;
+                }
+                await foreach (var ev in ReplayClaimedTurnAsync(claim, conversationId, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
+                yield break;
+            }
+        }
 
-        // 预分配AI回复消息编号（正文由 PersistMessageHandler/后台兜底事后写入）
-        var assistantMsg = MessageStore.CreateAssistant(conversationId, request.ThinkingMode, model.Code, request.ClientRequestId);
+        DbChatMessage userMsg;
+        DbChatMessage assistantMsg;
+        try
+        {
+            // 保存用户消息
+            userMsg = MessageStore.CreateUser(conversationId, request.Content, request.ThinkingMode, model.Code,
+                request.AttachmentIds is { Count: > 0 } ? request.AttachmentIds.ToJson() : null);
+
+            // 预分配AI回复消息编号（正文由 PersistMessageHandler/后台兜底事后写入）
+            assistantMsg = MessageStore.CreateAssistant(conversationId, request.ThinkingMode, model.Code, clientRequestId);
+
+            if (claim != null)
+            {
+                claim.UserMessageId = userMsg.Id;
+                claim.AssistantMessageId = assistantMsg.Id;
+                _requestCache.Set(claimKey!, claim, RequestClaimExpiration);
+            }
+        }
+        catch
+        {
+            if (claim != null)
+            {
+                try { _requestCache.Remove(claimKey!); } catch { }
+            }
+            throw;
+        }
 
         flow.HistoryMessages.Add(userMsg);
         flow.HistoryMessages.Add(assistantMsg);
@@ -637,23 +691,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield return ev;
     }
 
-    /// <summary>相同客户端请求编号的重复发送：同内容接回已有轮次，内容不同明确拒绝</summary>
+    /// <summary>相同客户端请求编号的重复发送：接回已通过指纹校验的已有轮次</summary>
     /// <param name="existing">已存在的助手消息</param>
     /// <param name="conversationId">会话编号</param>
-    /// <param name="request">本次请求</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>已有轮次的事件流或错误事件</returns>
-    private async IAsyncEnumerable<ChatStreamEvent> ReplayExistingTurnAsync(DbChatMessage existing, Int64 conversationId, SendMessageRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamEvent> ReplayExistingTurnAsync(DbChatMessage existing, Int64 conversationId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         DbChatMessage? previousUser = null;
         foreach (var message in DbChatMessage.FindAllBeforeId(conversationId, existing.Id))
         {
             if (message.Role.EqualIgnoreCase("user")) previousUser = message;
-        }
-        if (previousUser != null && !String.Equals(previousUser.Content, request.Content, StringComparison.Ordinal))
-        {
-            yield return ChatStreamEvent.ErrorEvent("REQUEST_ID_CONFLICT", "相同请求编号已用于不同内容");
-            yield break;
         }
 
         yield return ChatStreamEvent.MessageStart(existing.Id, existing.ModelName ?? "", previousUser?.Id ?? 0);
@@ -691,6 +739,83 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield return ChatStreamEvent.ErrorEvent(existing.ErrorCode ?? "STREAM_ERROR", existing.Content ?? "本轮生成失败");
         else
             yield return ChatStreamEvent.ErrorEvent("TURN_NOT_ATTACHABLE", "该请求正在处理且当前无法续看");
+    }
+
+    /// <summary>按请求认领记录接回对话。已有助手消息则按普通续看处理，认领中尚无消息时提示处理中无法续看</summary>
+    /// <param name="claim">认领记录</param>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>已有轮次的事件流或错误事件</returns>
+    private async IAsyncEnumerable<ChatStreamEvent> ReplayClaimedTurnAsync(TurnRequestClaim claim, Int64 conversationId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var assistant = claim.AssistantMessageId > 0 ? DbChatMessage.FindById(claim.AssistantMessageId) : null;
+        if (assistant == null)
+        {
+            yield return ChatStreamEvent.ErrorEvent("TURN_NOT_ATTACHABLE", "该请求正在处理且当前无法续看");
+            yield break;
+        }
+
+        await foreach (var ev in ReplayExistingTurnAsync(assistant, conversationId, cancellationToken).ConfigureAwait(false))
+            yield return ev;
+    }
+
+    /// <summary>尝试为发送请求建立共享认领。已有认领时返回它，新建成功时 <paramref name="owned"/> 为 true</summary>
+    /// <param name="claimKey">认领缓存键</param>
+    /// <param name="requestHash">请求指纹</param>
+    /// <param name="owned">是否由本次调用新建并拥有认领</param>
+    /// <returns>认领记录</returns>
+    private TurnRequestClaim? TryClaimRequest(String claimKey, String requestHash, out Boolean owned)
+    {
+        owned = false;
+        var claim = new TurnRequestClaim
+        {
+            RequestHash = requestHash,
+        };
+        if (_requestCache.Add(claimKey, claim, RequestClaimExpiration))
+        {
+            owned = true;
+            return claim;
+        }
+        // 另一个实例抢先认领：重新读取记录，按已有轮次或处理中返回，不重复生成
+        return _requestCache.Get<TurnRequestClaim>(claimKey);
+    }
+
+    /// <summary>获取发送请求在共享缓存中的认领键</summary>
+    /// <param name="conversationId">会话编号</param>
+    /// <param name="clientRequestId">客户端请求编号</param>
+    /// <returns>缓存键</returns>
+    internal static String GetRequestClaimKey(Int64 conversationId, String clientRequestId) => $"chat:request:{conversationId}:{clientRequestId}";
+
+    /// <summary>计算本轮关键客户端入参的稳定指纹，用于识别同一请求编号是否被复用于不同请求</summary>
+    /// <param name="request">发送消息请求</param>
+    /// <returns>大写十六进制 SHA-256 指纹</returns>
+    internal static String ComputeRequestHash(SendMessageRequest request)
+    {
+        var options = request.Options is { Count: > 0 }
+            ? request.Options.OrderBy(static e => e.Key, StringComparer.Ordinal).ToArray()
+            : null;
+        var payload = new
+        {
+            request.Content,
+            request.ThinkingMode,
+            request.AttachmentIds,
+            request.ReasoningEffort,
+            request.SkillCode,
+            request.ModelId,
+            request.EnableWebSearch,
+            request.ClientTimeZone,
+            request.ClientLocation,
+            request.TtsModel,
+            request.TtsVoice,
+            request.TtsFormat,
+            request.TtsSpeed,
+            request.TtsSampleRate,
+            request.TtsVolume,
+            request.TtsPitch,
+            Options = options,
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(payload);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
     }
 
     private static UsageDetails? CreateUsage(DbChatMessage message) => message.TotalTokens > 0

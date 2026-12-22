@@ -12,6 +12,7 @@ using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
 using NewLife.AI.Turns;
+using NewLife.Caching;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
@@ -193,6 +194,51 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
     }
 
     [DatabaseFact]
+    [DisplayName("重复发送—相同编号且正文相同但关键入参不同也被拒绝")]
+    public async Task StreamMessage_SameClientRequestId_DifferentOptions_Rejected()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        try
+        {
+            var client = new ScriptedChatClient("第一次回答");
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var key = "idem-" + Guid.NewGuid().ToString("N");
+            var firstRequest = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, firstRequest, 1, CancellationToken.None)) { }
+            Assert.Single(client.Requests);
+
+            SendMessageRequest[] changedRequests =
+            [
+                new("你好", ThinkingMode.Auto, null) { ClientRequestId = key, SkillCode = "another-skill" },
+                new("你好", ThinkingMode.Think, null) { ClientRequestId = key },
+                new("你好", ThinkingMode.Auto, ["1"]) { ClientRequestId = key },
+                new("你好", ThinkingMode.Auto, null) { ClientRequestId = key, ReasoningEffort = "high" },
+                new("你好", ThinkingMode.Auto, null) { ClientRequestId = key, EnableWebSearch = true },
+            ];
+            foreach (var changed in changedRequests)
+            {
+                var events = new List<ChatStreamEvent>();
+                await foreach (var ev in flow.StreamMessageAsync(conversation.Id, changed, 1, CancellationToken.None))
+                    events.Add(ev);
+
+                var error = Assert.Single(events, e => e.Type == "error");
+                Assert.Equal("REQUEST_ID_CONFLICT", error.Code);
+            }
+            Assert.Single(client.Requests);
+            Assert.Equal(2, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+        }
+        finally
+        {
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
     [DisplayName("重复发送—并发同编号只调用一次模型并共享结果")]
     public async Task StreamMessage_SameClientRequestId_Concurrent_OnlyOneTurn()
     {
@@ -238,6 +284,125 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         {
             client.Release.TrySetResult(true);
             Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("发送去重—认领表记录会话、请求编号与两条消息编号")]
+    public async Task StreamMessage_ClientRequestId_CreatesClaimLinkingMessages()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var key = "claim-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, new ScriptedChatClient("认领后的回答"), handlerServices);
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                events.Add(ev);
+
+            AssertNoError(events);
+            var active = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(2, active.Count);
+            var claim = MemoryCache.Instance.Get<TurnRequestClaim>(MessageFlow.GetRequestClaimKey(conversation.Id, key));
+            Assert.NotNull(claim);
+            Assert.Equal(active[0].Id, claim!.UserMessageId);
+            Assert.Equal(active[1].Id, claim.AssistantMessageId);
+            Assert.Equal(MessageFlow.ComputeRequestHash(request), claim.RequestHash);
+        }
+        finally
+        {
+            Cleanup(conversation.Id, key);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("多实例发送—已有未完成认领时同编号请求被拒绝且不生成消息")]
+    public async Task StreamMessage_ExistingUnfinishedClaim_RejectedWithoutMessages()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var key = "claim-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var cacheKey = MessageFlow.GetRequestClaimKey(conversation.Id, key);
+            var claim = new TurnRequestClaim
+            {
+                RequestHash = MessageFlow.ComputeRequestHash(new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key }),
+            };
+            Assert.True(MemoryCache.Instance.Add(cacheKey, claim, 3600));
+
+            using var handlerServices = CreateHandlerServices(setting);
+            var client = new ScriptedChatClient("不应回答");
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                events.Add(ev);
+
+            var error = Assert.Single(events);
+            Assert.Equal("error", error.Type);
+            Assert.Equal("TURN_NOT_ATTACHABLE", error.Code);
+            Assert.Empty(client.Requests);
+            Assert.Empty(DbChatMessage.FindAllByConversationIdOrdered(conversation.Id));
+
+            Assert.False(MemoryCache.Instance.Add(cacheKey, new TurnRequestClaim { RequestHash = claim.RequestHash }, 3600));
+        }
+        finally
+        {
+            Cleanup(conversation.Id, key);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("发送去重—已有认领指向已完成消息时直接接回而不调用模型")]
+    public async Task StreamMessage_ClaimWithCompletedAssistant_ReplaysWithoutModel()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var key = "claim-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            var assistant = MessageStore.CreateAssistant(conversation.Id, ThinkingMode.Auto, model.Code);
+            assistant.Content = "认领接回的回答";
+            assistant.TurnStatus = TurnStatus.Completed;
+            assistant.Update();
+            var request = new SendMessageRequest("你好", ThinkingMode.Auto, null) { ClientRequestId = key };
+            MemoryCache.Instance.Set(MessageFlow.GetRequestClaimKey(conversation.Id, key), new TurnRequestClaim
+            {
+                RequestHash = MessageFlow.ComputeRequestHash(request),
+                AssistantMessageId = assistant.Id,
+            }, 3600);
+
+            using var handlerServices = CreateHandlerServices(setting);
+            var client = new ScriptedChatClient("不应回答");
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+
+            var events = new List<ChatStreamEvent>();
+            await foreach (var ev in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None))
+                events.Add(ev);
+
+            AssertNoError(events);
+            Assert.Contains("认领接回的回答", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+            Assert.Contains(events, e => e.Type == "message_done");
+            Assert.Empty(client.Requests);
+        }
+        finally
+        {
+            Cleanup(conversation.Id, key);
         }
     }
 
@@ -323,8 +488,10 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
         return services.BuildServiceProvider();
     }
 
-    private static void Cleanup(Int64 conversationId)
+    private static void Cleanup(Int64 conversationId, params String[] cacheKeys)
     {
+        foreach (var key in cacheKeys)
+            MemoryCache.Instance.Remove(MessageFlow.GetRequestClaimKey(conversationId, key));
         foreach (var message in DbChatMessage.FindAllByConversationIdOrdered(conversationId))
             message.Delete();
         Conversation.FindById(conversationId)?.Delete();
