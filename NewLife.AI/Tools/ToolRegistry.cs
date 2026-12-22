@@ -546,7 +546,8 @@ public class ToolRegistry : IToolProvider
 
     /// <summary>读取已完成 Task&lt;T&gt; 的结果。常用返回类型走模式匹配，避免 AOT 下反射读取 Result 属性</summary>
     /// <remarks>
-    /// 未命中的类型回退反射；如果裁剪后 Result 属性不存在，抛明确异常而不是静默返回 null——
+    /// 未命中的泛型任务回退反射；非泛型 <see cref="Task"/> 以及 async Task 的内部 VoidTaskResult 没有业务返回值，返回 null。
+    /// 如果裁剪后 Result 属性不存在，抛明确异常而不是静默返回 null——
     /// 静默 null 会让工具调用"看起来成功但没有结果"，比异常更难排查。
     /// </remarks>
     /// <param name="task">已完成的异步任务</param>
@@ -567,8 +568,7 @@ public class ToolRegistry : IToolProvider
         // 库内自用返回类型：走模式匹配，AOT 下不依赖 Result 属性保留
         Task<IToolResult> t => t.Result,
         Task<ToolResult> t => t.Result,
-        // 非泛型 Task（含 async Task 生成的 Task<VoidTaskResult>）无业务返回值
-        Task => null,
+        // 其余类型（含自定义 DTO 的 Task<T> 与 async 状态机盒子）统一交给反射回退
         _ => GetTaskResultByReflection(task),
     };
 
@@ -576,14 +576,29 @@ public class ToolRegistry : IToolProvider
     private static Object? GetTaskResultByReflection(Task task)
     {
         var taskType = task.GetType();
-        // 非泛型 Task（含 async Task 生成的 Task<VoidTaskResult>）无业务返回值
-        if (!taskType.IsGenericType || taskType.GetGenericTypeDefinition() != typeof(Task<>)) return null;
+        // async 方法的运行时类型是继承自 Task<T> 的状态机盒子，须沿继承链查找真正的 Task<T>
+        // 非泛型 Task 没有 Task<T> 基类；而 async Task 的运行时类型是内部 Task<VoidTaskResult>，也没有业务返回值
+        var resultType = GetTaskResultType(taskType);
+        if (resultType == null || resultType.FullName == "System.Threading.Tasks.VoidTaskResult") return null;
 
         var resultProp = taskType.GetProperty("Result");
         if (resultProp == null)
-            throw new InvalidOperationException(L.T("Tool returns {0}, whose Result property was trimmed. Use [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof({1}))] on the tool type, or return a String/ToolResult instead.", taskType.Name, taskType.GetGenericArguments()[0].FullName));
+            throw new InvalidOperationException(L.T("Tool returns {0}, whose Result property was trimmed. Use [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof({1}))] on the tool type, or return a String/ToolResult instead.", taskType.Name, resultType.FullName));
 
         return resultProp.GetValue(task);
+    }
+
+    /// <summary>沿继承链查找 Task&lt;T&gt; 的结果类型。async 方法返回的是继承自 Task&lt;T&gt; 的状态机盒子</summary>
+    /// <param name="taskType">任务实例的运行时类型</param>
+    /// <returns>Task&lt;T&gt; 的类型参数；非泛型 Task 返回 null</returns>
+    private static Type? GetTaskResultType(Type taskType)
+    {
+        for (var type = taskType; type != null; type = type.BaseType)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+                return type.GetGenericArguments()[0];
+        }
+        return null;
     }
 
     /// <summary>判断工具方法的返回类型是否由 <see cref="GetTaskResult"/> 的模式匹配直接解包（AOT 安全）</summary>

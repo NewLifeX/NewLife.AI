@@ -220,6 +220,22 @@ public class ToolRegistryExtendedTests
         registry.AddTools(new DtoToolService());
 
         var text = await registry.InvokeAsync("describe", "{}");
+
+        Assert.Contains("demo", text);
+        Assert.Contains("3", text);
+    }
+
+    [Fact]
+    [DisplayName("InvokeAsync—async 方法返回自定义 DTO 时仍能解包并序列化")]
+    public async Task InvokeAsync_AsyncCustomDto_FallsBackToReflection()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new AsyncDtoToolService());
+
+        var text = await registry.InvokeAsync("describe_async", "{}");
+
+        Assert.Contains("demo", text);
+        Assert.Contains("3", text);
     }
 
     [Fact]
@@ -228,6 +244,36 @@ public class ToolRegistryExtendedTests
     {
         Assert.Null(ToolRegistry.GetTaskResult(Task.CompletedTask));
         Assert.Null(ToolRegistry.GetTaskResult(new NoResultTask()));
+
+        // async Task 的运行时类型是内部的 Task<VoidTaskResult>，同样不能当业务结果
+        var asyncTask = NoResultAsync();
+        asyncTask.GetAwaiter().GetResult();
+        Assert.Null(ToolRegistry.GetTaskResult(asyncTask));
+    }
+
+    [Fact]
+    [DisplayName("GetTaskResult—自定义 DTO 的 Task<T> 回退反射并保留字段")]
+    public void GetTaskResult_CustomDto_ReturnsDtoFields()
+    {
+        var result = ToolRegistry.GetTaskResult(Task.FromResult(new DemoDto { Name = "demo", Steps = 3 }));
+
+        var dto = Assert.IsType<DemoDto>(result);
+        Assert.Equal("demo", dto.Name);
+        Assert.Equal(3, dto.Steps);
+    }
+
+    [Fact]
+    [DisplayName("GetTaskResult—async 自定义 DTO 的状态机任务按 Task<T> 读取字段")]
+    public void GetTaskResult_AsyncCustomDto_ReturnsDtoFields()
+    {
+        var task = DescribeAsync();
+        task.GetAwaiter().GetResult();
+
+        var result = ToolRegistry.GetTaskResult(task);
+
+        var dto = Assert.IsType<DemoDto>(result);
+        Assert.Equal("demo", dto.Name);
+        Assert.Equal(3, dto.Steps);
     }
 
     [Fact]
@@ -259,7 +305,22 @@ public class ToolRegistryExtendedTests
         [ToolDescription("describe")]
         [DisplayName("描述")]
         [Description("返回自定义 DTO 的测试工具")]
-        public Task<DemoDto> DescribeAsync() => Task.FromResult(new DemoDto { Name = "demo" });
+        public Task<DemoDto> DescribeAsync() => Task.FromResult(new DemoDto { Name = "demo", Steps = 3 });
+    }
+
+    /// <summary>测试用工具：async 方法返回自定义 DTO，验证运行时状态机盒子的反射回退路径</summary>
+    private sealed class AsyncDtoToolService
+    {
+        /// <summary>异步返回自定义 DTO</summary>
+        /// <returns>DTO</returns>
+        [ToolDescription("describe_async")]
+        [DisplayName("异步描述")]
+        [Description("异步返回自定义 DTO 的测试工具")]
+        public async Task<DemoDto> DescribeAsync()
+        {
+            await Task.Yield();
+            return new DemoDto { Name = "demo", Steps = 3 };
+        }
     }
 
     /// <summary>自定义 DTO</summary>
@@ -267,12 +328,28 @@ public class ToolRegistryExtendedTests
     {
         /// <summary>名称</summary>
         public String? Name { get; set; }
+
+        /// <summary>步骤数</summary>
+        public Int32 Steps { get; set; }
     }
 
     /// <summary>伪 Task 类型：非泛型任务，用于验证 async Task 的 VoidTaskResult 不会被误认为业务结果</summary>
     private sealed class NoResultTask : Task
     {
         public NoResultTask() : base(() => { }) { }
+    }
+
+    /// <summary>直接返回自定义 DTO 的 async 方法（运行时任务类型为状态机盒子）</summary>
+    private static async Task<DemoDto> DescribeAsync()
+    {
+        await Task.Yield();
+        return new DemoDto { Name = "demo", Steps = 3 };
+    }
+
+    /// <summary>无返回值的 async 方法（运行时任务类型为 Task&lt;VoidTaskResult&gt;）</summary>
+    private static async Task NoResultAsync()
+    {
+        await Task.Yield();
     }
 
     // ── 重复注册不覆盖原工具 ──────────────────────────────────────────────
