@@ -45,6 +45,7 @@ public class MessageFlowForGateway : MessageFlow
 
     #region 字段
     private readonly ChatSetting _setting;
+    private readonly ILog _log;
     #endregion
 
     #region 构造
@@ -58,6 +59,7 @@ public class MessageFlowForGateway : MessageFlow
         : base(modelService, null, setting, tracer, log, services)
     {
         _setting = setting;
+        _log = log ?? Logger.Null;
     }
 
     #endregion
@@ -105,6 +107,17 @@ public class MessageFlowForGateway : MessageFlow
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
         var result = await ChatWithContextAsync(flow, CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+
+        // 服务商在无法输出 JSON 时，可能把内容替换为空白/文本却仍返回 stop（假成功）。
+        // 请求声明了 json_object/json_schema 时校验一次；空或非法 JSON 重试一次，仍失败则保持重试结果并记录日志。
+        if (!result.HasError && RequiresJsonOutput(flow.Options.ResponseFormat) && !IsJsonObjectOrArray(result.Content))
+        {
+            _log.Warn("JSON output is empty or invalid; retrying once");
+            // 使用新的上下文与发送副本，避免上一轮累积的正文/工具/状态污染重试；messages 本身不被修改。
+            var retryFlow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
+            result = await ChatWithContextAsync(retryFlow, CreateThinRequest(retryFlow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+        }
+
         return BuildGatewayResponse(result, modelConfig);
     }
 
@@ -265,6 +278,36 @@ public class MessageFlowForGateway : MessageFlow
         }
         //flow.Options.Items = flow.Items;
         return flow;
+    }
+
+    /// <summary>是否要求 JSON 输出。兼容字符串与对象形式的 response_format</summary>
+    /// <param name="responseFormat">响应格式参数</param>
+    /// <returns>要求 json_object 或 json_schema 时返回 true</returns>
+    internal static Boolean RequiresJsonOutput(Object? responseFormat)
+    {
+        if (responseFormat == null) return false;
+
+        var text = responseFormat as String ?? responseFormat.ToJson();
+        return text.Contains("json_object", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("json_schema", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>内容是否为合法 JSON 对象或数组。空内容、纯空白与非法 JSON 均返回 false</summary>
+    /// <param name="content">模型输出正文</param>
+    /// <returns>可解析为对象或数组返回 true</returns>
+    internal static Boolean IsJsonObjectOrArray(String? content)
+    {
+        if (content.IsNullOrWhiteSpace()) return false;
+
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(content);
+            return doc.RootElement.ValueKind is System.Text.Json.JsonValueKind.Object or System.Text.Json.JsonValueKind.Array;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
     }
 
     #endregion

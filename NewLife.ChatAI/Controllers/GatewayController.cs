@@ -571,13 +571,17 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="work">实际工作。尚未开始等待时调用一次</param>
     /// <param name="onError">快速路径下的错误转换，保留各接口原有的状态码</param>
     /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="keepAliveDelay">快速返回阈值；为空使用默认 15 秒。仅供测试注入短间隔</param>
+    /// <param name="keepAliveInterval">保活间隔；为空使用默认 15 秒。仅供测试注入短间隔</param>
     /// <returns>常规响应或已手写正文的空结果</returns>
-    private async Task<IActionResult> OkWithKeepAliveAsync<T>(Func<Task<T>> work, Func<Exception, IActionResult> onError, CancellationToken cancellationToken)
+    internal async Task<IActionResult> OkWithKeepAliveAsync<T>(Func<Task<T>> work, Func<Exception, IActionResult> onError, CancellationToken cancellationToken, TimeSpan? keepAliveDelay = null, TimeSpan? keepAliveInterval = null)
     {
+        var delay = keepAliveDelay ?? KeepAliveDelay;
+        var interval = keepAliveInterval ?? KeepAliveInterval;
         var task = work();
 
         // 快速完成：走常规响应，保留原有状态码与序列化行为
-        if (await Task.WhenAny(task, Task.Delay(KeepAliveDelay, cancellationToken)).ConfigureAwait(false) == task)
+        if (await Task.WhenAny(task, Task.Delay(delay, cancellationToken)).ConfigureAwait(false) == task)
         {
             try
             {
@@ -599,7 +603,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
 
         while (!task.IsCompleted)
         {
-            await Task.WhenAny(task, Task.Delay(KeepAliveInterval, cancellationToken)).ConfigureAwait(false);
+            await Task.WhenAny(task, Task.Delay(interval, cancellationToken)).ConfigureAwait(false);
             if (task.IsCompleted) break;
 
             await Response.WriteAsync(" ", cancellationToken).ConfigureAwait(false);
