@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -37,7 +39,7 @@
 - **อินเทอร์เฟซ `IChatClient` แบบรวมศูนย์**: สอดคล้องกับข้อกำหนด MEAI — การสนทนาเดี่ยว, สตรีมมิ่ง, การเรียกใช้ฟังก์ชัน และมัลติโหมด ผ่าน API เดียว
 - **การเรียกใช้ฟังก์ชัน (เครื่องมือ)**: แอตทริบิวต์ `[ToolDescription]` สร้าง JSON Schema อัตโนมัติ; ลูปหลายรอบของ `ToolChatClient`; เครื่องมือค้นหา / สภาพอากาศ / แปลภาษา / ดึงข้อมูลเว็บ / ระบุพิกัด IP ในตัว
 - **รองรับ MCP สองทิศทาง**: ไคลเอนต์เชื่อมต่อ MCP Server ภายนอก (stdio / HTTP SSE); เซิร์ฟเวอร์เปิดเผยเครื่องมือภายในเป็นบริการ MCP มาตรฐาน
-- **แกนแชทที่สมบูรณ์**: ไปป์ไลน์สามขั้นของ `IChatHandler` (OnBefore → Execute → OnAfter), ตัวจัดการในตัว (เปิดใช้สกิล / ฉีดความจำ / บันทึกถาวร / ติดตามการใช้งาน / สร้างชื่อเรื่อง), `IChatFilter` แบบเสียบได้
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **วิวัฒนาการความจำผู้ใช้**: สกัดความจำแบบมีโครงสร้าง 10 หมวดจากบทสนทนาอัตโนมัติ — ยิ่งคุยมาก ยิ่งเข้าใจคุณมากขึ้น
 - **เกตเวย์ AI แบบรวมศูนย์**: เข้ากันได้กับโปรโตคอล OpenAI / Anthropic / Gemini; ปรับ snake_case/camelCase อัตโนมัติ; หลายผู้เช่าด้วย AppKey; ลองใหม่แบบ exponential backoff เมื่อต้นทางตอบ 429
 - **ระบบสกิล**: ใช้พรอมป์ Markdown ซ้ำได้, อ้างอิงแบบเรียกซ้ำด้วย `@`, เปิดใช้งานอัตโนมัติด้วยคำทริกเกอร์
@@ -295,25 +297,10 @@ services.AddSingleton<IToolProvider>(_ =>
 });
 ```
 
-### การเพิ่ม IChatHandler ใหม่
+### Updated extension guide
 
-ฉีดตรรกะที่กำหนดเองก่อน (OnBefore) หรือหลัง (OnAfter) การแชท — เช่น การฉีดบริบท การตรวจสอบ การบันทึก:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"เวลาปัจจุบัน: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// ลงทะเบียนผ่าน DI — MessageFlow จัดเรียงอัตโนมัติตาม ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -321,14 +308,14 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | เอกสาร | คำอธิบาย |
 |----------|-------------|
-| [ข้อกำหนดความต้องการ](Doc/需求规格说明.md) | เป้าหมายผลิตภัณฑ์ รายการฟีเจอร์ ข้อกำหนดที่ไม่ใช่ฟังก์ชัน |
+| [ข้อกำหนดความต้องการ](Doc/需求文档.md) | เป้าหมายผลิตภัณฑ์ รายการฟีเจอร์ ข้อกำหนดที่ไม่ใช่ฟังก์ชัน |
 | [การออกแบบสถาปัตยกรรม](Doc/架构设计.md) | สถาปัตยกรรมสี่ชั้น รายละเอียดการออกแบบโมดูล |
 | [กรอบการประสานงาน AI](Doc/AI编排框架需求.md) | การออกแบบเครื่องมือ / เอเจนต์ / ตัววางแผน |
 | [ข้อกำหนดเกตเวย์ API](Doc/API网关需求.md) | รายละเอียดการปรับโปรโตคอลของเกตเวย์ |
 | [สถาปัตยกรรม MCP](Doc/MCP架构.md) | การออกแบบไคลเอนต์และเซิร์ฟเวอร์ MCP |
 | [การจัดการสกิล](Doc/技能管理需求.md) | การออกแบบระบบสกิลโดยละเอียด |
 | [ระบบเรียนรู้ด้วยตนเอง](Doc/自学习系统需求.md) | การวิเคราะห์บทสนทนา + การสกัดความจำ |
-| [ขั้นตอนการบันทึกข้อมูลแชท](Doc/对话数据保存流程.md) | ขั้นตอน MessageFlow โดยละเอียด |
+| [ขั้นตอนการบันทึกข้อมูลแชท](../Doc/新架构-核心数据流说明.md) | ขั้นตอน MessageFlow โดยละเอียด |
 | [ความเข้ากันได้กับ AOT](Doc/AOT兼容性分析.md) | ขอบเขตการรองรับ NativeAOT เมทริกซ์ smoke และความครอบคลุมของแพลตฟอร์ม/สถาปัตยกรรม |
 | [การแปลภาษาในขณะรัน](Doc/多语言本地化.md) | ภาษาในขณะรัน 31 ภาษา ตารางภาษา และขั้นตอนการมีส่วนร่วม |
 | [รายการโมดูลฟีเจอร์](Doc/功能清单.md) | รายการฟีเจอร์ทั้งหมด |

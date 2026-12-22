@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -37,7 +39,7 @@
 - **統一 `IChatClient` インターフェース**：MEAI 仕様に準拠 — 単一ターン、ストリーミング、関数呼び出し、マルチモーダルを単一 API で
 - **関数呼び出し（ツール）**：`[ToolDescription]` 属性で JSON Schema を自動生成；`ToolChatClient` によるマルチターンループ；検索 / 天気 / 翻訳 / Web スクレイピング / IP 位置情報など組み込みツール
 - **双方向 MCP サポート**：クライアントは外部 MCP Server（stdio / HTTP SSE）に接続；サーバーはローカルツールを標準 MCP サービスとして公開
-- **完全なチャットカーネル**：`IChatHandler` 3 段階パイプライン（OnBefore → Execute → OnAfter）；組み込みハンドラー（スキル活性化 / 記憶注入 / 永続化 / 使用量統計 / タイトル生成）；プラグ可能な `IChatFilter`
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **ユーザー記憶の進化**：会話から 10 カテゴリの構造化記憶を自動抽出 — 使えば使うほどユーザーを理解
 - **統合 AI ゲートウェイ**：OpenAI / Anthropic / Gemini プロトコル互換；snake_case/camelCase 自動適応；AppKey マルチテナント；上流 429 指数バックオフリトライ
 - **スキルシステム**：Markdown プロンプト再利用、`@` 再帰参照、トリガーワード自動活性化
@@ -289,22 +291,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### 新しい IChatHandler の追加
+### Updated extension guide
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"現在時刻：{DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -312,15 +302,15 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | ドキュメント | 説明 |
 |-------------|------|
-| [要件仕様書](Doc/需求规格说明.md) | 製品目標、機能一覧、非機能要件 |
+| [要件仕様書](Doc/需求文档.md) | 製品目標、機能一覧、非機能要件 |
 | [アーキテクチャ設計](Doc/架构设计.md) | 4 層アーキテクチャ、各モジュール設計詳細 |
 | [AI オーケストレーション](Doc/AI编排框架需求.md) | ツール / エージェント / プランナー設計 |
 | [API ゲートウェイ要件](Doc/API网关需求.md) | ゲートウェイプロトコル適応詳細 |
 | [MCP アーキテクチャ](Doc/MCP架构.md) | MCP クライアント・サーバー設計 |
 | [スキル管理](Doc/技能管理需求.md) | スキルシステム詳細設計 |
 | [自己学習システム](Doc/自学习系统需求.md) | 会話分析 + 記憶抽出 |
-| [会話データ保存フロー](Doc/对话数据保存流程.md) | MessageFlow 詳細プロセス |
-| [機能モジュール一覧](Doc/功能模块清单.md) | 完全な機能一覧 |
+| [会話データ保存フロー](../Doc/新架构-核心数据流说明.md) | MessageFlow 詳細プロセス |
+| [機能モジュール一覧](Doc/功能清单.md) | 完全な機能一覧 |
 
 ---
 

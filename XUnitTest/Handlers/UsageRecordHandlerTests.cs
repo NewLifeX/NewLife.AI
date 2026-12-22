@@ -15,13 +15,12 @@ namespace XUnitTest.Handlers;
 public class UsageRecordHandlerTests
 {
     [Fact]
-    [DisplayName("用量处理器不再实现旧 IChatHandler 链接口")]
-    public void Handler_DoesNotImplementLegacyChainInterface()
+    [DisplayName("用量处理器实现轮次完成处理器插件位")]
+    public void Handler_ImplementsTurnCompletedHandler()
     {
         var handler = new UsageRecordHandler(null);
 
-        Assert.False(handler is IChatHandler);
-        Assert.True(handler is ITurnCompletedHandler);
+        Assert.IsAssignableFrom<ITurnCompletedHandler>(handler);
     }
 
     [Fact]

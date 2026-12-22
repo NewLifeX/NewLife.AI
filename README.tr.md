@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -37,7 +39,7 @@
 - **Birleşik `IChatClient` Arabirimi**: MEAI belirtimiyle hizalı — tek tur, akış, işlev çağrısı ve çok kipli içerik tek API üzerinden
 - **İşlev Çağrısı (Araçlar)**: `[ToolDescription]` özniteliği JSON Schema'yı otomatik üretir; `ToolChatClient` çok turlu döngü; yerleşik arama / hava durumu / çeviri / web kazıma / IP konum araçları
 - **Çift Yönlü MCP Desteği**: İstemci harici MCP sunucularına bağlanır (stdio / HTTP SSE); sunucu yerel araçları standart MCP hizmeti olarak sunar
-- **Eksiksiz Sohbet Çekirdeği**: `IChatHandler` üç aşamalı işlem hattı (OnBefore → Execute → OnAfter), yerleşik işleyiciler (yetenek etkinleştirme / bellek enjeksiyonu / kalıcılık / kullanım izleme / başlık üretimi), takılabilir `IChatFilter`
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Kullanıcı Belleği Evrimi**: Sohbetlerden 10 kategoride yapılandırılmış anı otomatik çıkarır — ne kadar çok sohbet ederseniz sizi o kadar iyi anlar
 - **Birleşik Yapay Zeka Ağ Geçidi**: OpenAI / Anthropic / Gemini protokolleriyle uyumlu; snake_case/camelCase otomatik uyarlama; AppKey çok kiracılılık; üst akış 429 için üstel geri çekilmeli yeniden deneme
 - **Yetenek Sistemi**: Markdown istem yeniden kullanımı, `@` özyinelemeli başvurular, tetikleyici sözcükle otomatik etkinleştirme
@@ -278,40 +280,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Yeni IChatHandler Ekleme
+### Updated extension guide
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Geçerli saat: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-// DI kaydı — MessageFlow, ChatHandlerOrderAttribute'e göre otomatik sıralar
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
-
-### Yeni Filtre Ekleme
-
-```csharp
-public class AuditFilter : IChatFilter
-{
-    public async Task OnChatAsync(
-        ChatFilterContext ctx,
-        Func<ChatFilterContext, CancellationToken, Task> next,
-        CancellationToken ct)
-    {
-        await next(ctx, ct);
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext ctx, CancellationToken ct) => Task.CompletedTask;
-}
-```
 
 ---
 
@@ -319,14 +291,14 @@ public class AuditFilter : IChatFilter
 
 | Belge | Açıklama |
 |----------|-------------|
-| [Gereksinim Belirtimi](Doc/需求规格说明.md) | Ürün hedefleri, özellik listesi, işlevsel olmayan gereksinimler |
+| [Gereksinim Belirtimi](Doc/需求文档.md) | Ürün hedefleri, özellik listesi, işlevsel olmayan gereksinimler |
 | [Mimari Tasarım](Doc/架构设计.md) | Dört katmanlı mimari, modül tasarım ayrıntıları |
 | [Yapay Zeka Orkestrasyon Çerçevesi](Doc/AI编排框架需求.md) | Araçlar / Ajanlar / Planlayıcı tasarımı |
 | [API Ağ Geçidi Gereksinimleri](Doc/API网关需求.md) | Ağ geçidi protokol uyarlama ayrıntıları |
 | [MCP Mimarisi](Doc/MCP架构.md) | MCP istemci ve sunucu tasarımı |
 | [Yetenek Yönetimi](Doc/技能管理需求.md) | Yetenek sisteminin ayrıntılı tasarımı |
 | [Öz Öğrenme Sistemi](Doc/自学习系统需求.md) | Sohbet analizi + bellek çıkarımı |
-| [Sohbet Verisi Kalıcılığı Akışı](Doc/对话数据保存流程.md) | MessageFlow ayrıntılı süreci |
+| [Sohbet Verisi Kalıcılığı Akışı](../Doc/新架构-核心数据流说明.md) | MessageFlow ayrıntılı süreci |
 | [AOT Uyumluluğu](Doc/AOT兼容性分析.md) | NativeAOT destek sınırı, duman matrisi ve platform/mimari kapsamı |
 | [Çalışma Zamanı Yerelleştirmesi](Doc/多语言本地化.md) | 31 çalışma zamanı dili, yerel ayar tabloları ve katkı iş akışı |
 | [Özellik Modülü Listesi](Doc/功能清单.md) | Eksiksiz özellik envanteri |

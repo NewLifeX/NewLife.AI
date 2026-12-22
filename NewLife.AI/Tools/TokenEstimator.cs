@@ -7,7 +7,7 @@ namespace NewLife.AI.Tools;
 /// <remarks>
 /// <para>估算策略：中文按1字/token，英文及其它字符按4字符/token。这是粗略估算，不同模型的分词器差异较大，
 /// 保守估算宁可多估不冒险。多模态二进制内容（图片/音频/文档）按 base64 字符数/4 粗略估算。</para>
-/// <para>单一事实源：<c>ToolChatClient</c> 工具循环守卫、<c>TokenBudgetFilter</c> 均复用本类，
+/// <para>单一事实源：<c>ToolStepLoop</c> 工具循环守卫、<c>TokenBudgetPolicy</c> 均复用本类，
 /// 避免多处重复实现导致估算口径漂移。</para>
 /// </remarks>
 public static class TokenEstimator

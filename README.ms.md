@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -39,7 +41,7 @@ Pustaka ini menyediakan **31 bahasa runtime** (sumber bahasa Inggeris dengan san
 - **Antara Muka `IChatClient` Bersatu**: Selaras dengan spesifikasi MEAI — pusingan tunggal, penstriman, panggilan fungsi, multimodal semuanya melalui satu API
 - **Panggilan Fungsi (Alat)**: atribut `[ToolDescription]` menjana JSON Schema secara automatik; gelung berbilang pusingan `ToolChatClient`; alat terbina dalam carian / cuaca / terjemahan / pengikisan web / geolokasi IP
 - **Sokongan MCP Dua Hala**: Klien menyambung ke Pelayan MCP luaran (stdio / HTTP SSE); Pelayan mendedahkan alat tempatan sebagai perkhidmatan MCP piawai
-- **Kernel Sembang Lengkap**: saluran paip tiga peringkat `IChatHandler` (OnBefore → Execute → OnAfter), pengendali terbina dalam (pengaktifan kemahiran / suntikan memori / pengekalan / penjejakan penggunaan / penjanaan tajuk), `IChatFilter` boleh pasang
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Evolusi Memori Pengguna**: mengekstrak secara automatik 10 kategori memori berstruktur daripada perbualan — lebih banyak anda bersembang, lebih baik ia memahami anda
 - **Gerbang AI Bersatu**: Serasi dengan protokol OpenAI / Anthropic / Gemini; penyesuaian auto snake_case/camelCase; berbilang penyewa AppKey; cubaan semula backoff eksponen 429 huluan
 - **Sistem Kemahiran**: penggunaan semula prompt Markdown, rujukan rekursif `@`, pengaktifan automatik kata pencetus
@@ -277,42 +279,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Menambah IChatHandler Baharu
+### Updated extension guide
 
-Suntik logik tersuai sebelum (OnBefore) atau selepas (OnAfter) sembang — contohnya suntikan konteks, audit, pengelogan:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Masa semasa: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// Pendaftaran DI — MessageFlow mengisih secara automatik mengikut ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
-
-### Menambah Penapis Baharu
-
-Model cincin bawang untuk menyuntik pengelogan, audit dan penyederhanaan kandungan sebelum/selepas sembang:
-
-```csharp
-public class AuditFilter : IChatFilter
-{
-    public async Task OnChatAsync(ChatFilterContext ctx, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken ct)
-    {
-        // sebelum: log input / tapis kandungan sensitif
-        await next(ctx, ct); // selepas: log output / tulis log audit
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext ctx, CancellationToken ct) => Task.CompletedTask;
-}
-```
 
 ---
 
@@ -320,14 +290,14 @@ public class AuditFilter : IChatFilter
 
 | Dokumen | Keterangan |
 |----------|-------------|
-| [Spesifikasi Keperluan](Doc/需求规格说明.md) | Matlamat produk, senarai ciri, keperluan bukan fungsi |
+| [Spesifikasi Keperluan](Doc/需求文档.md) | Matlamat produk, senarai ciri, keperluan bukan fungsi |
 | [Reka Bentuk Seni Bina](Doc/架构设计.md) | Seni bina empat lapisan, butiran reka bentuk modul |
 | [Rangka Kerja Orkestrasi AI](Doc/AI编排框架需求.md) | Reka bentuk Alat / Ejen / Perancang |
 | [Keperluan Gerbang API](Doc/API网关需求.md) | Butiran penyesuaian protokol gerbang |
 | [Seni Bina MCP](Doc/MCP架构.md) | Reka bentuk klien dan pelayan MCP |
 | [Pengurusan Kemahiran](Doc/技能管理需求.md) | Reka bentuk terperinci sistem kemahiran |
 | [Sistem Pembelajaran Kendiri](Doc/自学习系统需求.md) | Analisis perbualan + pengekstrakan memori |
-| [Aliran Penyimpanan Data Sembang](Doc/对话数据保存流程.md) | Proses terperinci MessageFlow |
+| [Aliran Penyimpanan Data Sembang](../Doc/新架构-核心数据流说明.md) | Proses terperinci MessageFlow |
 | [Keserasian AOT](Doc/AOT兼容性分析.md) | Sempadan sokongan NativeAOT, matriks smoke dan liputan platform/seni bina |
 | [Penyetempatan Runtime](Doc/多语言本地化.md) | 31 bahasa runtime, jadual lokal dan aliran kerja sumbangan |
 | [Senarai Modul Ciri](Doc/功能清单.md) | Inventori ciri lengkap |

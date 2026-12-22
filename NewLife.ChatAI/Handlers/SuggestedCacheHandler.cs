@@ -11,7 +11,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>事后 (<see cref="HandleAsync"/>)：仅在推荐列表中的问题回写本次回复，供下次命中回放缓存；推荐问题由人工维护。</para>
 /// <para>总开关 <see cref="IChatSetting.EnableSuggestedQuestionCache"/> 关闭时整个处理器直接透传：不读缓存、不回放、不回写。</para>
 /// </remarks>
-public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnCompletedHandler, ITurnCompletedSourceScope
+public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnCompletedHandler, ITurnSourceScope
 {
     private const String HitKey = "SuggestedHit";
 

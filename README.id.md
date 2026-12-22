@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -39,7 +41,7 @@ Pustaka ini mendukung **31 bahasa runtime** (sumber bahasa Inggris dengan fallba
 - **Antarmuka `IChatClient` Terpadu**: Selaras dengan spesifikasi MEAI — satu giliran, streaming, pemanggilan fungsi, dan multimodal semuanya melalui satu API
 - **Pemanggilan Fungsi (Alat)**: atribut `[ToolDescription]` otomatis menghasilkan JSON Schema; loop multi-giliran `ToolChatClient`; alat bawaan untuk pencarian / cuaca / terjemahan / scraping web / geolokasi IP
 - **Dukungan MCP Dua Arah**: Klien terhubung ke MCP Server eksternal (stdio / HTTP SSE); Server mengekspos alat lokal sebagai layanan MCP standar
-- **Kernel Obrolan Lengkap**: pipeline tiga tahap `IChatHandler` (OnBefore → Execute → OnAfter), handler bawaan (aktivasi keterampilan / injeksi memori / persistensi / pelacakan penggunaan / pembuatan judul), `IChatFilter` yang dapat dipasang
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Evolusi Memori Pengguna**: Secara otomatis mengekstrak 10 kategori memori terstruktur dari percakapan — semakin sering Anda mengobrol, semakin baik ia memahami Anda
 - **Gateway AI Terpadu**: Kompatibel dengan protokol OpenAI / Anthropic / Gemini; adaptasi otomatis snake_case/camelCase; multi-tenancy AppKey; retry dengan backoff eksponensial saat hulu mengembalikan 429
 - **Sistem Keterampilan**: Penggunaan ulang prompt Markdown, referensi rekursif `@`, aktivasi otomatis berdasarkan kata pemicu
@@ -293,25 +295,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Menambahkan IChatHandler Baru
+### Updated extension guide
 
-Sisipkan logika kustom sebelum (OnBefore) atau sesudah (OnAfter) obrolan — misalnya injeksi konteks, audit, atau logging:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Waktu saat ini: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// Pendaftaran DI — MessageFlow mengurutkan otomatis berdasarkan ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -319,14 +306,14 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | Dokumen | Deskripsi |
 |---------|-----------|
-| [Spesifikasi Kebutuhan](Doc/需求规格说明.md) | Tujuan produk, daftar fitur, kebutuhan non-fungsional |
+| [Spesifikasi Kebutuhan](Doc/需求文档.md) | Tujuan produk, daftar fitur, kebutuhan non-fungsional |
 | [Desain Arsitektur](Doc/架构设计.md) | Arsitektur empat lapis, detail desain modul |
 | [Kerangka Orkestrasi AI](Doc/AI编排框架需求.md) | Desain Alat / Agen / Planner |
 | [Kebutuhan Gateway API](Doc/API网关需求.md) | Detail adaptasi protokol gateway |
 | [Arsitektur MCP](Doc/MCP架构.md) | Desain klien dan server MCP |
 | [Manajemen Keterampilan](Doc/技能管理需求.md) | Desain rinci sistem keterampilan |
 | [Sistem Pembelajaran Mandiri](Doc/自学习系统需求.md) | Analisis percakapan + ekstraksi memori |
-| [Alur Persistensi Data Obrolan](Doc/对话数据保存流程.md) | Proses rinci MessageFlow |
+| [Alur Persistensi Data Obrolan](../Doc/新架构-核心数据流说明.md) | Proses rinci MessageFlow |
 | [Kompatibilitas AOT](Doc/AOT兼容性分析.md) | Batas dukungan NativeAOT, matriks smoke, serta cakupan platform/arsitektur |
 | [Lokalisasi Runtime](Doc/多语言本地化.md) | 31 bahasa runtime, tabel locale, dan alur kontribusi |
 | [Daftar Modul Fitur](Doc/功能清单.md) | Inventaris fitur lengkap |

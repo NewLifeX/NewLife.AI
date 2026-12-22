@@ -8,7 +8,7 @@
 
 ## 1. 结论
 
-NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户端创建、工具 Schema 与调用、ToolChatClient 多轮循环、MCP 服务端、对话消息 JSON、Token 估算、哈希嵌入、限流、规划器、过滤器与流式聚合等 41 个场景在 `win-x64` 原生发布件中全部通过。ASP.NET Core 集成层（`NewLife.AI.Extensions`）同样 AOT 就绪，由独立工程 `AotWebSmoke` 起真服务验证 MCP HTTP 全链路。
+NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户端创建、工具 Schema 与调用、ToolStepLoop 步骤循环、MCP 服务端、对话消息 JSON、Token 估算、哈希嵌入、限流、规划器、步骤请求整形与流式聚合等 41 个场景在 `win-x64` 原生发布件中全部通过。ASP.NET Core 集成层（`NewLife.AI.Extensions`）同样 AOT 就绪，由独立工程 `AotWebSmoke` 起真服务验证 MCP HTTP 全链路。
 
 - `net8.0` / `net10.0` 目标启用 `IsAotCompatible=true`，库自身裁剪/AOT 分析器告警为 0。
 - 冒烟工程 `AotSmoke` 以同一份代码双跑 JIT 与 NativeAOT，便于区分"运行时行为变化"与"AOT 特有问题"。
@@ -74,8 +74,8 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 31. 内存向量库写入与检索
 32. 显式注册服务商（自定义程序集场景）
 33. 内置计算器（`DataTable.Compute` 在 AOT 下的行为）
-34. `IChatFilter` 洋葱圈管道（before/after 阶段与响应可见性）
-35. 流式聚合与过滤器回调（`OnStreamCompletedAsync` 火焰即忘、正文与用量汇总）
+34. `StepRequestChatClient` 与 `IStepRequestPolicy`：工具循环每步独立发送副本、策略与观察者顺序、共享历史不被改写
+35. 流式步骤请求整形与观察者执行（每次模型调用前的策略和 `ITurnRequestObserver`）
 36. 工具 `IProgress<T>` 参数注入（常用进度类型静态实例，AOT 安全）
 37. 工具返回自定义 DTO（`Task<JobResult>` 解包 + DTO 属性保留后的序列化）
 38. 本地化实际翻译（按名称取 `zh-Hans` 区域性并命中词表，证明 31 种语言表在原生发布件中生效）

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -8,6 +8,7 @@ using NewLife.AI.Clients;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Filters;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using Xunit;
 
 namespace XUnitTest.Models;
@@ -468,51 +469,66 @@ public class ModelTests
 
     #endregion
 
-    // ── ChatFilterContext ────────────────────────────────────────────────────
+    // ── StepRequestContext ──────────────────────────────────────────────────
 
-    #region ChatFilterContext
-
-    [Fact]
-    [DisplayName("ChatFilterContext—Items 索引器读写正常")]
-    public void ChatFilterContext_Indexer_ReadWrite()
-    {
-        var ctx = new ChatFilterContext();
-        ctx["key1"] = "value1";
-        Assert.Equal("value1", ctx["key1"]);
-    }
+    #region StepRequestContext
 
     [Fact]
-    [DisplayName("ChatFilterContext—Items 不含键时索引器返回 null")]
-    public void ChatFilterContext_Indexer_MissingKeyReturnsNull()
+    [DisplayName("StepRequestContext—Messages 与身份字段转发到本次请求")]
+    public void StepRequestContext_ForwardsMessagesAndIdentity()
     {
-        var ctx = new ChatFilterContext();
-        Assert.Null(ctx["nonExistentKey"]);
-    }
-
-    [Fact]
-    [DisplayName("ChatFilterContext—IsStreaming、UserId、ConversationId 属性可设置")]
-    public void ChatFilterContext_Properties_ReadWrite()
-    {
-        var ctx = new ChatFilterContext
+        var request = new ChatRequest
         {
-            IsStreaming = true,
+            Messages = [new ChatMessage { Role = "user", Content = "hi" }],
             UserId = "user123",
-            ConversationId = "conv456"
+            ConversationId = "conv456",
         };
-        Assert.True(ctx.IsStreaming);
-        Assert.Equal("user123", ctx.UserId);
-        Assert.Equal("conv456", ctx.ConversationId);
+        var ctx = new StepRequestContext
+        {
+            Request = request,
+            OriginalRequest = request,
+            IsStreaming = true,
+            StepIndex = 0,
+        };
+
+        Assert.True(ctx.IsFirstStep);
+        Assert.Equal("hi", ctx.Messages[0].Content);
+        ctx.UserId = "user2";
+        ctx.ConversationId = "conv2";
+        Assert.Equal("user2", request.UserId);
+        Assert.Equal("conv2", request.ConversationId);
+        ctx.Messages = [new ChatMessage { Role = "user", Content = "next" }];
+        Assert.Same(ctx.Request.Messages, ctx.Messages);
+        Assert.Equal("next", request.Messages[0].Content);
     }
 
     [Fact]
-    [DisplayName("ChatFilterContext—Request、Response 属性可设置")]
-    public void ChatFilterContext_RequestResponse_ReadWrite()
+    [DisplayName("StepRequestContext—StepIndex 大于零时不是首轮")]
+    public void StepRequestContext_IsFirstStep_False()
     {
-        var req = new ChatRequest { Messages = [] };
-        var resp = new ChatResponse { Model = "gpt-4o" };
-        var ctx = new ChatFilterContext { Request = req, Response = resp };
-        Assert.Same(req, ctx.Request);
-        Assert.Same(resp, ctx.Response);
+        var ctx = new StepRequestContext
+        {
+            Request = new ChatRequest(),
+            OriginalRequest = new ChatRequest(),
+            StepIndex = 2,
+        };
+
+        Assert.False(ctx.IsFirstStep);
+        Assert.Equal(2, ctx.StepIndex);
+    }
+
+    [Fact]
+    [DisplayName("StepRequestContext—OriginalRequest 与 Request 可分别指向不同请求")]
+    public void StepRequestContext_OriginalAndRequest_CanDiffer()
+    {
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "原始" }] };
+        var copy = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "副本" }] };
+        var ctx = new StepRequestContext { Request = copy, OriginalRequest = original };
+
+        Assert.Same(original, ctx.OriginalRequest);
+        Assert.Same(copy, ctx.Request);
+        Assert.False(ctx.IsStreaming);
+        Assert.Equal("副本", ctx.Messages[0].Content);
     }
 
     #endregion
@@ -615,14 +631,14 @@ public class ModelTests
     }
 
     [Fact]
-    [DisplayName("ChatClientBuilder—UseFilters 链式调用 Build 返回 FilteredChatClient")]
-    public void ChatClientBuilder_UseFilters_BuildsFilteredClient()
+    [DisplayName("ChatClientBuilder—Use 自定义中间件后 Build 返回包装后的客户端")]
+    public void ChatClientBuilder_Use_BuildsWrappedClient()
     {
         var inner = new FakeClient();
         var built = new ChatClientBuilder(inner)
-            .UseFilters()
+            .Use(innerClient => new StepRequestChatClient(innerClient, [], []))
             .Build();
-        Assert.IsType<NewLife.AI.Clients.FilteredChatClient>(built);
+        Assert.IsType<StepRequestChatClient>(built);
     }
 
     [Fact]

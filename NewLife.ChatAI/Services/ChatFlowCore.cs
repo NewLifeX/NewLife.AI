@@ -14,27 +14,25 @@ namespace NewLife.ChatAI.Services;
 
 /// <summary>对话流核心。只实现两条通道：<see cref="ChatAsync"/>（非流式）与 <see cref="StreamAsync"/>（流式）。</summary>
 /// <remarks>
-/// <para>核心只依赖 <see cref="IChatClient"/> 与可选的处理器/过滤器/工具；
+/// <para>核心只依赖 <see cref="IChatClient"/> 与可选的窄插件位/步骤策略/工具；
 /// 不查询数据库、不拼业务提示词、不做协议转换、不发渠道消息。</para>
-/// <para>没有处理器、过滤器、工具时，核心仍能完成一次模型对话，这是“零插件核心”的保证。</para>
+/// <para>没有插件、步骤策略、工具时，核心仍能完成一次模型对话，这是“零插件核心”的保证。</para>
 /// </remarks>
 /// <param name="client">底层模型客户端</param>
-/// <param name="chain">消息层处理器链；为空时不跑处理器</param>
-/// <param name="filters">客户端层过滤器；仅在请求打开时使用</param>
+/// <param name="requestPolicies">步骤请求整形策略；每个模型调用前在发送副本上依次执行</param>
 /// <param name="tools">客户端层工具；仅在请求打开时使用</param>
 /// <param name="toolSetting">工具循环配置</param>
 /// <param name="log">日志</param>
 /// <param name="outputGuards">输出守卫；在每个可见增量下发前依次检查</param>
-/// <param name="turnGates">轮次门禁；在处理器链和模型调用之前依次检查</param>
-/// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
+/// <param name="turnGates">轮次门禁；在贡献者和模型调用之前依次检查</param>
+/// <param name="contributors">轮次贡献者；在合并系统片段之前补充草稿</param>
 /// <param name="answerSources">回答来源；在调用模型前尝试直接给出完整答案</param>
-/// <param name="validators">轮次校验器；在内容生成后、事后持久化前补充告警或元数据</param>
+/// <param name="validators">轮次校验器；在内容生成后、持久化前补充告警或元数据</param>
 /// <param name="streamObservers">轮次流观察者；在 message_done 前或整轮事件流结束后补发附加事件</param>
-/// <param name="completedHandlers">轮次完成处理器；在旧事后处理器跑完后执行幂等副作用</param>
+/// <param name="completedHandlers">轮次完成处理器；在结果落定后执行幂等副作用</param>
 public class ChatFlowCore(
     IChatClient client,
-    ChatHandlerChain? chain = null,
-    IEnumerable<IChatFilter>? filters = null,
+    IEnumerable<IStepRequestPolicy>? requestPolicies = null,
     IEnumerable<IToolProvider>? tools = null,
     IToolSetting? toolSetting = null,
     ILog? log = null,
@@ -53,19 +51,16 @@ public class ChatFlowCore(
     /// <summary>底层模型客户端。核心不拥有其生命周期，由调用方负责释放</summary>
     public IChatClient Client { get; } = client ?? throw new ArgumentNullException(nameof(client));
 
-    /// <summary>消息层处理器链</summary>
-    public ChatHandlerChain Chain { get; } = chain ?? new ChatHandlerChain();
-
-    /// <summary>客户端层过滤器</summary>
-    public IList<IChatFilter> Filters { get; } = filters?.ToList() ?? [];
+    /// <summary>步骤请求整形策略。每个模型调用前在发送副本上依次执行</summary>
+    public IList<IStepRequestPolicy> RequestPolicies { get; } = requestPolicies?.ToList() ?? [];
 
     /// <summary>输出守卫。在每个可见增量下发前依次检查</summary>
     public IList<IOutputGuard> OutputGuards { get; } = outputGuards?.ToList() ?? [];
 
-    /// <summary>轮次门禁。在处理器链和模型调用之前依次检查</summary>
+    /// <summary>轮次门禁。在贡献者和模型调用之前依次检查</summary>
     public IList<ITurnGate> TurnGates { get; } = turnGates?.ToList() ?? [];
 
-    /// <summary>轮次贡献者。在原有处理器准备完上下文后、合并系统片段之前补充草稿</summary>
+    /// <summary>轮次贡献者。在合并系统片段之前补充草稿</summary>
     public IList<ITurnContributor> Contributors { get; } = contributors?.ToList() ?? [];
 
     /// <summary>回答来源。在调用模型前尝试直接给出完整答案</summary>
@@ -80,10 +75,10 @@ public class ChatFlowCore(
     /// <summary>轮次流观察者。在 message_done 前或整轮事件流结束后补发附加事件</summary>
     public IList<ITurnStreamObserver> StreamObservers { get; } = streamObservers?.ToList() ?? [];
 
-    /// <summary>请求观察者。在过滤器处理完最终请求后、模型调用前观察请求事实</summary>
+    /// <summary>请求观察者。在步骤请求整形完成后、模型调用前观察请求事实</summary>
     public IList<ITurnRequestObserver> RequestObservers { get; } = requestObservers?.ToList() ?? [];
 
-    /// <summary>轮次完成处理器。在旧事后处理器跑完后执行幂等副作用</summary>
+    /// <summary>轮次完成处理器。在结果落定后执行幂等副作用</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = completedHandlers?.ToList() ?? [];
 
     /// <summary>客户端层工具提供者</summary>
@@ -101,14 +96,11 @@ public class ChatFlowCore(
     /// <summary>追踪器</summary>
     public ITracer? Tracer { get; set; }
 
-    /// <summary>工具客户端装配后的扩展回调。供适配器挂检查点、审批等钩子</summary>
-    public Action<ToolChatClient, IChatContext>? ConfigureToolClient { get; set; }
-
-    /// <summary>客户端管道工厂。非空时完全替代默认过滤器/工具/字节统计装配</summary>
-    public Func<IChatClient, IChatContext, IChatClient>? PipelineFactory { get; set; }
-
     /// <summary>可选的自定义步骤循环工厂。非空时在启用工具时替代内置工具循环，用于替换实现或测试</summary>
     public Func<IChatClient, IToolProvider[], IStepLoop>? StepLoopFactory { get; set; }
+
+    /// <summary>工具步骤循环装配后的配置回调，用于应用本轮 <see cref="TurnProfile"/> 的策略与观察者</summary>
+    public Action<ToolChatClient>? ConfigureToolClient { get; set; }
 
     /// <summary>Token 预算解析器。非空时按预算整形上下文：滑动窗口裁剪 + 输入预算自适应</summary>
     public Func<IChatContext, ModelConfig, TokenBudget>? BudgetResolver { get; set; }
@@ -229,7 +221,6 @@ public class ChatFlowCore(
             catch (Exception ex)
             {
                 context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
                 context.CancelCode ??= "GATE_ERROR";
                 context.CancelMessage ??= L.T("Turn gate failed: {0}", ex.Message);
                 Log.Error("Turn gate [{0}] failed: {1}", gate.GetType().Name, ex.Message);
@@ -239,7 +230,6 @@ public class ChatFlowCore(
             if (!result.Allowed)
             {
                 context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
                 context.CancelCode ??= result.Code ?? "GATE_REJECTED";
                 context.CancelMessage ??= result.Message ?? L.T("Request was rejected by a turn gate.");
                 return true;
@@ -300,7 +290,6 @@ public class ChatFlowCore(
             catch (Exception ex)
             {
                 context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
                 context.CancelCode ??= "ANSWER_SOURCE_ERROR";
                 context.CancelMessage ??= L.T("Answer source {0} failed: {1}", source.GetType().Name, ex.Message);
                 Log.Error("Answer source [{0}] failed: {1}", source.GetType().Name, ex.Message);
@@ -379,10 +368,7 @@ public class ChatFlowCore(
             yield return ChatStreamEvent.WebCitationEvent(result.WebCitations!);
 
         if (!context.HasError && !cancellationToken.IsCancellationRequested)
-        {
             context.FinishReason ??= "stop";
-            yield return ChatStreamEvent.MessageDone(context.Usage, finishReason: context.FinishReason);
-        }
     }
 
     /// <summary>非流式回答来源结果：直接写入上下文收集器，供统一输出守卫、改写与持久化。</summary>
@@ -614,7 +600,6 @@ public class ChatFlowCore(
             catch (Exception ex)
             {
                 context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
                 context.CancelCode ??= "CONTRIBUTOR_ERROR";
                 context.CancelMessage ??= L.T("Contributor {0} failed: {1}", contributor.GetType().Name, ex.Message);
                 Log.Error("Contributor [{0}] failed: {1}", contributor.GetType().Name, ex.Message);
@@ -632,99 +617,59 @@ public class ChatFlowCore(
         return true;
     }
 
-    /// <summary>执行三段式处理器链：OnBefore（升序）→ 模型 → OnAfter（升序）。</summary>
+    /// <summary>执行流式轮次：准入 → 回答来源/贡献者 → 模型或直接回答 → 校验/改写 → 完成通知。</summary>
     private async IAsyncEnumerable<ChatStreamEvent> InvokeChainAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var chain = Chain;
-        var ranBefore = new HashSet<IChatHandler>();
-
         if (await CheckTurnGatesAsync(context, cancellationToken).ConfigureAwait(false))
         {
             yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "GATE_REJECTED", context.CancelMessage ?? "请求被门禁拒绝");
+            await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
             yield break;
         }
 
-        // 1. OnBefore
-        var beforeFailed = false;
-        Exception? beforeError = null;
-        foreach (var handler in chain.BeforeHandlers)
-        {
-            var name = handler.GetType().Name.TrimSuffix("Handler");
-            try
-            {
-                await handler.OnBefore(context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                beforeError = ex;
-                beforeFailed = true;
-                context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
-                context.CancelCode ??= "HANDLER_ERROR";
-                context.CancelMessage = L.T("Handler {0} failed: {1}", name, ex.Message);
-                Log.Error("Handler [{0}] OnBefore failed: {1}", name, ex.Message);
-                break;
-            }
-
-            ranBefore.Add(handler);
-            if (context.FlowControl != ChatFlowControl.Continue) break;
-        }
-
-        if (beforeFailed)
-            yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "HANDLER_ERROR", context.CancelMessage ?? "处理器执行失败", beforeError);
-
-        AnswerSourceResult? directAnswer = null;
-        if (!beforeFailed && context.FlowControl == ChatFlowControl.Continue)
-        {
-            if (AnswerSources.Count > 0)
-                directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
-            if (directAnswer == null && context.FlowControl == ChatFlowControl.Continue)
-                await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
-        }
-
-        // 2. 合并 system 片段
+        var directAnswer = await ResolvePreparedAnswerAsync(context, cancellationToken).ConfigureAwait(false);
         FlushSystemSegments(context);
 
-        // 3. 模型核心
-        var coreHookRun = false;
-        if (!beforeFailed && context.FlowControl != ChatFlowControl.Cancel)
+        if (context.HasError)
         {
-            if (directAnswer != null)
-            {
-                await foreach (var ev in EmitAnswerResultAsync(context, directAnswer, cancellationToken).ConfigureAwait(false))
-                    yield return ev;
-            }
-            else
-            {
-                await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
-                {
-                    // 知识引用等事件必须在 message_done 之前下发
-                    if (ev.Type == "message_done" && !coreHookRun && !context.HasError && StreamObservers.Count > 0)
-                    {
-                        coreHookRun = true;
-                        foreach (var observer in StreamObservers)
-                        {
-                            await foreach (var post in observer.BeforeDoneAsync(context, cancellationToken).ConfigureAwait(false))
-                                yield return post;
-                        }
-                    }
-                    yield return ev;
-                }
+            yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "TURN_ERROR", context.CancelMessage ?? "请求处理失败");
+            await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+            yield break;
+        }
 
-                if (!coreHookRun && !context.HasError && StreamObservers.Count > 0)
+        var coreHookRun = false;
+        if (directAnswer != null)
+        {
+            await foreach (var ev in EmitAnswerResultAsync(context, directAnswer, cancellationToken).ConfigureAwait(false))
+                yield return ev;
+        }
+        else
+        {
+            await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
+            {
+                // 知识引用等事件必须在 message_done 之前下发
+                if (ev.Type == "message_done" && !coreHookRun && !context.HasError && StreamObservers.Count > 0)
                 {
+                    coreHookRun = true;
                     foreach (var observer in StreamObservers)
                     {
                         await foreach (var post in observer.BeforeDoneAsync(context, cancellationToken).ConfigureAwait(false))
                             yield return post;
                     }
                 }
+                yield return ev;
             }
+
         }
-        else if (!beforeFailed)
+
+        // 流观察者的附加事件必须先于统一终态；直接回答来源也走同一收尾路径
+        if (!coreHookRun && !context.HasError && StreamObservers.Count > 0)
         {
-            context.HasError = true;
-            yield return ChatStreamEvent.ErrorEvent(context.CancelCode ?? "CANCELED", context.CancelMessage ?? "请求已取消");
+            foreach (var observer in StreamObservers)
+            {
+                await foreach (var post in observer.BeforeDoneAsync(context, cancellationToken).ConfigureAwait(false))
+                    yield return post;
+            }
         }
 
         if (!context.HasError && !cancellationToken.IsCancellationRequested)
@@ -733,75 +678,28 @@ public class ChatFlowCore(
             await ApplyResultRewritersAsync(context, cancellationToken).ConfigureAwait(false);
         }
 
-        // 4. OnAfter
-        foreach (var handler in chain.AfterHandlers)
-        {
-            if (handler.Capabilities.HasFlag(ChatHandlerCapabilities.Before) && !ranBefore.Contains(handler)) continue;
-
-            var name = handler.GetType().Name.TrimSuffix("Handler");
-            try
-            {
-                await handler.OnAfter(context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                context.HasError = true;
-                Log.Error("Handler [{0}] OnAfter failed: {1}", name, ex.Message);
-            }
-        }
         await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>非流式三段式：OnBefore → 模型 → OnAfter。</summary>
+    /// <summary>非流式轮次：准入 → 回答来源/贡献者 → 模型或直接回答 → 校验/改写 → 完成通知。</summary>
     private async Task InvokeNonStreamAsync(MessageFlowContext context, ChatFlowRequest request, CancellationToken cancellationToken)
     {
-        var chain = Chain;
-        var ranBefore = new HashSet<IChatHandler>();
-
-        if (await CheckTurnGatesAsync(context, cancellationToken).ConfigureAwait(false)) return;
+        if (await CheckTurnGatesAsync(context, cancellationToken).ConfigureAwait(false))
+        {
+            await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+            return;
+        }
 
         // 非流式和流式共用推荐缓存匹配规则；新消息可跳过模型正常调用
-        foreach (var handler in chain.BeforeHandlers)
-        {
-            var name = handler.GetType().Name.TrimSuffix("Handler");
-            try
-            {
-                await handler.OnBefore(context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                context.HasError = true;
-                context.FlowControl = ChatFlowControl.Cancel;
-                context.CancelCode ??= "HANDLER_ERROR";
-                context.CancelMessage = L.T("Handler {0} failed: {1}", name, ex.Message);
-                Log.Error("Handler [{0}] OnBefore failed: {1}", name, ex.Message);
-                break;
-            }
-
-            ranBefore.Add(handler);
-            if (context.FlowControl != ChatFlowControl.Continue) break;
-        }
-
-        AnswerSourceResult? directAnswer = null;
-        if (context.FlowControl == ChatFlowControl.Continue)
-        {
-            if (AnswerSources.Count > 0)
-                directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
-            if (directAnswer == null && context.FlowControl == ChatFlowControl.Continue)
-                await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
-        }
-
+        var directAnswer = await ResolvePreparedAnswerAsync(context, cancellationToken).ConfigureAwait(false);
         FlushSystemSegments(context);
 
-        if (directAnswer != null)
-            ApplyAnswerResult(context, directAnswer);
-        else if (context.FlowControl != ChatFlowControl.Cancel)
+        if (!context.HasError)
         {
-            await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            context.HasError = true;
+            if (directAnswer != null)
+                ApplyAnswerResult(context, directAnswer);
+            else
+                await InvokeLlmDirectAsync(context, request, cancellationToken).ConfigureAwait(false);
         }
 
         // 非流式拿到的是完整正文，可整段经过输出守卫；改写或拦截结果与流式一致
@@ -824,25 +722,24 @@ public class ChatFlowCore(
             await ApplyResultRewritersAsync(context, cancellationToken).ConfigureAwait(false);
         }
 
-        foreach (var handler in chain.AfterHandlers)
-        {
-            if (handler.Capabilities.HasFlag(ChatHandlerCapabilities.Before) && !ranBefore.Contains(handler)) continue;
-
-            var name = handler.GetType().Name.TrimSuffix("Handler");
-            try
-            {
-                await handler.OnAfter(context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                context.HasError = true;
-                Log.Error("Handler [{0}] OnAfter failed: {1}", name, ex.Message);
-            }
-        }
         await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>流式核心。直接调用模型并把增量写入上下文收集器；旧 IChatHandler 的 Interceptor 洋葱不再参与。</summary>
+    /// <summary>先尝试回答来源，未命中且未失败时执行贡献者。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <returns>直接回答或空</returns>
+    private async Task<AnswerSourceResult?> ResolvePreparedAnswerAsync(MessageFlowContext context, CancellationToken cancellationToken)
+    {
+        AnswerSourceResult? directAnswer = null;
+        if (AnswerSources.Count > 0)
+            directAnswer = await TryAnswerSourcesAsync(context, cancellationToken).ConfigureAwait(false);
+        if (directAnswer == null && !context.HasError)
+            await ApplyContributorsAsync(context, cancellationToken).ConfigureAwait(false);
+        return directAnswer;
+    }
+
+    /// <summary>流式核心。直接调用模型并把增量写入上下文收集器；短路与附加事件由窄插件位承担。</summary>
     private async IAsyncEnumerable<ChatStreamEvent> CoreStreamAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // 旧 Interceptor 兼容机制不再参与核心流；需要短路或补充事件的插件使用 IAnswerSource / ITurnStreamObserver
@@ -1312,8 +1209,6 @@ public class ChatFlowCore(
     /// <summary>按请求开关组装客户端管道。默认只加字节统计，保证零插件可运行。</summary>
     private IChatClient BuildPipeline(MessageFlowContext context, ChatFlowRequest request)
     {
-        if (PipelineFactory != null) return PipelineFactory(Client, context);
-
         // 文本工具协议适配必须最贴近协议层：入站改写要在工具循环每轮发送前生效，
         // 出站解析要在 Usage 字节统计之前完成，回补用的非流式重发也不得再次触发工具循环
         var rawClient = Client;
@@ -1342,17 +1237,12 @@ public class ChatFlowCore(
             SelectedTools = context.SelectedTools,
             EnableTools = request.EnableTools,
             EnableUsageByte = request.EnableUsageByte,
-            RequestObservers = request.EnableFilters ? [.. RequestObservers] : [],
+            RequestPolicies = [.. RequestPolicies],
+            RequestObservers = [.. RequestObservers],
         };
         if (ConfigureToolClient != null)
-            options.ConfigureToolClient = tcc => ConfigureToolClient(tcc, context);
+            options.ConfigureToolClient = ConfigureToolClient;
         options.StepLoopFactory = StepLoopFactory;
-
-        if (request.EnableFilters)
-        {
-            foreach (var filter in Filters)
-                options.Filters.Add(filter);
-        }
 
         return ChatClientPipeline.Create(rawClient, options);
     }
@@ -1380,7 +1270,7 @@ public class ChatFlowCore(
     }
 
     /// <summary>准备请求快照采集。把标记写入 Options.Items，确保 ChatRequest.Create / MergeToolOptions 全程共享同一字典，
-    /// 过滤器采集到的头尾、历史窗口与工具定义能回到上下文供持久化</summary>
+    /// 步骤请求观察者采集到的头尾、历史窗口与工具定义能回到上下文供持久化</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="inputBudget">输入预算（Token）</param>
     private static void PrepareCapture(IChatContext context, Int32 inputBudget)

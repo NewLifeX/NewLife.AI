@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -39,7 +41,7 @@ De bibliotheek bevat **31 runtimetalen** (Engels als bron met automatische terug
 - **Uniforme `IChatClient`-interface**: afgestemd op de MEAI-specificatie — één beurt, streaming, functieaanroepen en multimodaal via één API
 - **Functieaanroepen (tools)**: het attribuut `[ToolDescription]` genereert automatisch JSON Schema; `ToolChatClient` verzorgt de lus over meerdere beurten; ingebouwde tools voor zoeken / weer / vertalen / webscraping / IP-geolocatie
 - **Bidirectionele MCP-ondersteuning**: de client verbindt met externe MCP-servers (stdio / HTTP SSE); de server stelt lokale tools beschikbaar als standaard MCP-diensten
-- **Complete chatkern**: `IChatHandler`-pijplijn in drie fasen (OnBefore → Execute → OnAfter), ingebouwde handlers (vaardigheidsactivering / geheugeninjectie / persistentie / gebruiksregistratie / titelgeneratie), verwisselbare `IChatFilter`
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Evolutie van gebruikersgeheugen**: extraheert automatisch 10 categorieën gestructureerde herinneringen uit gesprekken — hoe meer u chat, hoe beter het u begrijpt
 - **Uniforme AI-gateway**: compatibel met de protocollen OpenAI / Anthropic / Gemini; automatische aanpassing van snake_case/camelCase; AppKey-multi-tenancy; exponentiële backoff-retry bij upstream 429
 - **Vaardigheidssysteem**: hergebruik van Markdown-prompts, recursieve `@`-verwijzingen, automatische activering op triggerwoorden
@@ -293,25 +295,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Een nieuwe IChatHandler toevoegen
+### Updated extension guide
 
-Injecteer eigen logica vóór (OnBefore) of na (OnAfter) het chatten — bijvoorbeeld contextinjectie, auditing of logboekregistratie:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Huidige tijd: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// Registratie in DI — MessageFlow sorteert automatisch op ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -319,14 +306,14 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | Document | Beschrijving |
 |----------|-------------|
-| [Eisenpecificatie](Doc/需求规格说明.md) | Productdoelen, functielijst, niet-functionele eisen |
+| [Eisenpecificatie](Doc/需求文档.md) | Productdoelen, functielijst, niet-functionele eisen |
 | [Architectuurontwerp](Doc/架构设计.md) | Vierlaagse architectuur, details van het modulair ontwerp |
 | [AI-orkestratieframework](Doc/AI编排框架需求.md) | Ontwerp van tools / agents / planner |
 | [API-gateway-eisen](Doc/API网关需求.md) | Details van de protocoladaptatie in de gateway |
 | [MCP-architectuur](Doc/MCP架构.md) | Ontwerp van MCP-client en -server |
 | [Vaardighedenbeheer](Doc/技能管理需求.md) | Gedetailleerd ontwerp van het vaardigheidssysteem |
 | [Zelflerend systeem](Doc/自学习系统需求.md) | Gespreksanalyse + geheugenextractie |
-| [Persistentie van chatgegevens](Doc/对话数据保存流程.md) | Gedetailleerd verloop van MessageFlow |
+| [Persistentie van chatgegevens](../Doc/新架构-核心数据流说明.md) | Gedetailleerd verloop van MessageFlow |
 | [AOT-compatibiliteit](Doc/AOT兼容性分析.md) | NativeAOT-ondersteuningsgrens, smokematrix en dekking van platformen/architecturen |
 | [Runtimelokalisatie](Doc/多语言本地化.md) | 31 runtimetalen, languagetabellen en werkwijze voor bijdragen |
 | [Functiemodulelijst](Doc/功能清单.md) | Volledige inventaris van functies |

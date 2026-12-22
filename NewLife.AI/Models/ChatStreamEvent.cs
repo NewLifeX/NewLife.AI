@@ -1,4 +1,4 @@
-﻿using NewLife.Log;
+using NewLife.Log;
 
 namespace NewLife.AI.Models;
 
@@ -8,6 +8,9 @@ public class ChatStreamEvent
     #region 属性
     /// <summary>事件类型</summary>
     public String Type { get; set; } = null!;
+
+    /// <summary>事件序号。写入轮次运行记录时从 0 递增，供断线续看从上次已应用的位置继续；未入记录的临时事件为空</summary>
+    public Int32? Seq { get; set; }
 
     /// <summary>消息编号。message_start 时设置</summary>
     public Int64 MessageId { get; set; }

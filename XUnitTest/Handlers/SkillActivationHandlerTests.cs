@@ -197,7 +197,6 @@ public class SkillActivationHandlerTests
         public UsageDetails? Usage { get; set; }
         public IDictionary<String, UsageDetails> SubFlowUsages { get; } = new Dictionary<String, UsageDetails>(StringComparer.OrdinalIgnoreCase);
         public Boolean HasError { get; set; }
-        public ChatFlowControl FlowControl { get; set; }
         public String? CancelCode { get; set; }
         public String? CancelMessage { get; set; }
         public ChatFlowSource Source { get; set; } = ChatFlowSource.Web;

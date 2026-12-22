@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using NewLife.AI.Clients;
-using NewLife.AI.Filters;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Turns;
 using NewLife.AI.Tools;
@@ -29,7 +28,7 @@ namespace NewLife.ChatAI.Services;
 /// <remarks>
 /// <para>
 /// 所有关键步骤方法均为 <c>protected virtual</c>，派生类（ChatAI 社区版 / StarChat 商用版）可按需覆盖以注入差异化逻辑。
-/// 能力扩展（工具调用、技能注入）与知识进化（记忆、自学习）通过 <see cref="IChatHandler"/> 链透明接入。
+/// 能力扩展（工具调用、技能注入）与知识进化（记忆、自学习）通过轮次窄插件位与步骤策略接入。
 /// </para>
 /// <para>
 /// 本基类提供 <b>简化版</b> 系统提示词与多模态构建，仅依赖 NewLife.Core / XCode / 实体，
@@ -42,29 +41,10 @@ namespace NewLife.ChatAI.Services;
 /// <param name="setting">对话配置</param>
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
-/// <param name="services">服务提供者，用于解析 <see cref="IChatHandler"/> 链；为 null 时使用空链路（仅用于测试场景）</param>
+/// <param name="services">服务提供者，用于解析各窄插件位与步骤策略；为 null 时使用零插件核心（仅用于测试场景）</param>
 public class MessageFlow(ModelService modelService, BackgroundGenerationService? backgroundService, IChatSetting setting, ITracer? tracer, ILog? log, IServiceProvider? services = null) : IMessageFlow
 {
     #region 字段
-    /// <summary>对话处理器调用链管理器。根据 <see cref="ChatHandlerOrderAttribute"/> 属性排序 Handler，
-    /// 对外暴露 <see cref="ChatHandlerChain.BeforeHandlers"/> / <see cref="ChatHandlerChain.AfterHandlers"/> / <see cref="ChatHandlerChain.Interceptors"/> 三个有序视图。
-    /// 为空链时核心仍会执行（仅 LLM 调用，无任何事前/事后扩展）。
-    /// 派生类可在构造函数体内覆盖，以注入专属 Handler 子集（如 GatewayMessageFlow）</summary>
-    protected ChatHandlerChain Chain = CreateInitialChain(services, setting);
-
-    /// <summary>创建默认处理器链。关闭可选插件时只保留必选插件</summary>
-    /// <param name="services">服务提供者</param>
-    /// <param name="setting">对话配置</param>
-    /// <returns>处理器链</returns>
-    private static ChatHandlerChain CreateInitialChain(IServiceProvider? services, IChatSetting setting)
-    {
-        var handlers = services?.GetServices<IChatHandler>() ?? [];
-        if (setting is ChatSetting chatSetting && !chatSetting.EnableOptionalPlugins)
-            return ChatHandlerChain.BuildMandatory(handlers, ChatFlowSource.Web);
-
-        return services?.GetService<ChatHandlerChain>() ?? new ChatHandlerChain(handlers);
-    }
-
     /// <summary>工具提供者集合（DbToolProvider / McpClientService 等），由 DI 解析。供薄通道的工具装配使用</summary>
     protected IToolProvider[] ToolProviders = services?.GetServices<IToolProvider>().ToArray() ?? [];
 
@@ -74,16 +54,16 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>工具结果外部化存储。由 DI 解析；为空时超长工具结果回退为头尾截断</summary>
     protected IToolResultStorage? ToolResultStorage = services?.GetService<IToolResultStorage>();
 
-    /// <summary>聊天过滤器链（日志、学习、Agent 触发等），由 DI 解析。供薄通道的客户端管道装配使用</summary>
-    protected IReadOnlyList<IChatFilter> ChatFilters = services?.GetServices<IChatFilter>().ToArray() ?? [];
+    /// <summary>步骤请求整形策略（早期截断、压缩、Token 兜底、工具配对修复等），由 DI 解析</summary>
+    protected IReadOnlyList<IStepRequestPolicy> RequestPolicies = services?.GetServices<IStepRequestPolicy>().ToArray() ?? [];
 
     /// <summary>输出守卫。由 DI 解析，在每个可见增量下发前依次检查</summary>
     protected IReadOnlyList<IOutputGuard> OutputGuards = services?.GetServices<IOutputGuard>().ToArray() ?? [];
 
-    /// <summary>轮次门禁。由 DI 解析，在处理器链和模型调用之前依次检查</summary>
+    /// <summary>轮次门禁。由 DI 解析，在贡献者和模型调用之前依次检查</summary>
     protected IReadOnlyList<ITurnGate> TurnGates = services?.GetServices<ITurnGate>().ToArray() ?? [];
 
-    /// <summary>轮次贡献者。由 DI 解析，在原有处理器准备完上下文后补充草稿</summary>
+    /// <summary>轮次贡献者。由 DI 解析，在合并系统片段前补充草稿</summary>
     protected IReadOnlyList<ITurnContributor> Contributors = services?.GetServices<ITurnContributor>().ToArray() ?? [];
 
     /// <summary>回答来源。由 DI 解析，在调用模型前尝试直接给出完整答案</summary>
@@ -104,7 +84,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>请求观察者。由 DI 解析，在最终请求发送模型之前观察请求事实</summary>
     protected IReadOnlyList<ITurnRequestObserver> RequestObservers = services?.GetServices<ITurnRequestObserver>().ToArray() ?? [];
 
-    /// <summary>轮次完成处理器。由 DI 解析，在旧事后处理器跑完后执行幂等副作用</summary>
+    /// <summary>轮次完成处理器。由 DI 解析，在结果落定后执行幂等副作用</summary>
     protected IReadOnlyList<ITurnCompletedHandler> CompletedHandlers = services?.GetServices<ITurnCompletedHandler>().ToArray() ?? [];
 
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
@@ -132,16 +112,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     /// <summary>创建本轮插件配置快照。入口可覆盖以选择或替换插件组合</summary>
     /// <param name="enableTools">是否启用工具循环</param>
-    /// <param name="enableFilters">是否启用客户端过滤器</param>
     /// <returns>本轮配置快照</returns>
-    protected virtual TurnProfile CreateTurnProfile(Boolean enableTools, Boolean enableFilters = true)
+    protected virtual TurnProfile CreateTurnProfile(Boolean enableTools)
     {
         var profile = new TurnProfile
         {
             Name = GetType().Name,
             Source = ProfileSource,
             EnableTools = enableTools,
-            EnableFilters = enableFilters,
             Persist = true,
         };
         var current = ProfileSource;
@@ -155,6 +133,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         AddSupported(profile.ToolObservers, ToolObservers);
         AddSupported(profile.RequestObservers, RequestObservers);
         AddSupported(profile.CompletedHandlers, CompletedHandlers);
+        AddSupported(profile.RequestPolicies, RequestPolicies);
         return profile;
 
         void AddSupported<T>(IList<T> target, IReadOnlyList<T> source) where T : class
@@ -167,17 +146,21 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
     }
 
-    /// <summary>创建消息层核心。派生类可覆盖以替换处理器、过滤器或工具装配。</summary>
+    /// <summary>按本轮请求创建插件配置快照。派生类可读取请求能力键决定是否启用工具循环</summary>
+    /// <param name="request">对话流请求</param>
+    /// <returns>本轮配置快照</returns>
+    protected virtual TurnProfile CreateTurnProfile(ChatFlowRequest request) => CreateTurnProfile(request.EnableTools);
+
+    /// <summary>创建消息层核心。派生类可覆盖以替换步骤策略或工具装配。</summary>
     /// <param name="rawClient">原始模型客户端</param>
     /// <param name="request">对话流请求</param>
     /// <returns>消息层核心</returns>
     protected virtual ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
     {
-        var profile = CreateTurnProfile(request.EnableTools, request.EnableFilters);
+        var profile = request.Profile ?? CreateTurnProfile(request.EnableTools);
         return new(
             rawClient,
-            new ChatHandlerChain(request.Handlers ?? []),
-            profile.EnableFilters ? ChatFilters : [],
+            profile.RequestPolicies,
             profile.EnableTools ? ToolProviders : [],
             setting as IToolSetting,
             log,
@@ -192,22 +175,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             completedHandlers: profile.CompletedHandlers)
         {
             Tracer = tracer,
-            ConfigureToolClient = (client, context) =>
-            {
-                ConfigureToolClient(client, context);
-                profile.ApplyTo(client);
-            },
+            ConfigureToolClient = profile.ApplyTo,
             BudgetResolver = ResolveTokenBudget,
         };
     }
 
     /// <summary>本入口的轮次来源，供 <see cref="CreateTurnProfile"/> 按入口筛选带来源范围的完成处理器</summary>
     protected virtual ChatFlowSource ProfileSource => ChatFlowSource.Web;
-
-    /// <summary>工具客户端装配后的扩展点。派生类可挂检查点、审批等钩子</summary>
-    /// <param name="client">工具客户端</param>
-    /// <param name="context">对话上下文</param>
-    protected virtual void ConfigureToolClient(ToolChatClient client, IChatContext context) { }
 
     /// <summary>执行流式核心。默认走薄通道，派生类可覆盖以过滤边界事件或追加流后处理</summary>
     /// <param name="flow">对话上下文</param>
@@ -298,15 +272,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             UserMessage = flow.UserMessage,
             AssistantMessage = flow.AssistantMessage,
             HistoryMessages = flow.HistoryMessages.Cast<IChatMessage>().ToList(),
-            Handlers = [.. ResolveChain(flow).Handlers],
-            EnableFilters = true,
             EnableTools = enableTools,
-            Profile = CreateTurnProfile(enableTools),
         };
 
         foreach (var kv in flow.Items)
             request.Items[kv.Key] = kv.Value;
 
+        var profile = CreateTurnProfile(request);
+        request.Profile = profile;
+        request.EnableTools = profile.EnableTools;
         return request;
     }
 
@@ -358,7 +332,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     }
 
     /// <summary>非流式重新生成 AI 回复。构建上下文后走薄通道的非流式核心，结果写入上下文收集器并由事后 Handler 持久化。
-    /// 拦截器洋葱（<see cref="ChatHandlerCapabilities.Interceptor"/>）仅适用于流式路径，此方法不经过拦截器洋葱</summary>
+    /// 与流式路径共用同一套轮次插件位与步骤策略</summary>
     /// <param name="messageId">消息编号（必须为 AI 回复）</param>
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -462,7 +436,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         yield return ChatStreamEvent.MessageStart(assistantMsg.Id, flow.ModelConfig.Code!, userMessage.Id);
 
-        // Step3: 执行 IChatHandler 三段式调用链（持久化由 PersistMessageHandler 等事后 Handler 完成），
+        // Step3: 执行轮次插件位与步骤循环（持久化由 PersistMessageHandler 完成处理器完成），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
         await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, null, cancellationToken).ConfigureAwait(false))
             yield return ev;
@@ -520,7 +494,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var assistantMessage = flow.AssistantMessage;
         yield return ChatStreamEvent.MessageStart(assistantMessage.Id, flow.ModelConfig.Code!, flow.UserMessage?.Id ?? 0);
 
-        // Step3: 执行 IChatHandler 三段式调用链（持久化由 PersistMessageHandler 等事后 Handler 完成），
+        // Step3: 执行轮次插件位与步骤循环（持久化由 PersistMessageHandler 完成处理器完成），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
         await foreach (var ev in RunChainAsync(flow, assistantMessage.Id, null, cancellationToken).ConfigureAwait(false))
             yield return ev;
@@ -704,7 +678,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 flow[kv.Key] = kv.Value;
         }
 
-        // Step3: 执行 IChatHandler 三段式调用链（OnBefore 正序 → 核心 LLM 调用 → OnAfter 倒序），
+        // Step3: 执行轮次插件位与步骤循环（准入 → 准备 → 模型/工具 → 校验 → 完成处理器），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
         await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, span, cancellationToken).ConfigureAwait(false))
             yield return ev;
@@ -744,6 +718,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 else if (run.Status == TurnStatus.Completed)
                     yield return new ChatStreamEvent { Type = "message_done", MessageId = existing.Id, Usage = bgTask.Usage ?? CreateUsage(existing), FinishReason = existing.FinishReason };
             }
+            yield break;
+        }
+
+        // 前台轮次已与连接解耦，同一进程内的重复请求或断线重试可直接接回同一份运行记录
+        var foregroundRun = _turnHost.GetRun(existing.Id);
+        if (foregroundRun is { Status: TurnStatus.Running } or { Status: TurnStatus.Completed })
+        {
+            await foreach (var ev in _turnHost.AttachAsync(existing.Id, 0, cancellationToken).ConfigureAwait(false))
+                yield return ev;
             yield break;
         }
 
@@ -841,11 +824,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         ? new UsageDetails { InputTokens = message.InputTokens, OutputTokens = message.OutputTokens, TotalTokens = message.TotalTokens }
         : null;
 
-    /// <summary>执行调用链并按后台/前台双分支回放事件。统一三个流式入口的 Step3 尾段（后台 Register+Subscribe、前台直跑 + message_done），消除复制粘贴</summary>
+    /// <summary>执行调用链并按后台/前台双分支回放事件。后台任务与前台轮次都独立产出到运行记录，当前连接只负责订阅与回放。</summary>
     /// <param name="flow">流程上下文</param>
     /// <param name="messageId">助手消息编号（后台任务注册与 message_done 事件使用）</param>
     /// <param name="ambientSpan">入口已让出执行权（message_start 已 yield）前的追踪埋点。async iterator 跨 yield 不保留 AsyncLocal，
-    /// 前台分支驱动调用链前需重新挂载，使 handler:OnBefore/核心 LLM 链/ai:tool:loop 正确挂到其下；无则传 null</param>
+    /// 前台生成任务启动前需重新挂载；无则传 null</param>
     /// <param name="cancellationToken">取消令牌</param>
     private async IAsyncEnumerable<ChatStreamEvent> RunChainAsync(MessageFlowContext flow, Int64 messageId, ISpan? ambientSpan, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -893,37 +876,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
         else
         {
-            // 前台路径：message_start 已让出执行权，若入口持有追踪埋点则重新挂载，
-            // 使 handler:OnBefore/核心 LLM 链/ai:tool:loop 全部正确挂到其下
-            if (ambientSpan != null) DefaultSpan.Current = ambientSpan;
-
             if (messageId > 0)
             {
+                // 前台轮次同样与当前 HTTP 连接解耦：连接只订阅运行记录，浏览器断线/刷新不会取消生成；
+                // 只有显式停止（/stop → TurnRun.TryCancel）会取消本轮令牌。
+                if (ambientSpan != null) DefaultSpan.Current = ambientSpan;
                 var run = _turnHost.GetOrCreateRun(messageId, flow.Conversation?.Id ?? 0);
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, run.CancellationToken);
-                try
-                {
-                    await foreach (var ev in ExecuteStreamAsync(flow, linked.Token).ConfigureAwait(false))
-                    {
-                        run.Append(ev);
-                        yield return ev;
-                    }
-
-                    if (flow.HasError)
-                        run.TryFail(flow.CancelMessage ?? "STREAM_ERROR", flow.CancelCode ?? "STREAM_ERROR");
-                    else if (linked.IsCancellationRequested)
-                        run.TryCancel();
-                    else
-                        run.TryComplete(flow.Usage);
-                }
-                finally
-                {
-                    _turnHost.Remove(messageId);
-                }
-
-                // 被用户或调用方取消时不再补发完成事件
-                if (!flow.HasError && !linked.IsCancellationRequested && run.Status == TurnStatus.Completed)
-                    yield return new ChatStreamEvent { Type = "message_done", MessageId = messageId, Usage = flow.Usage };
+                _ = ProduceForegroundAsync(flow, run);
+                await foreach (var ev in run.ReadEventsAsync(0, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
             }
             else
             {
@@ -934,6 +895,76 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 if (!flow.HasError && !cancellationToken.IsCancellationRequested)
                     yield return new ChatStreamEvent { Type = "message_done", MessageId = messageId, Usage = flow.Usage };
             }
+        }
+    }
+
+    /// <summary>前台轮次生产任务。把事件写入运行记录并在提交后写入唯一成功终态；失败与取消走统一终态。</summary>
+    /// <param name="flow">流程上下文</param>
+    /// <param name="run">本轮运行记录</param>
+    private async Task ProduceForegroundAsync(MessageFlowContext flow, TurnRun run)
+    {
+        var token = run.CancellationToken;
+        try
+        {
+            await foreach (var ev in ExecuteStreamAsync(flow, token).ConfigureAwait(false))
+            {
+                // 边界事件由 RunChainAsync 统一追加在完成处理器之后；这里过滤执行流可能自带的 message_done
+                if (ev.Type == "message_done") continue;
+                run.Append(ev);
+            }
+
+            if (flow.HasError)
+            {
+                run.TryFail(flow.CancelMessage ?? "STREAM_ERROR", flow.CancelCode ?? "STREAM_ERROR");
+            }
+            else if (token.IsCancellationRequested)
+            {
+                run.TryCancel();
+            }
+            else
+            {
+                // 成功终态在最终保存与完成处理器之后写入，且是事件记录最后一个事件
+                run.Append(new ChatStreamEvent
+                {
+                    Type = "message_done",
+                    MessageId = flow.AssistantMessage?.Id ?? run.MessageId,
+                    Usage = flow.Usage,
+                    FinishReason = flow.FinishReason,
+                });
+                run.TryComplete(flow.Usage);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            run.TryCancel();
+        }
+        catch (Exception ex)
+        {
+            flow.HasError = true;
+            flow.CancelCode ??= "STREAM_ERROR";
+            flow.CancelMessage ??= ex.Message;
+            ChatStreamEvent errorEvent;
+            try
+            {
+                errorEvent = await BuildErrorEventAsync(flow, "STREAM_ERROR", ex.Message, ex, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch
+            {
+                errorEvent = ChatStreamEvent.ErrorEvent("STREAM_ERROR", ex.Message, ex);
+            }
+            run.Append(errorEvent);
+            run.TryFail(ex.Message, "STREAM_ERROR");
+            log?.Error("Foreground generation failed, message {0}: {1}", run.MessageId, ex.Message);
+        }
+        finally
+        {
+            // 完成后保留 5 分钟供跨请求回放；新轮次覆盖同一消息编号时只清理自己这一份记录
+            var host = _turnHost;
+            var messageId = run.MessageId;
+            _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ =>
+            {
+                if (ReferenceEquals(host.GetRun(messageId), run)) host.Remove(messageId);
+            });
         }
     }
 
@@ -1470,12 +1501,6 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         public List<ToolCallDto> Calls = [];
     }
 
-    /// <summary>按请求解析对话处理器链。默认返回实例固定链 <see cref="Chain"/>；
-    /// 派生类可覆写以实现按请求（来源/密钥/项目）动态切换（如网关/渠道领域模式）</summary>
-    /// <param name="context">对话上下文</param>
-    /// <returns>本次请求实际使用的处理器链</returns>
-    protected virtual ChatHandlerChain ResolveChain(IChatContext context) => Chain;
-
     /// <summary>构建错误事件。Web/渠道来源把服务商原始报错转换为用户可读的原因与建议，网关来源保持原始错误透传</summary>
     /// <remarks>
     /// 转换成功后把事件写入 <see cref="MessageFlowContext.DeferredError"/>，供持久化阶段把错误块追加到消息正文；
@@ -1549,7 +1574,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <para>DeepSeek/OpenAI 等自动前缀缓存按 token 前缀匹配：动态内容若拼进首条 system，任意变化都会让后面的
     /// 整段历史无法命中。Anthropic 会把 system 消息提升到请求顶层，尾部 system 会被合并回开头；
     /// 此时尾部改为追加到当前 user 消息末尾，并把缓存断点留在这段动态内容之前（见 <see cref="ApplyCacheControl"/>）。</para>
-    /// <para>在所有 OnBefore 处理器执行完成后、核心 LLM 调用之前调用。</para>
+    /// <para>在所有贡献者写回完成后、核心 LLM 调用之前调用。</para>
     /// </remarks>
     /// <param name="context">对话上下文</param>
     protected virtual void FlushSystemSegments(IChatContext context)
@@ -1700,54 +1725,6 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         if (msg.Contents is { Count: > 0 })
             msg.Contents.Add(new TextContent(text));
-    }
-
-    /// <summary>在 rawClient 上组装过滤器链 + 工具层，构建完整管道客户端，并将实际注入的工具名写入 context.AvailableToolNames</summary>
-    /// <param name="rawClient">原始模型客户端（生命周期由调用方管理）</param>
-    /// <param name="context">对话上下文</param>
-    /// <returns>管道客户端（调用方负责 Dispose）</returns>
-    protected virtual IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
-    {
-        // 文本工具协议适配必须最贴近协议层：入站改写要在工具循环每轮发送前生效，
-        // 出站解析要在 Usage 字节统计之前完成，回补用的非流式重发也不得再次触发工具循环
-        if (context.ModelConfig is ModelConfig model && TextToolProtocol.IsEnabled(model))
-            rawClient = new TextToolProtocolChatClient(rawClient) { LeaveOpen = true };
-
-        var providers = ToolProviders;
-        var useTools = providers.Length > 0 && setting.EnableFunctionCalling;
-
-        var options = new ChatClientPipelineOptions
-        {
-            ToolProviders = providers,
-            ToolSetting = useTools ? setting as IToolSetting : null,
-            SelectedTools = context.SelectedTools,
-            ToolApprovalProvider = ToolApprovalProvider,
-            ToolResultStorage = ToolResultStorage,
-            EnableTools = useTools,
-            ConfigureToolClient = tcc => ConfigureToolClient(tcc, context),
-        };
-        foreach (var filter in ChatFilters)
-            options.Filters.Add(filter);
-
-        var client = ChatClientPipeline.Create(rawClient, options);
-
-        if (useTools)
-        {
-            // 记录本轮实际注入的工具（与 AI 收到的工具集一致），并估算 schema Token。
-            // 工具在 ToolChatClient 内部合并注入，context.Options.Tools 通常为空，发送前预算整形必须单独计入这部分，
-            // 否则会把“窗口−输出上限”的输入预算误判为足够，实际请求却被上下文守卫中断
-            var sendTools = new List<ChatTool>();
-            foreach (var p in providers)
-                foreach (var t in p.GetTools(context.SelectedTools))
-                    if (t.Function?.Name != null)
-                    {
-                        context.AvailableToolNames.Add(t.Function.Name);
-                        sendTools.Add(t);
-                    }
-            if (sendTools.Count > 0) context.Items[ChatContextKeys.SendToolsTokens] = TokenEstimator.EstimateTokens(sendTools);
-        }
-
-        return client;
     }
 
     /// <summary>解析本次请求的输入预算与输出上限</summary>

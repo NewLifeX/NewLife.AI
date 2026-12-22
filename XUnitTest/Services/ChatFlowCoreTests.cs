@@ -6,19 +6,18 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Clients;
-using NewLife.AI.Filters;
 using NewLife.AI.Handlers;
-using NewLife.ChatAI.Entity;
 using NewLife.AI.Models;
 using NewLife.AI.Services;
 using NewLife.AI.Tools;
 using NewLife.AI.Turns;
+using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Services;
 using Xunit;
 
 namespace XUnitTest.Services;
 
-/// <summary>对话流核心 <see cref="ChatFlowCore"/> 测试。验证 Chat / Stream 两条通道与零插件能力。</summary>
+/// <summary>对话流核心 <see cref="ChatFlowCore"/> 测试。验证 Chat / Stream 两条通道、窄插件位与零插件能力。</summary>
 [DisplayName("ChatFlowCore 两条通道与零插件测试")]
 public class ChatFlowCoreTests
 {
@@ -87,114 +86,113 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
-    [DisplayName("Handler_取消后跳过模型调用")]
-    public async Task ChatAsync_CancelHandler_SkipsModel()
+    [DisplayName("轮次贡献者_可通过上下文交换数据并注入系统片段")]
+    public async Task Contributors_ShareItemsThroughContext()
     {
         var client = new FakeChatClient();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([new CancelHandler()]));
-
-        var result = await core.ChatAsync(CreateRequest());
-
-        Assert.True(result.HasError);
-        Assert.Equal("blocked", result.ErrorCode);
-        Assert.Equal(0, client.ChatCalls);
-    }
-
-    [Fact]
-    [DisplayName("Handler_通过上下文交换数据并注入 system 片段")]
-    public async Task Handlers_ExchangeDataThroughContext()
-    {
-        var client = new FakeChatClient();
-        var writer = new WriteContextHandler();
-        var reader = new ReadContextHandler();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([writer, reader]));
+        String? seen = null;
+        var completed = new DelegateTurnCompletedHandler(c => seen = c.Context?["token"] as String);
+        var contributor = new DelegateTurnContributor(draft =>
+        {
+            draft.Context!["token"] = "ok";
+            draft.SystemSegments.Add("CTX");
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor], completedHandlers: [completed]);
 
         var result = await core.ChatAsync(CreateRequest());
 
         Assert.False(result.HasError);
-        Assert.Equal("ok", reader.Seen);
+        Assert.Equal("ok", seen);
         Assert.Contains(client.LastRequest!.Messages, m => m.Role == "system" && (m.Content as String)?.Contains("CTX") == true);
     }
 
     [Fact]
-    [DisplayName("Handler_可读取 MessageFlowContext 的历史消息")]
-    public async Task Handler_CanReadMessageFlowContextHistory()
+    [DisplayName("轮次贡献者_可读取 MessageFlowContext 的历史消息")]
+    public async Task Contributor_CanReadMessageFlowContextHistory()
     {
         var client = new FakeChatClient();
-        var handler = new HistoryAwareHandler();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]));
+        var historyCount = -1;
+        var contributor = new DelegateTurnContributor(draft =>
+        {
+            if (draft.Context is MessageFlowContext flow) historyCount = flow.HistoryMessages.Count;
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor]);
 
         var request = CreateRequest();
         request.HistoryMessages.Add(new DbChatMessage { Role = "assistant", Content = "previous" });
 
         await core.ChatAsync(request);
 
-        Assert.Equal(1, handler.HistoryCount);
+        Assert.Equal(1, historyCount);
     }
 
     [Fact]
-    [DisplayName("Filter_仅在请求显式启用时执行")]
-    public async Task Filters_OnlyRunWhenEnabled()
+    [DisplayName("轮次贡献者_可读取流程类型与技能编号")]
+    public async Task Contributor_CanReadFlowKindAndSkillId()
     {
-        var client = new FakeChatClient();
-        var filter = new CountingFilter();
-        var core = new ChatFlowCore(client, filters: [filter]);
+        FlowKind kind = default;
+        var skillId = -1;
+        var contributor = new DelegateTurnContributor(draft =>
+        {
+            kind = draft.Context!.Kind;
+            skillId = draft.Context.SkillId;
+        });
+        var core = new ChatFlowCore(new FakeChatClient(), contributors: [contributor]);
 
-        var disabled = CreateRequest();
-        disabled.EnableFilters = false;
-        await core.ChatAsync(disabled);
-        Assert.Equal(0, filter.Calls);
+        var request = CreateRequest();
+        request.Kind = FlowKind.Regenerate;
+        request.SkillId = 42;
 
-        var enabled = CreateRequest();
-        enabled.EnableFilters = true;
-        await core.ChatAsync(enabled);
-        Assert.Equal(1, filter.Calls);
+        await core.ChatAsync(request);
+
+        Assert.Equal(FlowKind.Regenerate, kind);
+        Assert.Equal(42, skillId);
     }
 
     [Fact]
-    [DisplayName("请求观察者_在过滤器处理后与模型调用前观察最终请求")]
-    public async Task RequestObserver_RunsAfterFiltersBeforeModel()
+    [DisplayName("轮次贡献者_适配器未提供助手消息时上下文保持为空")]
+    public async Task Contributor_SeesNoAssistantMessageWhenAbsent()
+    {
+        IChatMessage? assistant = null!;
+        var contributor = new DelegateTurnContributor(draft => assistant = draft.Context!.AssistantMessage);
+        var core = new ChatFlowCore(new FakeChatClient(), contributors: [contributor]);
+
+        await core.ChatAsync(CreateRequest());
+
+        Assert.Null(assistant);
+    }
+
+    [Fact]
+    [DisplayName("请求观察者_在步骤请求策略之后与模型调用之前观察最终请求")]
+    public async Task RequestObserver_RunsAfterRequestPolicyBeforeModel()
     {
         var client = new FakeChatClient();
         var order = new List<String>();
-        var filter = new DelegateFilter(ctx =>
+        var policy = new DelegateStepPolicy(ctx =>
         {
-            ctx.Request!.Messages.Add(new NewLife.AI.Models.ChatMessage { Role = "user", Content = "FILTERED" });
-            order.Add("filter");
+            ctx.Messages.Add(new AiChatMessage { Role = "user", Content = "SHAPED" });
+            order.Add("policy");
         });
         var observer = new RecordingRequestObserver((request, items) =>
         {
             order.Add("observe");
-            Assert.Contains(request.Messages, m => (m.Content as String) == "FILTERED");
+            Assert.Contains(request.Messages, m => (m.Content as String) == "SHAPED");
             items["observed"] = true;
         });
-        var core = new ChatFlowCore(client, filters: [filter], requestObservers: [observer]);
+        var core = new ChatFlowCore(client, requestPolicies: [policy], requestObservers: [observer]);
 
         var request = CreateRequest();
-        request.EnableFilters = true;
         var result = await core.ChatAsync(request);
 
         Assert.False(result.HasError);
-        Assert.Equal(["filter", "observe"], order);
+        Assert.Equal(["policy", "observe"], order);
+        Assert.Equal(1, policy.Calls);
         Assert.Equal(1, observer.Calls);
         Assert.Equal(true, observer.LastItems!["observed"]);
-    }
-
-    [Fact]
-    [DisplayName("旧拦截器_不再包裹核心流_模型正常返回")]
-    public async Task LegacyInterceptor_IsNotInvokedByCore()
-    {
-        var client = new FakeChatClient();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([new LegacyInterceptor()]));
-
-        var events = new List<ChatStreamEvent>();
-        await foreach (var ev in core.StreamAsync(CreateRequest()))
-            events.Add(ev);
-
-        Assert.Equal(1, client.StreamCalls);
-        Assert.DoesNotContain(events, e => e.Type == "error");
-        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
-        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.Same(observer.LastRequest, client.LastRequest);
+        Assert.Single(request.Messages);
+        Assert.DoesNotContain(request.Messages, m => (m.Content as String) == "SHAPED");
+        Assert.Contains(client.LastRequest!.Messages, m => (m.Content as String) == "SHAPED");
     }
 
     [Fact]
@@ -214,26 +212,6 @@ public class ChatFlowCoreTests
 
         Assert.Contains(events, e => e.Type == "server_tool_calls" && !String.IsNullOrEmpty(e.ServerToolCalls));
         Assert.Contains(events, e => e.Type == "web_citation" && !String.IsNullOrEmpty(e.WebCitations));
-    }
-
-    [Fact]
-    [DisplayName("核心_管道工厂优先于默认装配")]
-    public async Task ChatAsync_PipelineFactory_OverridesDefaultPipeline()
-    {
-        var called = false;
-        var core = new ChatFlowCore(new FakeChatClient())
-        {
-            PipelineFactory = (client, context) =>
-            {
-                called = true;
-                return client;
-            },
-        };
-
-        var result = await core.ChatAsync(CreateRequest());
-
-        Assert.True(called);
-        Assert.Equal("你好", result.Content);
     }
 
     [Fact]
@@ -257,15 +235,15 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
-    [DisplayName("Stream 通道_After处理器只看到一份累积内容")]
-    public async Task StreamAsync_AfterHandlerSeesContentOnce()
+    [DisplayName("Stream 通道_完成处理器只看到一份累积内容")]
+    public async Task StreamAsync_TurnCompletedHandlerSeesContentOnce()
     {
-        var handler = new CaptureContentHandler();
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new FakeChatClient(), completedHandlers: [completed]);
 
         await foreach (var _ in core.StreamAsync(CreateRequest())) { }
 
-        Assert.Equal("你好", handler.Content);
+        Assert.Equal("你好", completed.Last!.Content);
     }
 
     [Fact]
@@ -301,46 +279,6 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
-    [DisplayName("核心_请求流程类型写入上下文")]
-    public async Task ChatAsync_Kind_WritesContext()
-    {
-        var handler = new CaptureKindHandler();
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
-        var request = CreateRequest();
-        request.Kind = FlowKind.Regenerate;
-
-        await core.ChatAsync(request);
-
-        Assert.Equal(FlowKind.Regenerate, handler.Kind);
-    }
-
-    [Fact]
-    [DisplayName("核心_请求技能编号写入上下文")]
-    public async Task ChatAsync_SkillId_WritesContext()
-    {
-        var handler = new CaptureSkillHandler();
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
-        var request = CreateRequest();
-        request.SkillId = 42;
-
-        await core.ChatAsync(request);
-
-        Assert.Equal(42, handler.SkillId);
-    }
-
-    [Fact]
-    [DisplayName("核心_适配器未提供助手消息时_上下文保持为空")]
-    public async Task ChatAsync_NoAssistantMessage_LeavesNull()
-    {
-        var handler = new CaptureAssistantHandler();
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
-
-        await core.ChatAsync(CreateRequest());
-
-        Assert.Null(handler.AssistantMessage);
-    }
-
-    [Fact]
     [DisplayName("Chat 通道_服务端工具调用与引用写入上下文")]
     public async Task ChatAsync_ServerToolsAndCitations_WriteContext()
     {
@@ -349,15 +287,18 @@ public class ChatFlowCoreTests
             Annotations = [new { url = "https://example.com", title = "示例" }],
             ServerToolCalls = new { type = "web_search", signature = "sig" },
         };
-        var handler = new CaptureContextHandler();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]));
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(client, completedHandlers: [completed]);
 
         var result = await core.ChatAsync(CreateRequest());
 
-        Assert.False(String.IsNullOrEmpty(handler.ServerToolCalls));
-        Assert.False(String.IsNullOrEmpty(handler.WebCitations));
-        Assert.Equal(handler.ServerToolCalls, result.ServerToolCalls);
-        Assert.Equal(handler.WebCitations, result.WebCitations);
+        var context = completed.Last!.Context!;
+        var serverToolCalls = context["ServerToolCalls"] as String;
+        var webCitations = context["WebCitations"] as String;
+        Assert.False(String.IsNullOrEmpty(serverToolCalls));
+        Assert.False(String.IsNullOrEmpty(webCitations));
+        Assert.Equal(serverToolCalls, result.ServerToolCalls);
+        Assert.Equal(webCitations, result.WebCitations);
     }
 
     [Fact]
@@ -365,16 +306,16 @@ public class ChatFlowCoreTests
     public async Task StreamAsync_OutputGuard_RewritesBeforeYieldAndCollect()
     {
         var client = new FakeChatClient();
-        var handler = new CaptureContentHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var guard = new DelegateOutputGuard(chunk => OutputGuardResult.Rewrite((chunk.Content ?? String.Empty).Replace("你", "A").Replace("好", "B")));
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard]);
+        var core = new ChatFlowCore(client, outputGuards: [guard], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
             events.Add(ev);
 
         Assert.Equal("AB", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
-        Assert.Equal("AB", handler.Content);
+        Assert.Equal("AB", completed.Last!.Content);
         Assert.Equal(2, guard.Calls);
         Assert.All(guard.Seen, c => Assert.Equal("content_delta", c.Type));
     }
@@ -384,16 +325,17 @@ public class ChatFlowCoreTests
     public async Task StreamAsync_OutputGuard_BlockStopsAndReportsError()
     {
         var client = new FakeChatClient();
-        var handler = new CaptureContentHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var guard = new DelegateOutputGuard(chunk => chunk.Content == "好" ? OutputGuardResult.Block() : OutputGuardResult.Allow());
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard]);
+        var core = new ChatFlowCore(client, outputGuards: [guard], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
             events.Add(ev);
 
         Assert.Equal("你", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
-        Assert.Equal("你", handler.Content);
+        Assert.Equal("你", completed.Last!.Content);
+        Assert.Equal(TurnStatus.Failed, completed.Last.Status);
         Assert.DoesNotContain(events, e => e.Type == "message_done");
         var error = Assert.Single(events, e => e.Type == "error");
         Assert.Equal("OUTPUT_BLOCKED", error.Code);
@@ -405,7 +347,8 @@ public class ChatFlowCoreTests
     {
         var client = new FakeChatClient();
         var gate = new DelegateTurnGate(_ => TurnGateResult.Reject("MAINTENANCE", "系统维护中"));
-        var core = new ChatFlowCore(client, turnGates: [gate]);
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(client, turnGates: [gate], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest("你好")))
@@ -421,6 +364,9 @@ public class ChatFlowCoreTests
         Assert.Equal("你好", gate.Seen[0].Input);
         Assert.Equal(1, gate.Seen[0].UserId);
         Assert.Equal(1, gate.Seen[0].ConversationId);
+        Assert.Equal(1, completed.Calls);
+        Assert.Equal(TurnStatus.Failed, completed.Last!.Status);
+        Assert.Equal("MAINTENANCE", completed.Last.ErrorCode);
     }
 
     [Fact]
@@ -515,9 +461,9 @@ public class ChatFlowCoreTests
     public async Task StreamAsync_AnswerSource_ReturnsCachedAnswerWithoutModel()
     {
         var client = new FakeChatClient();
-        var handler = new CaptureContentHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var source = new DelegateAnswerSource(_ => AnswerSourceResult.FromText("缓存答案"));
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), answerSources: [source]);
+        var core = new ChatFlowCore(client, answerSources: [source], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest("hello")))
@@ -525,7 +471,7 @@ public class ChatFlowCoreTests
 
         Assert.Equal(0, client.StreamCalls);
         Assert.Equal("缓存答案", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
-        Assert.Equal("缓存答案", handler.Content);
+        Assert.Equal("缓存答案", completed.Last!.Content);
         Assert.Contains(events, e => e.Type == "message_done");
         Assert.Single(source.Seen);
         Assert.Equal("hello", source.Seen[0].Input);
@@ -554,10 +500,10 @@ public class ChatFlowCoreTests
     public async Task StreamAsync_AnswerSource_OutputGuardRewrites()
     {
         var client = new FakeChatClient();
-        var handler = new CaptureContentHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var guard = new DelegateOutputGuard(_ => OutputGuardResult.Rewrite("安全答案"));
         var source = new DelegateAnswerSource(_ => AnswerSourceResult.FromText("敏感答案"));
-        var core = new ChatFlowCore(client, new ChatHandlerChain([handler]), outputGuards: [guard], answerSources: [source]);
+        var core = new ChatFlowCore(client, outputGuards: [guard], answerSources: [source], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
@@ -565,7 +511,7 @@ public class ChatFlowCoreTests
 
         Assert.Equal(0, client.StreamCalls);
         Assert.Equal("安全答案", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
-        Assert.Equal("安全答案", handler.Content);
+        Assert.Equal("安全答案", completed.Last!.Content);
     }
 
     [Fact]
@@ -683,9 +629,9 @@ public class ChatFlowCoreTests
     [DisplayName("轮次校验器_异常只追加告警且不影响正常完成")]
     public async Task StreamAsync_TurnValidator_ExceptionDoesNotFailTurn()
     {
-        var handler = new CaptureOutcomeHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var validator = new DelegateTurnValidator(_ => throw new InvalidOperationException("bad check"));
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]), validators: [validator]);
+        var core = new ChatFlowCore(new FakeChatClient(), validators: [validator], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
@@ -693,8 +639,8 @@ public class ChatFlowCoreTests
 
         Assert.Contains(events, e => e.Type == "message_done");
         Assert.DoesNotContain(events, e => e.Type == "error");
-        Assert.NotNull(handler.Outcome);
-        Assert.Contains(handler.Outcome!.Warnings, w => w.Contains("Validator") && w.Contains("bad check"));
+        Assert.NotNull(completed.Last!.Outcome);
+        Assert.Contains(completed.Last.Outcome!.Warnings, w => w.Contains("Validator") && w.Contains("bad check"));
     }
 
     [Fact]
@@ -714,11 +660,11 @@ public class ChatFlowCoreTests
 
     [Fact]
     [DisplayName("轮次结果改写器_流式改写持久化正文且不撤回已发增量")]
-    public async Task StreamAsync_TurnResultRewriter_RewritesOutcomeBeforeAfterHandlers()
+    public async Task StreamAsync_TurnResultRewriter_RewritesOutcomeBeforeCompletedHandlers()
     {
-        var handler = new CaptureOutcomeHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var rewriter = new DelegateTurnResultRewriter(outcome => outcome.Content = "已安全改写");
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]), resultRewriters: [rewriter]);
+        var core = new ChatFlowCore(new FakeChatClient(), resultRewriters: [rewriter], completedHandlers: [completed]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
@@ -727,21 +673,23 @@ public class ChatFlowCoreTests
         Assert.Contains(events, e => e.Type == "message_done");
         Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
         Assert.Equal(1, rewriter.Calls);
-        Assert.Equal("已安全改写", handler.Outcome!.Content);
-        Assert.Equal("已安全改写", handler.ContentBuilderText);
+        Assert.Equal("已安全改写", completed.Last!.Content);
+        Assert.Equal("已安全改写", completed.Last.Outcome!.Content);
+        var flow = Assert.IsType<MessageFlowContext>(completed.Last.Context);
+        Assert.Equal("已安全改写", flow.ContentBuilder.ToString());
     }
 
     [Fact]
-    [DisplayName("轮次完成处理器_在事后处理器之后收到最终结果与用量")]
+    [DisplayName("轮次完成处理器_收到最终结果与用量")]
     public async Task ChatAsync_TurnCompletedHandler_ReceivesCompleted()
     {
-        var capture = new CaptureOutcomeHandler();
         var completed = new DelegateTurnCompletedHandler(_ => { });
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([capture]), completedHandlers: [completed]);
+        var core = new ChatFlowCore(new FakeChatClient(), completedHandlers: [completed]);
 
         var result = await core.ChatAsync(CreateRequest());
 
         Assert.False(result.HasError);
+        Assert.Equal("你好", result.Content);
         Assert.Equal(1, completed.Calls);
         var info = completed.Last!;
         Assert.Equal(TurnStatus.Completed, info.Status);
@@ -780,19 +728,21 @@ public class ChatFlowCoreTests
     [DisplayName("TurnProfile_从请求写入上下文并可打印核对")]
     public async Task StreamAsync_TurnProfile_CopiedToContext()
     {
-        var handler = new CaptureProfileHandler();
+        var completed = new DelegateTurnCompletedHandler(_ => { });
         var profile = new TurnProfile { Name = "web-test", EnableTools = true, Persist = true };
-        var core = new ChatFlowCore(new FakeChatClient(), new ChatHandlerChain([handler]));
+        var core = new ChatFlowCore(new FakeChatClient(), completedHandlers: [completed]);
         var request = CreateRequest();
         request.Profile = profile;
 
         await foreach (var ev in core.StreamAsync(request)) { }
 
-        Assert.Same(profile, handler.Profile);
+        var flow = Assert.IsType<MessageFlowContext>(completed.Last!.Context);
+        Assert.Same(profile, flow.Profile);
         var text = profile.ToString();
         Assert.Contains("web-test", text);
         Assert.Contains("tools=True", text);
         Assert.Contains("guards=0", text);
+        Assert.Contains("policies=0", text);
     }
 
     [Fact]
@@ -967,42 +917,6 @@ public class ChatFlowCoreTests
         }
     }
 
-    private sealed class CaptureOutcomeHandler : IChatHandler
-    {
-        public TurnOutcome? Outcome { get; private set; }
-        public String? ContentBuilderText { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
-        {
-            Outcome = context[TurnOutcome.ContextKey] as TurnOutcome;
-            ContentBuilderText = context.ContentBuilder.ToString();
-            return Task.CompletedTask;
-        }
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureProfileHandler : IChatHandler
-    {
-        public TurnProfile? Profile { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
-        {
-            Profile = (context as MessageFlowContext)?.Profile;
-            return Task.CompletedTask;
-        }
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
     private sealed class DelegateTurnCompletedHandler(Action<TurnCompleted> handle) : ITurnCompletedHandler
     {
         public Int32 Calls { get; private set; }
@@ -1014,6 +928,33 @@ public class ChatFlowCoreTests
             Last = completed;
             handle(completed);
             return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class DelegateStepPolicy(Action<StepRequestContext> apply) : IStepRequestPolicy
+    {
+        public Int32 Calls { get; private set; }
+
+        public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            apply(context);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingRequestObserver(Action<IChatRequest, IDictionary<String, Object?>> observe) : ITurnRequestObserver
+    {
+        public Int32 Calls { get; private set; }
+        public IChatRequest? LastRequest { get; private set; }
+        public IDictionary<String, Object?>? LastItems { get; private set; }
+
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items)
+        {
+            Calls++;
+            LastRequest = request;
+            LastItems = items;
+            observe(request, items);
         }
     }
 
@@ -1144,212 +1085,6 @@ public class ChatFlowCoreTests
         }
 
         public void Dispose() { }
-    }
-
-    private sealed class WriteContextHandler : IChatHandler
-    {
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            context["token"] = "ok";
-            context.SystemSegments.Add("CTX");
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class ReadContextHandler : IChatHandler
-    {
-        public String? Seen { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
-        {
-            Seen = context["token"] as String;
-            return Task.CompletedTask;
-        }
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CancelHandler : IChatHandler
-    {
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            context.HasError = true;
-            context.FlowControl = ChatFlowControl.Cancel;
-            context.CancelCode = "blocked";
-            context.CancelMessage = "blocked by test";
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureKindHandler : IChatHandler
-    {
-        public FlowKind Kind { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            Kind = context.Kind;
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureSkillHandler : IChatHandler
-    {
-        public Int32 SkillId { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            SkillId = context.SkillId;
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureContentHandler : IChatHandler
-    {
-        public String? Content { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
-        {
-            Content = context.ContentBuilder.ToString();
-            return Task.CompletedTask;
-        }
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureAssistantHandler : IChatHandler
-    {
-        public IChatMessage? AssistantMessage { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            AssistantMessage = context.AssistantMessage;
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CaptureContextHandler : IChatHandler
-    {
-        public String? ServerToolCalls { get; private set; }
-        public String? WebCitations { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.After;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken)
-        {
-            ServerToolCalls = context["ServerToolCalls"] as String;
-            WebCitations = context["WebCitations"] as String;
-            return Task.CompletedTask;
-        }
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class HistoryAwareHandler : IChatHandler
-    {
-        public Int32 HistoryCount { get; private set; }
-
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-        {
-            if (context is MessageFlowContext flow) HistoryCount = flow.HistoryMessages.Count;
-            return Task.CompletedTask;
-        }
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken) => next(cancellationToken);
-    }
-
-    private sealed class CountingFilter : IChatFilter
-    {
-        public Int32 Calls { get; private set; }
-
-        public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
-        {
-            Calls++;
-            return next(context, cancellationToken);
-        }
-
-        public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    }
-
-    private sealed class DelegateFilter(Action<ChatFilterContext> onChat) : IChatFilter
-    {
-        public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
-        {
-            onChat(context);
-            return next(context, cancellationToken);
-        }
-
-        public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    }
-
-    private sealed class RecordingRequestObserver(Action<IChatRequest, IDictionary<String, Object?>> observe) : ITurnRequestObserver
-    {
-        public Int32 Calls { get; private set; }
-        public IChatRequest? LastRequest { get; private set; }
-        public IDictionary<String, Object?>? LastItems { get; private set; }
-
-        public void Observe(IChatRequest request, IDictionary<String, Object?> items)
-        {
-            Calls++;
-            LastRequest = request;
-            LastItems = items;
-            observe(request, items);
-        }
-    }
-
-    private sealed class LegacyInterceptor : IChatHandler
-    {
-        public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Interceptor;
-
-        public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken)
-            => throw new InvalidOperationException("legacy interceptor should not be called");
     }
 
     #endregion

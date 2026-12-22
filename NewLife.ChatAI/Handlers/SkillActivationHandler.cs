@@ -14,9 +14,6 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="skillService">技能服务（可为 null）</param>
 public class SkillActivationHandler(SkillService? skillService) : ITurnContributor, ITurnCompletedHandler
 {
-    ///// <inheritdoc/>
-    //public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
-
     /// <summary>派生类访问 <see cref="SkillService"/> 实例</summary>
     protected SkillService? SkillServiceInstance => skillService;
 

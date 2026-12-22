@@ -985,6 +985,7 @@ public class OpenAIResponsesStreamEncoder
     private String? _finishReason;
     private Int32 _sequence;
     private Boolean _completed;
+    private Boolean _failed;
 
     /// <summary>用响应编号、模型与原始请求初始化编码器</summary>
     /// <param name="id">响应编号</param>
@@ -1013,6 +1014,9 @@ public class OpenAIResponsesStreamEncoder
     public IList<String> OnEvent(ChatStreamEvent ev)
     {
         var events = new List<String>();
+        // 成功完成或失败后都是终态，晚到事件不再输出，避免 terminal 事件之后再有帧。
+        if (_completed || _failed) return events;
+
         if (ev.Usage != null) _usage = ev.Usage;
 
         switch (ev.Type)
@@ -1102,6 +1106,8 @@ public class OpenAIResponsesStreamEncoder
                 Complete(events);
                 break;
             case "error":
+                // 错误事件即失败终态：只发一次 error，Complete 不再补 response.completed/incomplete。
+                _failed = true;
                 events.Add(Event("error", new
                 {
                     type = "error",
@@ -1126,7 +1132,7 @@ public class OpenAIResponsesStreamEncoder
 
     private void Complete(List<String> events)
     {
-        if (_completed) return;
+        if (_completed || _failed) return;
         _completed = true;
 
         CloseText(events);

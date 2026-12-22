@@ -1,4 +1,4 @@
-﻿using NewLife.AI.Clients.Anthropic;
+using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Clients.DashScope;
 using NewLife.AI.Clients.Gemini;
 using NewLife.AI.Clients.Ollama;
@@ -93,7 +93,7 @@ public sealed class ChatClientBuilder
         if (_innermost == null)
             throw new InvalidOperationException(L.T("Call a Use*() method (for example UseOpenAI or UseDashScope) to set the inner client before Build()"));
 
-        // 从最内层提取 Log/Tracer，向外传播给各中间件（如 ToolChatClient / FilteredChatClient）
+        // 从最内层提取 Log/Tracer，向外传播给各中间件（如 ToolStepLoop）
         var log = (_innermost as ILogFeature)?.Log;
         var tracer = (_innermost as ITracerFeature)?.Tracer;
 
@@ -129,13 +129,6 @@ public static class ChatClientBuilderExtensions
         }
         return null;
     }
-
-    /// <summary>添加过滤器链中间件。按注册顺序在 CompleteAsync 前后执行 IChatFilter 列表</summary>
-    /// <param name="builder">构建器</param>
-    /// <param name="filters">过滤器列表（顺序执行）</param>
-    /// <returns>构建器（支持链式调用）</returns>
-    public static ChatClientBuilder UseFilters(this ChatClientBuilder builder, params IChatFilter[] filters)
-        => builder.Use(inner => new FilteredChatClient(inner, filters));
 
     /// <summary>添加工具中间件。按注册顺序将所有 <see cref="IToolProvider"/> 的工具注入请求并处理工具调用回路</summary>
     /// <param name="builder">构建器</param>

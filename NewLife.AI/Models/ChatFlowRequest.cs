@@ -63,14 +63,8 @@ public class ChatFlowRequest
     /// <summary>助手消息实体（可选）。由入口适配器提供</summary>
     public IChatMessage? AssistantMessage { get; set; }
 
-    /// <summary>扩展数据。供处理器在 Before / After 之间交换状态</summary>
+    /// <summary>扩展数据。供门禁、贡献者、观察者与完成处理器交换状态</summary>
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>消息层处理器。为空时不跑任何 Handler，核心仍可完成对话</summary>
-    public IList<IChatHandler> Handlers { get; set; } = [];
-
-    /// <summary>是否启用客户端层过滤器。默认 false，保证零插件核心可运行</summary>
-    public Boolean EnableFilters { get; set; }
 
     /// <summary>是否启用客户端层工具。默认 false，保证零插件核心可运行</summary>
     public Boolean EnableTools { get; set; }

@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -39,7 +41,7 @@ Thư viện hỗ trợ **31 ngôn ngữ chạy** (nguồn tiếng Anh, tự đ�
 - **Giao diện `IChatClient` thống nhất**: theo chuẩn MEAI — trò chuyện một lượt, streaming, gọi hàm và đa phương thức đều qua một API duy nhất
 - **Gọi hàm (công cụ)**: thuộc tính `[ToolDescription]` tự sinh JSON Schema; vòng lặp nhiều lượt của `ToolChatClient`; sẵn công cụ tìm kiếm / thời tiết / dịch thuật / thu thập web / định vị IP
 - **Hỗ trợ MCP hai chiều**: client kết nối tới MCP Server bên ngoài (stdio / HTTP SSE); server công bố công cụ cục bộ thành dịch vụ MCP chuẩn
-- **Lõi chat hoàn chỉnh**: pipeline ba giai đoạn của `IChatHandler` (OnBefore → Execute → OnAfter), các handler sẵn có (kích hoạt kỹ năng / tiêm bộ nhớ / lưu trữ / thống kê sử dụng / sinh tiêu đề), `IChatFilter` cắm được
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Tiến hóa bộ nhớ**: tự động trích 10 nhóm ký ức có cấu trúc từ hội thoại — càng trò chuyện càng hiểu bạn hơn; dịch vụ củng cố bộ nhớ với khử trùng/hợp nhất/hết hạn, bộ nhớ học tập tự trích tri thức có cấu trúc từ hội thoại
 - **Cổng AI thống nhất**: tương thích giao thức OpenAI / Anthropic / Gemini; tự chuyển đổi snake_case/camelCase; đa người thuê theo AppKey; thử lại backoff lũy thừa khi thượng nguồn trả 429
 - **Hệ thống kỹ năng**: tái sử dụng prompt Markdown, tham chiếu đệ quy `@`, tự kích hoạt theo từ khóa
@@ -292,26 +294,10 @@ registry.AddTools<MyTools>(new MyTools());
 services.AddSingleton<IToolProvider>(_ => registry);
 ```
 
-### Thêm IChatHandler mới
+### Updated extension guide
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Thời gian hiện tại: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
-
-### Thêm bộ lọc mới
-
-Mô hình vòng củ hành (onion-ring) dùng để chèn ghi log, kiểm toán hoặc kiểm duyệt nội dung trước và sau khi chat thông qua `IChatFilter`.
 
 ---
 
@@ -319,14 +305,14 @@ Mô hình vòng củ hành (onion-ring) dùng để chèn ghi log, kiểm toán 
 
 | Tài liệu | Mô tả |
 |----------|-------------|
-| [Đặc tả yêu cầu](Doc/需求规格说明.md) | Mục tiêu sản phẩm, danh sách tính năng, yêu cầu phi chức năng |
+| [Đặc tả yêu cầu](Doc/需求文档.md) | Mục tiêu sản phẩm, danh sách tính năng, yêu cầu phi chức năng |
 | [Thiết kế kiến trúc](Doc/架构设计.md) | Kiến trúc bốn lớp, chi tiết thiết kế mô-đun |
 | [Khung điều phối AI](Doc/AI编排框架需求.md) | Thiết kế công cụ / tác nhân / planner |
 | [Yêu cầu cổng API](Doc/API网关需求.md) | Chi tiết thích ứng giao thức của cổng |
 | [Kiến trúc MCP](Doc/MCP架构.md) | Thiết kế client và server MCP |
 | [Quản lý kỹ năng](Doc/技能管理需求.md) | Thiết kế chi tiết hệ thống kỹ năng |
 | [Hệ thống tự học](Doc/自学习系统需求.md) | Phân tích hội thoại + trích xuất bộ nhớ |
-| [Quy trình lưu dữ liệu hội thoại](Doc/对话数据保存流程.md) | Quy trình chi tiết của MessageFlow |
+| [Quy trình lưu dữ liệu hội thoại](../Doc/新架构-核心数据流说明.md) | Quy trình chi tiết của MessageFlow |
 | [Tương thích AOT](Doc/AOT兼容性分析.md) | Ranh giới hỗ trợ NativeAOT, ma trận smoke và phạm vi nền tảng/kiến trúc |
 | [Bản địa hóa thời gian chạy](Doc/多语言本地化.md) | 31 ngôn ngữ chạy, bảng ngôn ngữ và quy trình đóng góp |
 | [Danh sách mô-đun tính năng](Doc/功能清单.md) | Danh mục tính năng đầy đủ |

@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
-using NewLife.AI.Filters;
 using NewLife.AI.Tools;
 using NewLife.Caching;
 using NewLife.ChatAI.Filters;
@@ -73,9 +72,8 @@ public static class ChatAIExtensions
         services.AddSingleton<TableMetadataOrganizeService>();
         services.AddSingleton<DbQueryToolService>();
 
-        // IChatHandler 三段式调用链（OnBefore 正序、核心 LLM 在 MessageFlow.InvokeLlmAsync、OnAfter 正序）
-        // OnBefore 与 OnAfter 均按注册顺序正序执行，顺序意义：见 Doc/L2-IChatHandler架构.md
-        // 不再注册 ContextRoundsHandler：已移除会话轮数硬限制（对齐竞品，轮数不是资源，Token 才是，由滑动窗口 + TokenBudgetFilter 兜底）
+        // 轮次窄插件位：按入口 TurnProfile 的选择与固定阶段顺序执行
+        // 对话轮数不做硬限制，由滑动窗口 + 步骤请求策略（截断/压缩/Token 兜底）管理上下文
         services.AddSingleton<SuggestedCacheHandler>();
         services.AddSingleton<NewLife.AI.Turns.IAnswerSource>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. 命中缓存时直接回答并跳过模型
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 轮次完成后落库消息/会话
@@ -94,12 +92,8 @@ public static class ChatAIExtensions
         services.AddSingleton<PersistMessageHandler>();
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 最后快照落库
 
-        // 请求快照过滤器：必须位于过滤器链最后一环，采集工具装配完成后的头/中/尾 system、历史窗口与工具定义
-        services.AddSingleton<NewLife.AI.Turns.ITurnRequestObserver, ContextSnapshotFilter>();
-
-        // Web UI 主调用链：收集全部已注册的 IChatHandler，按 [ChatHandlerOrder] 特性构建有序视图
-        // TryAdd 语义：上层项目已注册时不重复注册
-        services.TryAddSingleton(sp => new ChatHandlerChain(sp.GetServices<IChatHandler>()));
+        // 请求快照观察者：在步骤请求整形完成后采集头/中/尾 system、历史窗口与工具定义（只采首轮）
+        services.AddSingleton<NewLife.AI.Turns.ITurnRequestObserver, NewLife.AI.Turns.ContextSnapshotObserver>();
 
         // 工具服务注册（工具提供者实现）
         RegisterToolServices(services);

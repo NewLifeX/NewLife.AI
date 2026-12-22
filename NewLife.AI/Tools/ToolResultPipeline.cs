@@ -1,0 +1,208 @@
+using NewLife.AI.Clients;
+using NewLife.AI.Models;
+using NewLife.AI.Services;
+
+namespace NewLife.AI.Tools;
+
+/// <summary>处理一次工具调用的执行前去重/失败拦截与执行后回填、去重缓存和结果截断</summary>
+internal sealed class ToolResultPipeline
+{
+    private readonly Func<IStepDeduplicationPolicy> _getDedupPolicy;
+    private readonly Func<IStepToolResultFactory> _getResultFactory;
+    private readonly Func<IToolSetting?> _getToolSetting;
+    private readonly Func<IToolResultStorage?> _getResultStorage;
+    private readonly Func<RunBudget?> _resolveBudget;
+    private readonly Action<String, Object[]> _writeLog;
+
+    public ToolResultPipeline(
+        Func<IStepDeduplicationPolicy> getDedupPolicy,
+        Func<IStepToolResultFactory> getResultFactory,
+        Func<IToolSetting?> getToolSetting,
+        Func<IToolResultStorage?> getResultStorage,
+        Func<RunBudget?> resolveBudget,
+        Action<String, Object[]> writeLog)
+    {
+        _getDedupPolicy = getDedupPolicy;
+        _getResultFactory = getResultFactory;
+        _getToolSetting = getToolSetting;
+        _getResultStorage = getResultStorage;
+        _resolveBudget = resolveBudget;
+        _writeLog = writeLog;
+    }
+
+    /// <summary>工具执行前的跳过判定：同轮/跨轮去重命中与跨轮重复失败拦截返回占位结果（不执行工具，前端不渲染卡片）；
+    /// 未命中返回 null，由调用方启动真实执行。是否跳过需在执行前显式得知（决定流式 start 事件与占位分支），
+    /// 不能依赖任务完成状态判断——真实执行的 async 任务在同步完成的工具下也可能立即完成</summary>
+    /// <param name="tc">工具调用</param>
+    /// <param name="dedupKeys">同轮去重集合（同名同参只执行第一次，轮级）</param>
+    /// <param name="sessionDedupKeys">请求级跨轮去重集合（show_* 工具整请求只执行一次）</param>
+    /// <param name="state">本次请求的运行状态</param>
+    /// <returns>占位结果（去重/失败拦截命中）；未命中返回 null 表示应正常执行</returns>
+    public IToolResult? TrySkipToolCall(ToolCall tc, HashSet<String> dedupKeys, HashSet<String> sessionDedupKeys, ToolStepRunState state)
+    {
+        var name = tc.Function!.Name;
+
+        // 去重命中：直接返回占位结果，不执行工具
+        var dup = TryBuildDedupResult(name, tc.Function.Arguments, dedupKeys, sessionDedupKeys);
+        if (dup != null)
+        {
+            state.RejectedCalls++;
+            return dup;
+        }
+
+        // 跨轮重复失败拦截：相同工具+参数已在本请求失败过 → 不再执行，回传失败原因引导模型修改参数/换工具
+        var failedKey = name + "|" + (tc.Function.Arguments ?? "");
+        if (!name.EqualIgnoreCase("ask_user") && state.FailedKeys.TryGetValue(failedKey, out var failedReason))
+        {
+            state.RejectedCalls++;
+            return _getResultFactory().BuildRepeatFailureResult(name, failedReason);
+        }
+
+        // 单调用重复上限：同名同参调用次数达到上限时只拒绝本次调用，循环继续
+        var maxRepeated = _resolveBudget()?.MaxRepeatedCalls ?? 0;
+        if (maxRepeated > 0 && !name.EqualIgnoreCase("ask_user"))
+        {
+            state.CallCounts.TryGetValue(failedKey, out var count);
+            state.CallCounts[failedKey] = ++count;
+            if (count > maxRepeated)
+            {
+                state.RejectedCalls++;
+                return ToolResultHelper.Error("REPEATED_CALL_LIMIT", L.T("Tool {0} has been called with the same arguments {1} times; this call was rejected. Use the existing results or change the arguments.", name, count - 1));
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>处理单个工具执行结果：去重复用（占位换缓存）、失败登记、追加 role=tool 回喂消息，更新工具结果表与轮摘要。
+    /// 返回流式需产出的事件数据（成功 done / 失败 error；Value=用户完整内容，LlmResult=截断后内容），同步忽略返回值。
+    /// 工作消息/去重缓存/失败登记等可变状态由调用方持有并以参数传入（就地更新）</summary>
+    /// <param name="workMessages">工作消息列表（追加 role=tool 回喂消息）</param>
+    /// <param name="dedupCache">请求级去重复用缓存（同名同参首次结果复用）</param>
+    /// <param name="tc">工具调用</param>
+    /// <param name="toolResult">工具执行结果</param>
+    /// <param name="toolResults">本轮工具结果表（按工具名）</param>
+    /// <param name="roundSummaries">本轮工具调用摘要</param>
+    /// <param name="sessionDedupKeys">请求级跨轮去重键集合</param>
+    /// <param name="round">当前 LLM 轮次（从 1 开始），随事件传给上层用于历史回放</param>
+    /// <param name="request">当前请求，用于读取会话编号做工具结果隔离</param>
+    /// <param name="state">本次请求的运行状态</param>
+    /// <returns>流式需产出的事件数据；无 LLM 受众占位等场景调用方无需 yield 时返回 null 由调用方决定</returns>
+    public ToolCallEventInfo? CollectToolResult(List<ChatMessage> workMessages, Dictionary<String, IToolResult> dedupCache,
+        ToolCall tc, IToolResult toolResult, Dictionary<String, IToolResult> toolResults, List<ToolCallSummary> roundSummaries,
+        HashSet<String> sessionDedupKeys, Int32 round, IChatRequest? request, ToolStepRunState state)
+    {
+        var name = tc.Function!.Name;
+        var resultFactory = _getResultFactory();
+
+        // 去重复用：占位结果且缓存已有首次结果 → 替换为复用结果（用户端完整展示，LLM 端简短说明不重复消耗 Token）；
+        // 首次成功执行 → 写入缓存供后续去重复用
+        var key = name + "|" + (tc.Function.Arguments ?? "");
+        if (toolResult is ToolResult { IsError: false } tr && tr["DedupPlaceholder"] is true
+            && dedupCache.TryGetValue(key, out var cached) && cached != null)
+            toolResult = resultFactory.BuildReuseResult(name, cached);
+        else if (!toolResult.IsError && ToolResultHelper.ProjectUser(toolResult) != null)
+        {
+            dedupCache[key] = toolResult;
+            // show_* 跨轮去重：仅首次真实执行成功后才占键（T-4——原在执行前占键：首次执行失败后模型重试
+            // 会被去重当"已跳过执行"成功语义回喂，吞掉失败反馈；且与跨轮失败自修复引导矛盾）
+            if (name.StartsWith("show_", StringComparison.OrdinalIgnoreCase)
+                && toolResult is ToolResult t2 && t2["DedupPlaceholder"] is not true)
+                sessionDedupKeys.Add(key);
+        }
+
+        // 失败登记：同参失败写入请求级集合，供后续轮次相同调用直接拦截（防反复重试同一失败调用）
+        if (toolResult.IsError && !state.FailedKeys.ContainsKey(key))
+        {
+            var reason = ToolResultHelper.ProjectUser(toolResult) ?? ToolResultHelper.ProjectLlm(toolResult, name);
+            state.FailedKeys[key] = ToolResultHelper.TruncateSummary(reason) ?? "Unknown error";
+        }
+
+        var elapsedMs = toolResult is ToolResult tr2 ? tr2["ElapsedMs"].ToLong() : 0;
+        toolResults[name] = toolResult;
+        var summary = new ToolCallSummary(name, toolResult.IsError, elapsedMs);
+        roundSummaries.Add(summary);
+        state.Steps.Add(summary);
+
+        // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
+        var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
+        var llmResult = TruncateResult(llmContent, tc.Id, name, request?.ConversationId);
+        workMessages.Add(new ChatMessage
+        {
+            Role = "tool",
+            ToolCallId = tc.Id,
+            Content = llmResult
+        });
+
+        // SSE 事件数据（流式方 yield）：取用户内容（不截断——ToolResultMaxChars 仅控制发给 AI 的内容长度，
+        // 给用户展示的 SVG/HTML/图表 JSON 必须完整，否则前端解析失败）
+        var userContent = ToolResultHelper.ProjectUser(toolResult);
+        var eventType = toolResult.IsError ? "error" : "done";
+        // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
+        // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
+        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, llmResult, round);
+    }
+
+    /// <summary>检查指定工具的执行结果是否包含 LLM 受众内容</summary>
+    public static Boolean HasLlmAudience(Dictionary<String, IToolResult> results, String toolName)
+        => results.TryGetValue(toolName, out var result)
+            && (result is IStructuredToolResult { Output: { Json.Length: > 0 } } || result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm)));
+
+    /// <summary>同轮/跨轮去重检查。命中去重时返回占位结果（ask_user 豁免），未命中返回 null 表示正常执行</summary>
+    /// <param name="toolName">工具名称</param>
+    /// <param name="arguments">参数 JSON 字符串（模型原文）</param>
+    /// <param name="dedupKeys">同轮去重集合（同名同参只执行第一次）</param>
+    /// <param name="sessionDedupKeys">请求级跨轮去重集合（show_* 工具整请求只执行一次）</param>
+    /// <returns>去重占位结果，未命中返回 null</returns>
+    private IToolResult? TryBuildDedupResult(String toolName, String? arguments, HashSet<String> dedupKeys, HashSet<String> sessionDedupKeys)
+    {
+        var kind = _getDedupPolicy().CheckDuplicate(toolName, arguments, dedupKeys, sessionDedupKeys);
+        if (kind == StepDuplicateKind.PreviousRound)
+        {
+            _writeLog("Skipped duplicate tool call {0} from a previous round", [toolName]);
+            return _getResultFactory().BuildDedupResult(toolName, L.T("Duplicate call from a previous round; execution skipped"));
+        }
+        if (kind == StepDuplicateKind.SameRound)
+        {
+            _writeLog("Skipped duplicate tool call {0} in the same round (same name and arguments)", [toolName]);
+            return _getResultFactory().BuildDedupResult(toolName, L.T("Duplicate of an earlier call; execution skipped"));
+        }
+        return null;
+    }
+
+    /// <summary>按 <see cref="ToolSetting"/> 的 ToolResultMaxChars 截断过长结果，防止撑满 LLM Context Window。
+    /// 头尾预览策略（保留首尾各半）：避免盲截只留头部丢失位于结果尾部的结论性信息（SQL 汇总、搜索结论常在末尾）。
+    /// 配置了 <see cref="IToolResultStorage"/> 时，超长结果先完整写盘，上下文只保留预览与回读指针</summary>
+    private String? TruncateResult(String? result, String? toolCallId, String? toolName, String? conversationId)
+    {
+        var maxResultChars = _getToolSetting()?.ToolResultMaxChars ?? 0;
+        if (maxResultChars <= 0 || result == null || result.Length <= maxResultChars) return result;
+
+        var preview = TruncatePreview(result, maxResultChars);
+        var storage = _getResultStorage();
+        if (storage == null || toolCallId.IsNullOrEmpty() || conversationId.IsNullOrEmpty()) return preview;
+
+        var pointer = storage.Save(conversationId, toolCallId, toolName ?? "tool", result);
+        return pointer == null ? preview : preview + "\n\n" + pointer.ToPromptText();
+    }
+
+    /// <summary>文本头尾预览。超长时保留头部与尾部各半（结论性信息常在尾部），中略并标注省略字符数；
+    /// 避免盲截只留头部丢失尾部结论；代理对（emoji/生僻汉字）边界安全切分（对标 OpenAI ToolOutputTrimmer 预览策略）</summary>
+    private static String? TruncatePreview(String? content, Int32 keepChars)
+    {
+        if (String.IsNullOrWhiteSpace(content)) return content;
+        if (keepChars <= 0 || content!.Length <= keepChars) return content;
+
+        var half = Math.Max(1, keepChars / 2);
+        var headLen = half;
+        if (Char.IsHighSurrogate(content[headLen - 1])) headLen--;
+        var tailStart = content.Length - half;
+        if (Char.IsLowSurrogate(content[tailStart])) tailStart++;
+        // keepChars 过小导致头尾重叠时退化为纯头部截断
+        if (headLen >= tailStart) return content.Substring(0, keepChars) + "...";
+
+        var omitted = content.Length - headLen - (content.Length - tailStart);
+        var omittedText = L.T("\n...(Content too long; {0} characters in the middle were omitted, original length {1} characters; narrow the range or call the tool again for the full content)...\n", omitted, content.Length);
+        return content.Substring(0, headLen) + omittedText + content.Substring(tailStart);
+    }
+}

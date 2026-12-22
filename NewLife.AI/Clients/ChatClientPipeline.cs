@@ -1,4 +1,3 @@
-using NewLife.AI.Filters;
 using NewLife.AI.Services;
 using NewLife.AI.Tools;
 using NewLife.AI.Turns;
@@ -8,10 +7,10 @@ namespace NewLife.AI.Clients;
 /// <summary>客户端管道装配选项。统一描述过滤器、工具与字节统计的装配方式。</summary>
 public class ChatClientPipelineOptions
 {
-    /// <summary>过滤器链。按列表顺序执行</summary>
-    public IList<IChatFilter> Filters { get; set; } = [];
+    /// <summary>步骤请求整形策略。在步骤循环内、每次模型调用前于发送副本上按列表顺序执行</summary>
+    public IList<IStepRequestPolicy> RequestPolicies { get; set; } = [];
 
-    /// <summary>请求观察者。在过滤器链处理完最终请求后、工具循环与模型调用前调用</summary>
+    /// <summary>请求观察者。在步骤请求整形完成后、每次模型调用前调用</summary>
     public IList<ITurnRequestObserver> RequestObservers { get; set; } = [];
 
     /// <summary>工具提供者。仅在 <see cref="EnableTools"/> 为 true 且 <see cref="ToolSetting"/> 非空时装配</summary>
@@ -42,10 +41,10 @@ public class ChatClientPipelineOptions
     public Func<IChatClient, IToolProvider[], IStepLoop>? StepLoopFactory { get; set; }
 }
 
-/// <summary>客户端管道工厂。统一装配“过滤器 → 工具循环 → 字节统计”，保证所有调用方顺序一致。</summary>
+/// <summary>客户端管道工厂。统一装配“步骤请求整形 → 工具循环 → 字节统计”，保证所有调用方顺序一致。</summary>
 /// <remarks>
-/// 装配顺序固定为：过滤器在最外层，工具循环居中，字节统计在最内层。
-/// 这样工具循环每一轮的真实请求都会经过字节统计，过滤器只包裹整次调用。
+/// 装配顺序固定为：工具循环在最外层，步骤请求整形位于工具循环与字节统计之间，字节统计紧贴协议客户端。
+/// 这样工具循环每一轮的真实请求都会先经过步骤请求整形，再经过字节统计并到达协议客户端。
 /// </remarks>
 public static class ChatClientPipeline
 {
@@ -60,20 +59,6 @@ public static class ChatClientPipeline
         options ??= new ChatClientPipelineOptions();
 
         var builder = rawClient.AsBuilder();
-
-        foreach (var filter in options.Filters)
-        {
-            if (filter != null) builder = builder.UseFilters(filter);
-        }
-
-        if (options.RequestObservers.Count > 0)
-        {
-            var observers = new List<ITurnRequestObserver>();
-            foreach (var observer in options.RequestObservers)
-                if (observer != null) observers.Add(observer);
-            if (observers.Count > 0)
-                builder = builder.Use(inner => new RequestObserverChatClient(inner, observers));
-        }
 
         var providers = options.ToolProviders;
         if (options.EnableTools && providers.Length > 0 && options.ToolSetting != null)
@@ -101,6 +86,20 @@ public static class ChatClientPipeline
             {
                 builder = builder.UseTools(options.ToolApprovalProvider, options.ToolSetting, options.SelectedTools, options.ToolResultStorage, providers);
             }
+        }
+
+        // ChatClientBuilder 先添加的中间件在最外层：先加工具循环、再加步骤请求整形，最后加字节统计，
+        // 最终调用顺序为 工具循环 → 步骤请求整形 → 字节统计 → 协议客户端，工具轮次每步都会重新整形发送副本。
+        if (options.RequestPolicies.Count > 0 || options.RequestObservers.Count > 0)
+        {
+            var policies = new List<IStepRequestPolicy>();
+            foreach (var policy in options.RequestPolicies)
+                if (policy != null) policies.Add(policy);
+            var observers = new List<ITurnRequestObserver>();
+            foreach (var observer in options.RequestObservers)
+                if (observer != null) observers.Add(observer);
+            if (policies.Count > 0 || observers.Count > 0)
+                builder = builder.Use(inner => new StepRequestChatClient(inner, policies, observers));
         }
 
         if (options.EnableUsageByte) builder = builder.Use(inner => new UsageByteChatClient(inner));

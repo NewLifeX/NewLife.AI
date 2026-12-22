@@ -7,14 +7,13 @@ using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Handlers;
 
-/// <summary>消息持久化处理器。事后将 <see cref="IChatContext"/> 收集器中的内容写入 DbChatMessage / Conversation</summary>
+/// <summary>消息持久化处理器。通过贡献者落请求快照，通过完成处理器将 <see cref="IChatContext"/> 收集器中的内容写入 DbChatMessage / Conversation</summary>
 /// <remarks>
 /// <para>事后职责：从 <see cref="IChatContext.ContentBuilder"/>、<see cref="IChatContext.ThinkingBuilder"/>、
 /// <see cref="IChatContext.ToolCalls"/>、<see cref="IChatContext.Usage"/> 等收集字段读取最终结果，
 /// 写入 <c>flow.AssistantMessage</c> / <c>flow.UserMessage</c> / <c>flow.Conversation</c> 实体。</para>
 /// <para>注意：UsageService.Record 由 <c>UsageRecordHandler</c> 负责，本处理器仅写入消息/会话字段。</para>
 /// </remarks>
-[ChatPlugin(true, Group = "Core")]
 public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITurnCompletedHandler, ITurnSourceScope
 {
     /// <summary>按当前领域模式声明可持久化的入口来源，供 TurnProfile 在会话入口筛选</summary>
@@ -32,9 +31,6 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
         }
     }
 
-    ///// <inheritdoc/>
-    //public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
-
     /// <inheritdoc/>
     public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
@@ -46,8 +42,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
             // 用户消息
             if (context.UserMessage is DbChatMessage userMessage)
             {
-                // Before 阶段 AvailableToolNames 尚未填充（由 BuildPipelineClient 在 Core 阶段填充），
-                // 此处保存用户 @引用的工具（SelectedTools），After 阶段再覆盖为实际注入 LLM 的工具
+                // 贡献者阶段 AvailableToolNames 尚未填充（由 ChatFlowCore 在模型调用前填充），
+                // 此处保存用户 @引用的工具（SelectedTools），完成阶段再覆盖为实际注入 LLM 的工具
                 if (draft.SelectedTools.Count > 0)
                     userMessage.ToolNames = String.Join(",", draft.SelectedTools);
                 userMessage.Update();
@@ -197,7 +193,7 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
         return MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey);
     }
 
-    /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotFilter 采集事实，这里补齐哈希、模型参数与分段来源</summary>
+    /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotObserver 采集事实，这里补齐哈希、模型参数与分段来源</summary>
     /// <param name="context">对话上下文</param>
     /// <returns>请求上下文元数据</returns>
     private static ChatContextMeta BuildContextMeta(IChatContext context)

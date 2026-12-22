@@ -20,6 +20,7 @@ using NewLife.AI.Models;
 using NewLife.AI.Planner;
 using NewLife.AI.Services;
 using NewLife.AI.Tools;
+using NewLife.AI.Turns;
 using NewLife.Data;
 using NewLife.Serialization;
 
@@ -446,35 +447,55 @@ Run("33.内置工具 计算器", () =>
     return json.Contains("16");
 });
 
-// 34. IChatFilter 洋葱圈管道
-RunAsync("34.IChatFilter 洋葱圈管道", async () =>
+// 34. StepRequestChatClient 与 IStepRequestPolicy：工具循环每步独立发送副本
+RunAsync("34.StepRequestChatClient 逐步请求整形", async () =>
 {
-    var filter = new CountingFilter();
-    var client = new ChatClientBuilder(new FakeChatClient()).UseFilters(filter).Build();
-    var request = new ChatRequest { Model = "fake", Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
-    var response = await client.GetResponseAsync(request);
-    Console.WriteLine($"    (before={filter.Before} after={filter.After} touched={filter.Touched} model={response.Model})");
-    return filter.Before == 1 && filter.After == 1 && filter.Touched && response.Model == "fake";
+    var policy = new CountingStepPolicy();
+    var observer = new StepRequestObserver(policy.Order);
+    using var fake = new FakeChatClient();
+    var registry = new ToolRegistry();
+    registry.AddTools(new SmokeTools());
+    // 先加工具循环在外层，再加步骤请求中间件，使策略在每轮模型调用前执行
+    using var client = new ChatClientBuilder(fake)
+        .UseTools(registry)
+        .Use(inner => new StepRequestChatClient(inner, [policy], [observer]))
+        .Build();
+    var messages = new List<ChatMessage> { new() { Role = "user", Content = "search newlife" } };
+    var reply = await client.GetResponseAsync(new ChatRequest { Model = "fake", Messages = messages });
+    Console.WriteLine($"    (calls={fake.CallCount} steps={policy.Calls} observed={observer.Calls} order={String.Join(",", policy.Order)} reply={reply.Text})");
+    return fake.CallCount == 2
+        && policy.Calls == 2
+        && observer.Calls == 2
+        && observer.AllShaped
+        && String.Join(",", policy.Order) == "policy,observe,policy,observe"
+        && reply.Text == "final answer"
+        && messages.Count == 1
+        && (messages[0].Content as String) == "search newlife";
 });
 
-// 35. 流式聚合与过滤器回调
-RunAsync("35.流式聚合与过滤器回调", async () =>
+// 35. StepRequestChatClient 流式请求整形与观察者执行
+RunAsync("35.StepRequestChatClient 流式请求整形", async () =>
 {
-    var filter = new StreamingFilter();
-    var client = new ChatClientBuilder(new StreamingChatClient()).UseFilters(filter).Build();
-    var request = new ChatRequest { Model = "stream-model", Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+    var policy = new CountingStepPolicy();
+    var observer = new StepRequestObserver(policy.Order);
+    using var client = new StepRequestChatClient(new StreamingChatClient(), [policy], [observer]);
+    var messages = new List<ChatMessage> { new() { Role = "user", Content = "hi" } };
 
     var text = new StringBuilder();
-    await foreach (var chunk in client.GetStreamingResponseAsync(request))
+    await foreach (var chunk in client.GetStreamingResponseAsync(new ChatRequest { Model = "stream-model", Messages = messages }))
     {
         var delta = chunk.Messages?.FirstOrDefault()?.Delta?.Content as String;
         if (!String.IsNullOrEmpty(delta)) text.Append(delta);
     }
 
-    var completed = await filter.WaitAsync(TimeSpan.FromSeconds(5));
-    var summary = filter.Context?.Response;
-    Console.WriteLine($"    (text={text} callback={completed} model={summary?.Model} total={summary?.Usage?.TotalTokens})");
-    return completed && text.ToString() == "hello world" && summary?.Text == "hello world" && summary.Usage?.TotalTokens == 5;
+    Console.WriteLine($"    (steps={policy.Calls} observed={observer.Calls} text={text})");
+    return text.ToString() == "hello world"
+        && policy.Calls == 1
+        && observer.Calls == 1
+        && observer.AllShaped
+        && String.Join(",", policy.Order) == "policy,observe"
+        && messages.Count == 1
+        && (messages[0].Content as String) == "hi";
 });
 
 // 36. 工具 IProgress<T> 参数注入（进度对象按运行期泛型构造，AOT 下的高风险点）
@@ -659,39 +680,32 @@ sealed class ResultDto
     public String? Tag { get; set; }
 }
 
-sealed class CountingFilter : IChatFilter
+sealed class CountingStepPolicy : IStepRequestPolicy
 {
-    public Int32 Before { get; private set; }
-    public Int32 After { get; private set; }
-    public Boolean Touched { get; private set; }
+    public Int32 Calls { get; private set; }
+    public List<String> Order { get; } = [];
 
-    public async Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
+    public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
     {
-        Before++;
-        await next(context, cancellationToken);
-        After++;
-        Touched = context.Response != null;
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
-}
-
-sealed class StreamingFilter : IChatFilter
-{
-    private readonly TaskCompletionSource<Boolean> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    public ChatFilterContext? Context { get; private set; }
-
-    public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default) => next(context, cancellationToken);
-
-    public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default)
-    {
-        Context = context;
-        _completed.TrySetResult(true);
+        Calls++;
+        Order.Add("policy");
+        context.Messages.Add(new ChatMessage { Role = "user", Content = "step-marker" });
         return Task.CompletedTask;
     }
+}
 
-    public Task<Boolean> WaitAsync(TimeSpan timeout) => _completed.Task.WaitAsync(timeout);
+sealed class StepRequestObserver(List<String> order) : ITurnRequestObserver
+{
+    public Int32 Calls { get; private set; }
+    public Boolean AllShaped { get; private set; } = true;
+
+    public void Observe(IChatRequest request, IDictionary<String, Object?> items)
+    {
+        Calls++;
+        order.Add("observe");
+        if (request.Messages.Count(m => (m.Content as String) == "step-marker") != 1)
+            AllShaped = false;
+    }
 }
 
 sealed class StreamingChatClient : IChatClient

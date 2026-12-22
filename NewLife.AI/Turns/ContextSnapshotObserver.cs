@@ -1,17 +1,16 @@
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
-using NewLife.AI.Turns;
 using NewLife.Serialization;
 
-namespace NewLife.AI.Filters;
+namespace NewLife.AI.Turns;
 
-/// <summary>请求快照观察者。在过滤器链处理完最终请求后采集五大盒子事实，供持久化与重建</summary>
+/// <summary>请求快照观察者。在步骤请求整形完成后采集五大盒子事实，供持久化与重建</summary>
 /// <remarks>
 /// <para>只采集首轮请求：工具循环的后续轮次会追加工具结果、可能扩展工具，不属于“本轮初始装配”。</para>
 /// <para>采集结果写入请求共享的数据字典；该字典与上下文 <c>Items</c> 共享，
-/// 因此 <c>PersistMessageHandler</c> 能在事后读取。</para>
+/// 因此 <c>PersistMessageHandler</c> 能在完成后读取。</para>
 /// </remarks>
-public class ContextSnapshotFilter : ITurnRequestObserver
+public class ContextSnapshotObserver : ITurnRequestObserver
 {
     /// <inheritdoc/>
     public void Observe(IChatRequest request, IDictionary<String, Object?> items)

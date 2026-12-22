@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -37,7 +39,7 @@
 - **رابط یکپارچه `IChatClient`**: هم‌راستا با مشخصات MEAI — تک‌نوبتی، جریانی، فراخوانی توابع و چندوجهی، همه با یک API
 - **فراخوانی توابع (ابزارها)**: ویژگی `[ToolDescription]` به‌طور خودکار JSON Schema می‌سازد؛ حلقه چندنوبتی `ToolChatClient`؛ ابزارهای داخلی جستجو / آب‌وهوا / ترجمه / واکشی وب / مکان‌یابی IP
 - **پشتیبانی دوسویه MCP**: کلاینت به سرورهای MCP خارجی (stdio / HTTP SSE) وصل می‌شود؛ سرور ابزارهای محلی را به‌عنوان سرویس استاندارد MCP ارائه می‌دهد
-- **هسته کامل گفتگو**: خط لوله سه‌مرحله‌ای `IChatHandler` (OnBefore → Execute → OnAfter)، هندلرهای داخلی (فعال‌سازی مهارت / تزریق حافظه / ماندگاری / رهگیری مصرف / تولید عنوان) و `IChatFilter` قابل اتصال
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **تکامل حافظه کاربر**: به‌طور خودکار 10 دسته حافظه ساختاریافته را از گفتگوها بیرون می‌کشد — هرچه بیشتر گفتگو کنید، بهتر شما را می‌شناسد
 - **درگاه یکپارچه هوش مصنوعی**: سازگار با پروتکل‌های OpenAI / Anthropic / Gemini؛ سازگاری خودکار snake_case/camelCase؛ چندمستأجری با AppKey؛ تلاش مجدد نمایی در برابر 429 بالادستی
 - **سامانه مهارت**: بازاستفاده از پرامپت Markdown، ارجاع بازگشتی `@`، فعال‌سازی خودکار با کلمه محرک
@@ -291,24 +293,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### افزودن IChatHandler جدید
+### Updated extension guide
 
-منطق سفارشی را پیش (OnBefore) یا پس (OnAfter) از گفتگو تزریق کنید — مثلاً تزریق زمینه، حسابرسی، لاگ‌گیری:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Current time: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -316,14 +304,14 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | سند | توضیح |
 |----------|-------------|
-| [سند نیازمندی‌ها](Doc/需求规格说明.md) | اهداف محصول، فهرست ویژگی‌ها، نیازمندی‌های غیرکارکردی |
+| [سند نیازمندی‌ها](Doc/需求文档.md) | اهداف محصول، فهرست ویژگی‌ها، نیازمندی‌های غیرکارکردی |
 | [طراحی معماری](Doc/架构设计.md) | معماری چهارلایه، جزئیات طراحی ماژول‌ها |
 | [چارچوب ارکستراسیون هوش مصنوعی](Doc/AI编排框架需求.md) | طراحی ابزارها / عامل‌ها / برنامه‌ریز |
 | [نیازمندی‌های درگاه API](Doc/API网关需求.md) | جزئیات انطباق پروتکل درگاه |
 | [معماری MCP](Doc/MCP架构.md) | طراحی کلاینت و سرور MCP |
 | [مدیریت مهارت](Doc/技能管理需求.md) | طراحی تفصیلی سامانه مهارت |
 | [سامانه خودآموزی](Doc/自学习系统需求.md) | تحلیل گفتگو + استخراج حافظه |
-| [جریان ماندگاری داده گفتگو](Doc/对话数据保存流程.md) | فرایند تفصیلی MessageFlow |
+| [جریان ماندگاری داده گفتگو](../Doc/新架构-核心数据流说明.md) | فرایند تفصیلی MessageFlow |
 | [سازگاری AOT](Doc/AOT兼容性分析.md) | مرز پشتیبانی NativeAOT، ماتریس دود و پوشش پلتفرم/معماری |
 | [بومی‌سازی زمان اجرا](Doc/多语言本地化.md) | 31 زبان زمان اجرا، جدول‌های زبان و روند مشارکت |
 | [فهرست ماژول‌های ویژگی](Doc/功能清单.md) | فهرست کامل توانمندی‌ها |

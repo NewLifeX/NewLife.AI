@@ -2,7 +2,7 @@ namespace NewLife.AI.Models;
 
 /// <summary>请求上下文元数据。随用户消息落库，记录一轮请求装配时的事实，用于重建五大盒子</summary>
 /// <remarks>
-/// <para>数据来源：<c>ContextSnapshotFilter</c> 在最终请求上采集，<c>PersistMessageHandler</c> 写入 <c>ChatMessage.ContextMeta</c>。</para>
+/// <para>数据来源：<c>ContextSnapshotObserver</c> 在最终请求上采集，<c>PersistMessageHandler</c> 写入 <c>ChatMessage.ContextMeta</c>。</para>
 /// <para>只放代码、名称、哈希、编号与标记，不放提示词正文；正文分别落在 SystemHead/SystemMiddle/SystemTail/Tools。</para>
 /// </remarks>
 public class ChatContextMeta
@@ -149,4 +149,7 @@ public static class ChatContextKeys
 
     /// <summary>已采集标记。过滤器每轮只记首轮，避免工具循环覆盖</summary>
     public const String Captured = "ChatContext.Captured";
+
+    /// <summary>当前步骤序号。步骤循环在每次模型调用前写入，供步骤请求策略判断首轮或后续工具轮次</summary>
+    public const String StepIndex = "ChatContext.StepIndex";
 }

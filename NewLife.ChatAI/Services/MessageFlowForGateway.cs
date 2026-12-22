@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using NewLife.AI.Clients;
-using NewLife.AI.Handlers;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
 using NewLife.Log;
@@ -11,8 +10,8 @@ namespace NewLife.ChatAI.Services;
 /// <summary>网关消息流。继承 <see cref="MessageFlow"/> 核心管道，专为 API 网关路径适配。
 /// <list type="bullet">
 ///   <item>不从数据库加载历史消息（<see cref="LoadHistoryMessages"/> 始终返回空列表）</item>
-///   <item><see cref="MessageFlow.Chain"/> 由 <see cref="ChatHandlerChain.BuildFor"/> 按 <see cref="ChatFlowSource.Gateway"/> 过滤，<c>EnableGatewayDomainMode=false</c> 时仅保留 Core 级处理器（精简链，纯净转发），为 true 时保留全部处理器（完整链）</item>
-///   <item>工具调用：始终透传，不装配 ToolChatClient。客户端传入的工具定义原样传给 LLM，tool_calls 原样返回由客户端执行。派生类（如 StarChatMessageFlowForGateway）可覆盖以按 AppKey 条件启用服务端工具调用</item>
+///   <item>按 <see cref="ChatFlowSource.Gateway"/> 构建本轮 <c>TurnProfile</c>，由窄插件位决定领域增强与持久化</item>
+///   <item>默认不装配工具循环，客户端工具定义原样传给模型；派生类可按 AppKey 显式启用服务端工具</item>
 /// </list>
 /// </summary>
 public class MessageFlowForGateway : MessageFlow
@@ -54,17 +53,11 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="setting">系统配置</param>
     /// <param name="tracer">追踪器</param>
     /// <param name="log">日志</param>
-    /// <param name="services">服务提供者（仅用于解析 IChatFilter 链）</param>
+    /// <param name="services">服务提供者，用于解析窄插件位与步骤策略</param>
     public MessageFlowForGateway(ModelService modelService, ChatSetting setting, ITracer? tracer, ILog? log, IServiceProvider? services = null)
         : base(modelService, null, setting, tracer, log, services)
     {
         _setting = setting;
-
-        // 按来源和链模式从全量 Handler 集合中过滤：
-        //   领域模式关闭 → 精简链（Core 级处理器：配额、用量等，纯净转发）
-        //   领域模式开启 → 完整链（含知识进化、用户记忆等高级能力）
-        var allHandlers = services?.GetServices<IChatHandler>() ?? [];
-        Chain = ChatHandlerChain.BuildFor(allHandlers, ChatFlowSource.Gateway, setting.EnableGatewayDomainMode, setting.EnableOptionalPlugins);
     }
 
     #endregion
@@ -78,8 +71,7 @@ public class MessageFlowForGateway : MessageFlow
     protected override IList<DbChatMessage> LoadHistoryMessages(Int64 conversationId, Int32 maxRounds) => [];
 
     /// <summary>网关流式对话入口。绕过数据库操作，直接使用调用方已构建好的 <paramref name="messages"/> 发起 LLM 调用。
-    /// 经过 <see cref="ChatHandlerChain"/> 三段式链路（OnBefore → 模型 → OnAfter），
-    /// 以及 <see cref="MessageFlow.ChatFilters"/> 过滤器链。
+    /// 经过本轮 <c>TurnProfile</c> 选出的门禁、贡献者、步骤循环与完成处理器。
     /// </summary>
     /// <param name="messages">完整上下文消息列表（含系统提示词）</param>
     /// <param name="modelConfig">目标模型配置</param>
@@ -101,7 +93,7 @@ public class MessageFlowForGateway : MessageFlow
     }
 
     /// <summary>网关非流式对话入口。走薄通道直接获取 LLM 完整响应，无 SSE 流聚合开销</summary>
-    /// <remarks>OnBefore/OnAfter Handler 链完整执行；Interceptor（洋葱）Handler 不参与非流式路径</remarks>
+    /// <remarks>非流式路径与流式路径共用同一套轮次插件位与步骤策略</remarks>
     /// <param name="messages">完整上下文消息列表（含系统提示词）</param>
     /// <param name="modelConfig">目标模型配置</param>
     /// <param name="userId">当前用户编号（0 表示匿名）</param>
@@ -138,8 +130,6 @@ public class MessageFlowForGateway : MessageFlow
             UserMessage = flow.UserMessage,
             AssistantMessage = flow.AssistantMessage,
             HistoryMessages = flow.HistoryMessages.Cast<IChatMessage>().ToList(),
-            Handlers = [.. ResolveChain(flow).Handlers],
-            EnableFilters = true,
             EnableTools = false,
             EnableUsageByte = false,
         };
@@ -147,6 +137,9 @@ public class MessageFlowForGateway : MessageFlow
         foreach (var kv in flow.Items)
             request.Items[kv.Key] = kv.Value;
 
+        var profile = CreateTurnProfile(request);
+        request.Profile = profile;
+        request.EnableTools = profile.EnableTools;
         return request;
     }
 
@@ -197,43 +190,8 @@ public class MessageFlowForGateway : MessageFlow
         return result;
     }
 
-    /// <summary>覆盖：网关始终不装配 ToolChatClient（纯透传模式）。
-    /// 客户端传入的 tools 已通过 <see cref="CreateGatewayFlowContext"/> 写入 <c>ChatOptions.Tools</c>，
-    /// 由原始 IChatClient 直接传给 LLM；tool_calls 由 LLM 返回后原样透传给客户端。
-    /// 模型 Settings 配置了 TextToolProtocol 时，额外套一层文本工具协议适配（见 <see cref="TextToolProtocolChatClient"/>），
-    /// 用于华为 MindIE 等不支持原生 tool_calls 的上游。
-    /// 派生类（如 StarChatMessageFlowForGateway）可覆盖以按 AppKey 条件启用工具调用。</summary>
-    /// <param name="rawClient">原始模型客户端</param>
-    /// <param name="context">对话上下文</param>
-    /// <returns>管道客户端</returns>
-    protected override IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
-    {
-        // MindIE 等上游不支持原生 tool_calls：适配器必须最贴近协议层，工具循环每轮改写与字节统计都在其外层
-        if (context.ModelConfig is ModelConfig model && TextToolProtocol.IsEnabled(model))
-            rawClient = new TextToolProtocolChatClient(rawClient) { LeaveOpen = true };
-
-        // ChatAI 社区版：网关始终透传，不装配 ToolChatClient
-        return ChatClientPipeline.Create(rawClient, new ChatClientPipelineOptions
-        {
-            Filters = [.. ChatFilters],
-            EnableTools = false,
-            EnableUsageByte = false,
-        });
-    }
-
-    /// <summary>创建网关核心。网关的管道由 <see cref="BuildPipelineClient"/> 决定，派生类可按 AppKey 启用工具</summary>
-    /// <param name="rawClient">原始模型客户端</param>
-    /// <param name="request">对话流请求</param>
-    /// <returns>消息层核心</returns>
-    /// <inheritdoc/>
+    /// <summary>网关入口来源</summary>
     protected override ChatFlowSource ProfileSource => ChatFlowSource.Gateway;
-
-    protected override ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
-    {
-        var core = base.CreateCore(rawClient, request);
-        core.PipelineFactory = BuildPipelineClient;
-        return core;
-    }
 
     /// <summary>构建网关对话上下文</summary>
     /// <param name="messages">完整上下文消息列表</param>

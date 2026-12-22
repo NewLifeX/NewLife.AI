@@ -61,8 +61,19 @@ public class BackgroundGenerationService(ILog log)
     /// <returns>事件流（历史+实时），任务不存在则返回空流</returns>
     public async IAsyncEnumerable<ChatStreamEvent> Subscribe(Int64 messageId, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        await foreach (var ev in Subscribe(messageId, 0, cancellationToken).ConfigureAwait(false))
+            yield return ev;
+    }
+
+    /// <summary>订阅事件流。从指定序号回放已有事件，任务运行中则继续等待实时事件</summary>
+    /// <param name="messageId">消息编号</param>
+    /// <param name="fromIndex">起始事件序号，从 0 开始</param>
+    /// <param name="cancellationToken">取消令牌（客户端断连时取消）</param>
+    /// <returns>事件流（历史+实时），任务不存在则返回空流</returns>
+    public async IAsyncEnumerable<ChatStreamEvent> Subscribe(Int64 messageId, Int32 fromIndex, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         if (!_tasks.TryGetValue(messageId, out var task)) yield break;
-        await foreach (var ev in task.Run.ReadEventsAsync(0, cancellationToken).ConfigureAwait(false))
+        await foreach (var ev in task.Run.ReadEventsAsync(fromIndex, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
 

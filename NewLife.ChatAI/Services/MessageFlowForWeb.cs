@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using NewLife.ChatAI.Helpers;
 using NewLife.Log;
 
@@ -15,7 +15,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="setting">AI对话系统配置</param>
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
-/// <param name="services">服务提供者，用于解析 IChatHandler 链</param>
+/// <param name="services">服务提供者，用于解析窄插件位与步骤策略</param>
 /// <param name="locationResolver">位置解析器。为空时使用默认实现（客户端位置 → 用户设置城市）</param>
 public class MessageFlowForWeb(ModelService modelService, BackgroundGenerationService? backgroundService, ChatSetting setting, ITracer tracer, ILog log, IServiceProvider? services = null, IChatLocationResolver? locationResolver = null)
     : MessageFlow(modelService, backgroundService, setting, tracer, log, services)

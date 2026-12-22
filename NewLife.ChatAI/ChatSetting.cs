@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.Configuration;
@@ -114,9 +114,9 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
 
     /// <summary>上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数</summary>
     /// <remarks>窗口过小会让请求前缀每轮从头部变化，导致供应商前缀缓存（如 DeepSeek 上下文缓存）无法命中；
-    /// 默认提高到 40 轮，超出窗口的更早历史仍由压缩/TokenBudgetFilter 兜底。</remarks>
+    /// 默认提高到 40 轮，超出窗口的更早历史仍由压缩/TokenBudgetPolicy 兜底。</remarks>
     [Category("对话行为")]
-    [Description("上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数，早期历史由滑动窗口自然淡出，成本由 TokenBudgetFilter 兜底")]
+    [Description("上下文轮数。每次请求携带的历史对话轮数（滑动窗口），默认40。不限制对话总轮数，早期历史由滑动窗口自然淡出，成本由 TokenBudgetPolicy 兜底")]
     public Int32 DefaultContextRounds { get; set; } = 40;
 
     /// <summary>默认最大输出 Token。调用方未指定 max_tokens 时使用，默认 8192；0 表示不主动设置</summary>
@@ -183,7 +183,7 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("网关限流。每分钟每用户最大请求次数")]
     public Int32 GatewayRateLimit { get; set; } = 60;
 
-    /// <summary>网关领域模式。关闭时作为纯净 LLM 网关仅转发流量（鉴权/限流/配额/用量，不记录对话、不注入用户信息）；开启时启用完整 IChatHandler 链（知识/记忆/技能）并自动记录对话，与 Web 对话能力对齐</summary>
+    /// <summary>网关领域模式。关闭时作为纯净 LLM 网关仅转发流量（鉴权/限流/配额/用量，不记录对话、不注入用户信息）；开启时按密钥能力启用知识/记忆/技能等窄插件并自动记录对话，与 Web 对话能力对齐</summary>
     [Category("API 网关")]
     [Description("网关领域模式。关闭=纯净LLM网关仅转发流量；开启=领域智能体网关（完整处理器链+对话记录），与Web对话能力对齐")]
     public Boolean EnableGatewayDomainMode { get; set; } = false;

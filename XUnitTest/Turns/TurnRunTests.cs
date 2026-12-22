@@ -187,4 +187,47 @@ public class TurnRunTests
         Assert.Equal(TurnStatus.Cancelled, run.Status);
         Assert.Equal("CANCELLED", run.ErrorCode);
     }
+
+    [Fact]
+    [DisplayName("追加事件时从零开始连续分配序号，供断线后从上次位置继续")]
+    public async Task Append_AssignsContinuousSequenceNumbers()
+    {
+        var run = new TurnRun(202);
+        var first = ChatStreamEvent.ContentDelta("A");
+        var second = ChatStreamEvent.ContentDelta("B");
+        var done = ChatStreamEvent.MessageDone();
+        run.Append(first);
+        run.Append(second);
+        run.Append(done);
+        Assert.True(run.TryComplete());
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in run.ReadEventsAsync(0))
+            events.Add(ev);
+
+        Assert.Equal([0, 1, 2], events.ConvertAll(e => e.Seq!.Value));
+        var tail = new List<ChatStreamEvent>();
+        await foreach (var ev in run.ReadEventsAsync(2))
+            tail.Add(ev);
+        var only = Assert.Single(tail);
+        Assert.Equal(2, only.Seq);
+        Assert.Equal("message_done", only.Type);
+    }
+
+    [Fact]
+    [DisplayName("登记表复用运行中记录，已终止记录在下一轮开始时重建")]
+    public void Registry_ReusesRunning_ReplacesTerminal()
+    {
+        var registry = new InMemoryTurnRunRegistry();
+        var first = registry.GetOrCreate(203, 9);
+        Assert.Same(first, registry.GetOrCreate(203));
+
+        Assert.True(first.TryComplete());
+        Assert.Same(first, registry.Get(203));
+
+        var second = registry.GetOrCreate(203, 9);
+        Assert.NotSame(first, second);
+        Assert.Equal(TurnStatus.Running, second.Status);
+        Assert.Same(second, registry.Get(203));
+    }
 }

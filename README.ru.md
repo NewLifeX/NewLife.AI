@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -36,7 +38,7 @@
 - **Единый интерфейс `IChatClient`**: Соответствует спецификации MEAI — одиночный раунд, потоковая передача, вызовы функций, мультимодальность — всё через единый API
 - **Вызовы функций (Инструменты)**: Атрибут `[ToolDescription]` автоматически генерирует JSON Schema; многораундовый цикл `ToolChatClient`; встроенные инструменты поиска / погоды / перевода / веб-скрапинга / IP-геолокации
 - **Двунаправленная поддержка MCP**: Клиент подключается к внешним MCP-серверам (stdio / HTTP SSE); сервер предоставляет локальные инструменты как стандартные MCP-сервисы
-- **Полноценное ядро чата**: Трёхэтапный конвейер `IChatHandler` (OnBefore → Execute → OnAfter); встроенные обработчики (активация навыков / внедрение памяти / сохранение / статистика использования / генерация заголовков); сменный `IChatFilter`
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Эволюция памяти пользователя**: Автоматически извлекает 10 категорий структурированных воспоминаний из разговоров — чем больше вы общаетесь, тем лучше оно вас понимает
 - **Единый AI-шлюз**: Совместимость с протоколами OpenAI / Anthropic / Gemini; автоматическая адаптация snake_case/camelCase; мультитенантность AppKey; экспоненциальная повторная попытка при ошибке 429
 - **Система навыков**: Повторное использование Markdown-промптов, рекурсивные ссылки `@`, автоматическая активация по триггерным словам
@@ -290,22 +292,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Добавление нового IChatHandler
+### Updated extension guide
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Текущее время: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -313,15 +303,15 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | Документ | Описание |
 |----------|----------|
-| [Спецификация требований](Doc/需求规格说明.md) | Цели продукта, список функций, нефункциональные требования |
+| [Спецификация требований](Doc/需求文档.md) | Цели продукта, список функций, нефункциональные требования |
 | [Архитектурный дизайн](Doc/架构设计.md) | 4-слойная архитектура, детали дизайна модулей |
 | [Фреймворк оркестрации ИИ](Doc/AI编排框架需求.md) | Дизайн инструментов / агентов / планировщика |
 | [Требования к API-шлюзу](Doc/API网关需求.md) | Детали адаптации протоколов шлюза |
 | [Архитектура MCP](Doc/MCP架构.md) | Дизайн клиента и сервера MCP |
 | [Управление навыками](Doc/技能管理需求.md) | Детальный дизайн системы навыков |
 | [Система самообучения](Doc/自学习系统需求.md) | Анализ разговоров + извлечение памяти |
-| [Поток сохранения данных чата](Doc/对话数据保存流程.md) | Детальный процесс MessageFlow |
-| [Список функциональных модулей](Doc/功能模块清单.md) | Полный перечень функций |
+| [Поток сохранения данных чата](../Doc/新架构-核心数据流说明.md) | Детальный процесс MessageFlow |
+| [Список функциональных модулей](Doc/功能清单.md) | Полный перечень функций |
 
 ---
 

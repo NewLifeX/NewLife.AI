@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -39,7 +41,7 @@
 - **واجهة `IChatClient` موحّدة**: متوافقة مع مواصفات MEAI — الدور الواحد والبث المتدفّق واستدعاء الدوال والوسائط المتعددة كلها عبر واجهة برمجية واحدة
 - **استدعاء الدوال (الأدوات)**: السمة `[ToolDescription]` تولّد JSON Schema تلقائيًا؛ وحلقة متعددة الأدوار في `ToolChatClient`؛ وأدوات مدمجة للبحث / الطقس / الترجمة / كشط الويب / تحديد موقع IP
 - **دعم MCP ثنائي الاتجاه**: يتصل العميل بخوادم MCP خارجية (stdio / HTTP SSE)؛ ويكشف الخادم الأدوات المحلية كخدمات MCP قياسية
-- **نواة دردشة متكاملة**: خط أنابيب ثلاثي المراحل `IChatHandler` (OnBefore → Execute → OnAfter)، ومعالجات مدمجة (تفعيل المهارات / حقن الذاكرة / الاستمرارية / تتبّع الاستخدام / توليد العنوان)، و`IChatFilter` قابل للتوصيل
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **تطوّر ذاكرة المستخدم**: يستخرج تلقائيًا 10 فئات من الذكريات المهيكلة من المحادثات — كلما تحدثت أكثر، فهمك أفضل
 - **بوابة ذكاء اصطناعي موحّدة**: متوافقة مع بروتوكولات OpenAI / Anthropic / Gemini؛ وتكيّف تلقائي بين snake_case/camelCase؛ وتعدد مستأجرين عبر AppKey؛ وإعادة محاولة بتراجع أُسّي عند استجابة 429 من المنبع
 - **نظام المهارات**: إعادة استخدام أوامر Markdown، ومراجع `@` التكرارية، وتفعيل تلقائي بكلمات التفعيل
@@ -301,47 +303,10 @@ services.AddSingleton<IToolProvider>(_ =>
 });
 ```
 
-### إضافة IChatHandler جديد
+### Updated extension guide
 
-احقن منطقًا مخصصًا قبل الدردشة (OnBefore) أو بعدها (OnAfter) — مثل حقن السياق أو التدقيق أو التسجيل:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Current time: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// DI registration — MessageFlow auto-sorts by ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
-
-### إضافة مرشّح (Filter) جديد
-
-نموذج الحلقات المتداخلة (onion-ring) لحقن التسجيل والتدقيق ومراجعة المحتوى قبل الدردشة وبعدها:
-
-```csharp
-public class AuditFilter : IChatFilter
-{
-    public async Task OnChatAsync(
-        ChatFilterContext ctx,
-        Func<ChatFilterContext, CancellationToken, Task> next,
-        CancellationToken ct)
-    {
-        // before: log input / filter sensitive content
-        await next(ctx, ct);
-        // after: log output / write audit log
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext ctx, CancellationToken ct)
-        => Task.CompletedTask;
-}
-```
 
 ---
 
@@ -349,17 +314,17 @@ public class AuditFilter : IChatFilter
 
 | المستند | الوصف |
 |----------|-------------|
-| [مواصفات المتطلبات](Doc/需求规格说明.md) | أهداف المنتج، وقائمة الميزات، والمتطلبات غير الوظيفية |
+| [مواصفات المتطلبات](Doc/需求文档.md) | أهداف المنتج، وقائمة الميزات، والمتطلبات غير الوظيفية |
 | [تصميم البنية المعمارية](Doc/架构设计.md) | بنية من أربع طبقات، وتفاصيل تصميم الوحدات |
 | [إطار تنسيق الذكاء الاصطناعي](Doc/AI编排框架需求.md) | تصميم الأدوات / الوكلاء / المخطِّط |
 | [متطلبات بوابة API](Doc/API网关需求.md) | تفاصيل تكييف بروتوكولات البوابة |
 | [بنية MCP](Doc/MCP架构.md) | تصميم عميل وخادم MCP |
 | [إدارة المهارات](Doc/技能管理需求.md) | التصميم التفصيلي لنظام المهارات |
 | [نظام التعلّم الذاتي](Doc/自学习系统需求.md) | تحليل المحادثات + استخراج الذاكرة |
-| [تدفق حفظ بيانات الدردشة](Doc/对话数据保存流程.md) | العملية التفصيلية لـ MessageFlow |
+| [تدفق حفظ بيانات الدردشة](../Doc/新架构-核心数据流说明.md) | العملية التفصيلية لـ MessageFlow |
 | [توافق AOT](Doc/AOT兼容性分析.md) | حدود دعم NativeAOT، ومصفوفة الفحص الدخاني، وتغطية المنصات/المعماريات |
 | [التعريب وقت التشغيل](Doc/多语言本地化.md) | 31 لغة وقت تشغيل، وجداول اللغات، وسير عمل المساهمة |
-| [قائمة وحدات الميزات](Doc/功能模块清单.md) | جرد كامل للميزات |
+| [قائمة وحدات الميزات](Doc/功能清单.md) | جرد كامل للميزات |
 
 ---
 

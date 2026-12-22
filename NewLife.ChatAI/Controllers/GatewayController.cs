@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using NewLife.AI.Clients;
@@ -1308,8 +1308,33 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 String? lastFinishReason = null;
                 // 并行工具调用的 OpenAI index：按首次出现顺序分配，避免多个调用挤在 index=0
                 var toolIndexes = new Dictionary<String, Int32>(StringComparer.Ordinal);
+                var streamState = new GatewayStreamState();
                 await foreach (var ev in gatewayMessageFlow.StreamGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false))
                 {
+                    // 终态只处理一次；之后继续消费（让上游完成保存等收尾），但不再写出任何帧。
+                    if (!streamState.TryAccept(ev)) continue;
+
+                    if (ev.Type == "error")
+                    {
+                        if (responsesEncoder != null)
+                        {
+                            foreach (var sseEvent in responsesEncoder.OnEvent(ev))
+                                await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                        }
+                        else if (anthropicEncoder != null)
+                        {
+                            foreach (var sseEvent in anthropicEncoder.OnEvent(ev))
+                                await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            var errorFrame = GatewayService.FormatStreamError(protocol, ev.Code, ev.Error ?? ev.Message);
+                            if (errorFrame != null)
+                                await WriteSseAsync(errorFrame, cancellationToken).ConfigureAwait(false);
+                        }
+                        continue;
+                    }
+
                     if (enableRecording)
                     {
                         if (ev.Type == "content_delta")
@@ -1354,25 +1379,29 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     }
                 }
 
-                // 结束事件由各协议编码器输出（幂等），其余协议使用通用结束标记
-                if (responsesEncoder != null)
+                // 只有收到成功的 message_done 才允许收尾；error、取消或没有 done 的 EOF 都不补正常终态。
+                if (streamState.ShouldCompleteSuccess)
                 {
-                    foreach (var sseEvent in responsesEncoder.Complete())
-                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                    // 结束事件由各协议编码器输出（幂等），其余协议使用通用结束标记
+                    if (responsesEncoder != null)
+                    {
+                        foreach (var sseEvent in responsesEncoder.Complete())
+                            await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (anthropicEncoder != null)
+                    {
+                        foreach (var sseEvent in anthropicEncoder.Complete(lastFinishReason ?? (hasToolCalls ? "tool_calls" : null), lastUsage))
+                            await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        // 输出流式结束标记
+                        var endMarker = GatewayService.FormatStreamEnd(protocol);
+                        if (endMarker != null)
+                            await Response.WriteAsync(endMarker, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                    }
+                    await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
                 }
-                else if (anthropicEncoder != null)
-                {
-                    foreach (var sseEvent in anthropicEncoder.Complete(lastFinishReason ?? (hasToolCalls ? "tool_calls" : null), lastUsage))
-                        await WriteSseAsync(sseEvent, cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    // 输出流式结束标记
-                    var endMarker = GatewayService.FormatStreamEnd(protocol);
-                    if (endMarker != null)
-                        await Response.WriteAsync(endMarker, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
-                }
-                await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
 
                 // 用量记录 + 网关对话记录
                 gatewayService.RecordUsage(appKey, config, convId, lastUsage);
@@ -1397,6 +1426,10 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     await gatewayService.RecordGatewayConversationAsync(request, config, appKey, result.Text, thinking, result.Usage).ConfigureAwait(false);
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            // 客户端/宿主取消：不再补任何成功或错误收尾，由连接关闭结束流。
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("限流"))
         {
@@ -1441,12 +1474,11 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="protocol">目标协议，决定错误信封格式</param>
     private async Task WriteErrorAsync(Int32 statusCode, String code, String message, GatewayProtocol protocol = GatewayProtocol.OpenAI)
     {
-        // 流式响应已开始写入字节后不能再修改状态码，跳过状态码设置避免 InvalidOperationException
-        if (!Response.HasStarted)
-        {
-            Response.StatusCode = statusCode;
-            Response.ContentType = "application/json";
-        }
+        // 流式响应已开始后既不能再改状态码，也不能把裸 JSON 追加进协议流；流内错误由 error 事件处理。
+        if (Response.HasStarted) return;
+
+        Response.StatusCode = statusCode;
+        Response.ContentType = "application/json";
 
         var traceId = HttpContext.TraceIdentifier;
         var body = GatewayService.FormatError(protocol, statusCode, code, message, traceId);

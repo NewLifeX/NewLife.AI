@@ -11,13 +11,12 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="cacheProvider"></param>
 /// <param name="tracer">追踪器</param>
 /// <param name="log">日志</param>
-[ChatHandlerOrder(30)]
-public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ITurnContributor, ITurnCompletedHandler, ITurnCompletedSourceScope
+public class TitleGenerationHandler(ModelService modelService, IChatSetting setting, ICacheProvider cacheProvider, ITracer? tracer, ILog? log) : ITurnContributor, ITurnCompletedHandler, ITurnSourceScope
 {
-    /// <summary>内联标题待返回标记。OnBefore 选择服务商内联标题时设置，OnAfter 据此决定是否回退</summary>
+    /// <summary>内联标题待返回标记。贡献者选择服务商内联标题时设置，完成处理器据此决定是否回退</summary>
     public const String InlineTitlePendingKey = "InlineTitlePending";
 
-    /// <summary>已捕获的内联标题。MessageFlow 从响应中拿到标题后写入，供 OnAfter 判断无需回退</summary>
+    /// <summary>已捕获的内联标题。MessageFlow 从响应中拿到标题后写入，供完成处理器判断无需回退</summary>
     public const String InlineTitleKey = "InlineTitle";
 
     /// <summary>模型服务（供派生类访问）</summary>

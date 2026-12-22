@@ -42,9 +42,9 @@
 - **31 種執行階段語言**：英文源文 + 編譯期語言表，缺少譯文時自動退回英文，新增語言無需修改程式碼
 - **46 家 AI 服務商、6 種協定**：OpenAI / Anthropic / Gemini / 通義 DashScope / Ollama / AWS Bedrock，一行程式碼任意切換
 - **統一 `IChatClient` 介面**：對齊 MEAI 規範，單輪、串流、函式呼叫、多模態全部統一 API
-- **函式呼叫（工具）**：`[ToolDescription]` 特性自動產生 JSON Schema，`ToolChatClient` 多輪迴圈，內建搜尋 / 天氣 / 翻譯 / 網頁擷取 / IP 定位等工具
+- **函式呼叫（工具）**：`[ToolDescription]` 特性自動產生 JSON Schema，`ToolStepLoop` 步驟迴圈（`ToolChatClient` 相容子類），內建搜尋 / 天氣 / 翻譯 / 網頁擷取 / IP 定位等工具
 - **MCP 雙向支援**：用戶端對接外部 MCP Server（stdio / HTTP SSE），伺服器端將本系統工具暴露為標準 MCP 服務
-- **完整對話核心**：`IChatHandler` 三段式處理鏈（OnBefore → Execute → OnAfter），內建 Handler（技能啟用 / 記憶注入 / 持久化 / 用量統計 / 標題產生），可插拔 `IChatFilter`
+- **輪次與步驟核心**：`TurnRun` / `ITurnHost` 管理輪次事件與續看，`TurnProfile` 裝配十類窄插件位，`ToolStepLoop` 配合 `IStepRequestPolicy` 做每步請求整形；舊 `IChatHandler` / `IChatFilter` 已刪除
 - **使用者記憶演化**：自動從對話中擷取 10 類結構化記憶，越用越懂使用者
 - **統一 AI 閘道**：相容 OpenAI / Anthropic / Gemini / Ollama 協定，snake_case/camelCase 自動適配，AppKey 多租戶，上游 429 指數退避重試
 - **技能系統**：Markdown 提示詞重複使用，`@` 遞迴引用，觸發詞自動啟用
@@ -313,47 +313,41 @@ services.AddSingleton<IToolProvider>(_ =>
 });
 ```
 
-### 新增 IChatHandler
+### 新增輪次插件
 
-在對話事前（OnBefore）或事後（OnAfter）注入自訂邏輯（如內容注入、稽核、記錄）：
+依職責實作十類窄插件位之一（例如變數注入用 `ITurnContributor`），透過 DI 註冊。`MessageFlow.CreateTurnProfile` 會把支援目前入口來源的實例裝入本輪 `TurnProfile`；直接使用 SDK 時可顯式建構 Profile。
 
 ```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
+public sealed class CurrentTimeContributor : ITurnContributor
 {
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"目前時間：{DateTime.Now:yyyy-MM-dd HH:mm}" });
+        draft.SystemSegments.Add($"目前時間：{DateTime.Now:yyyy-MM-dd HH:mm}");
+        return ValueTask.CompletedTask;
+    }
+}
+
+services.AddSingleton<ITurnContributor, CurrentTimeContributor>();
+```
+
+准入拒絕用 `ITurnGate`，完整回答來源用 `IAnswerSource`，輸出守衛／最終改寫用 `IOutputGuard` / `ITurnResultRewriter`，儲存後的冪等副作用用 `ITurnCompletedHandler`。不再支援 `Before / After / Interceptor` Handler 鏈。
+
+### 新增步驟請求策略
+
+`IStepRequestPolicy` 只整理每次模型呼叫的傳送副本。`StepRequestChatClient` 複製工作訊息、依序執行策略，再通知 `ITurnRequestObserver`，不會改共享歷史或已儲存訊息。
+
+```csharp
+public sealed class AuditPolicy : IStepRequestPolicy
+{
+    public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
+    {
+        // context.Messages 是本次模型呼叫的傳送副本
         return Task.CompletedTask;
     }
 }
-
-// DI 註冊，MessageFlow 自動依 ChatHandlerOrderAttribute 排序呼叫
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 ```
 
-### 新增篩選器
-
-洋蔥圈模型，可在對話前後插入日誌、稽核、內容審核等邏輯：
-
-```csharp
-public class AuditFilter : IChatFilter
-{
-    public async Task OnChatAsync(
-        ChatFilterContext ctx,
-        Func<ChatFilterContext, CancellationToken, Task> next,
-        CancellationToken ct)
-    {
-        // before：記錄輸入 / 敏感詞過濾
-        await next(ctx, ct);
-        // after：記錄輸出 / 寫入稽核日誌
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext ctx, CancellationToken ct)
-        => Task.CompletedTask;
-}
-```
+透過 `ChatClientPipelineOptions.RequestPolicies`（或應用層 DI 約定）設定。舊 `IChatFilter` / `FilteredChatClient` 及洋蔥圈已刪除。
 
 ---
 
@@ -371,7 +365,7 @@ public class AuditFilter : IChatFilter
 | [MCP 架構](Doc/MCP架构.md) | MCP 用戶端與伺服器端設計 | TOOL |
 | [技能管理需求](Doc/技能管理需求.md) | 技能系統詳細設計 | TOOL |
 | [自學習系統需求](Doc/自学习系统需求.md) | 對話分析 + 記憶擷取 | EVO |
-| [對話資料保存流程](Doc/对话数据保存流程.md) | MessageFlow 詳細流程 | CHAT |
+| [新架構核心資料流說明](../Doc/新架构-核心数据流说明.md) | 目前 TurnHost / TurnProfile / StepLoop 主線與步驟請求整形 | CHAT |
 | [AOT 相容性分析](Doc/AOT兼容性分析.md) | NativeAOT 支援邊界、冒煙矩陣與平台/架構涵蓋 | ALL |
 | [多語言在地化](Doc/多语言本地化.md) | 31 種執行階段語言、詞表維護與貢獻流程 | ALL |
 

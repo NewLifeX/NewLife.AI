@@ -1,4 +1,4 @@
-﻿using System.Runtime.Serialization;
+using System.Runtime.Serialization;
 using NewLife.AI.Models;
 using NewLife.Collections;
 using NewLife.Serialization;
@@ -231,7 +231,8 @@ public class GeminiResponse : IChatResponse
                 candidates.Add(new GeminiCandidate
                 {
                     Content = new GeminiResponseContent { Parts = parts, Role = "model" },
-                    FinishReason = MapFinishReason(choice.FinishReason),
+                    // 只有上游显式给出 finish reason 才输出；普通内容增量不能伪造成 STOP，否则错误/取消与正常完成无法区分。
+                    FinishReason = choice.FinishReason == null ? null : MapFinishReason(choice.FinishReason),
                     Index = choice.Index,
                 });
             }

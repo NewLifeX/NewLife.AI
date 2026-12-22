@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -8,7 +8,7 @@ using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Clients.Gemini;
 using NewLife.AI.Clients.Ollama;
 using NewLife.AI.Clients.OpenAI;
-using NewLife.AI.Filters;
+using NewLife.AI.Tools;
 using NewLife.Collections;
 using NewLife.Cube.Entity;
 using NewLife.Serialization;
@@ -38,18 +38,55 @@ public enum GatewayProtocol
     OllamaGenerate,
 }
 
+/// <summary>网关流式事件终态状态。终态只接受一次，之后的事件不再写出，也不得再追加成功收尾。</summary>
+public sealed class GatewayStreamState
+{
+    /// <summary>是否已进入终态（成功或失败）</summary>
+    public Boolean IsTerminal { get; private set; }
+
+    /// <summary>是否收到成功的 message_done</summary>
+    public Boolean Completed { get; private set; }
+
+    /// <summary>是否收到错误事件</summary>
+    public Boolean Failed { get; private set; }
+
+    /// <summary>是否允许执行协议成功收尾（Complete / FormatStreamEnd）</summary>
+    public Boolean ShouldCompleteSuccess => Completed && !Failed;
+
+    /// <summary>判断事件是否仍应处理。首次 error/message_done 会被接受并标记终态，之后的事件一律忽略。</summary>
+    /// <param name="evt">内部流式事件</param>
+    /// <returns>true 表示事件仍应写出；false 表示终态之后晚到，应丢弃</returns>
+    public Boolean TryAccept(ChatStreamEvent evt)
+    {
+        if (IsTerminal) return false;
+
+        if (evt.Type == "error")
+        {
+            IsTerminal = true;
+            Failed = true;
+        }
+        else if (evt.Type == "message_done")
+        {
+            IsTerminal = true;
+            Completed = true;
+        }
+
+        return true;
+    }
+}
+
 /// <summary>API 网关服务。按 model 字段路由到对应的模型提供商，支持认证校验和限流重试</summary>
 /// <remarks>实例化网关服务</remarks>
 /// <param name="usageService">用量统计服务</param>
 /// <param name="modelService">模型服务。统一负责模型可用性判断与 IChatClient 创建</param>
-/// <param name="chatFilters">对话过滤器链（日志、监控等横切关注点；ConversationId=0 时过滤器应 graceful no-op）</param>
+/// <param name="chatPolicies">步骤请求整形策略（截断、压缩、Token 兜底与配对修复）</param>
 /// <param name="chatSetting">对话配置</param>
 /// <param name="log">日志</param>
-public class GatewayService(UsageService usageService, ModelService modelService, IEnumerable<IChatFilter>? chatFilters, ChatSetting chatSetting, ILog log, IProviderStatusManager? providerStatus = null)
+public class GatewayService(UsageService usageService, ModelService modelService, IEnumerable<IStepRequestPolicy>? chatPolicies, ChatSetting chatSetting, ILog log, IProviderStatusManager? providerStatus = null)
 {
     #region 属性
-    /// <summary>对话过滤器链（日志、监控等横切关注点），由 DI 解析</summary>
-    private readonly IReadOnlyList<IChatFilter> _chatFilters = chatFilters?.ToArray() ?? [];
+    /// <summary>步骤请求整形策略（截断、压缩、Token 兜底与配对修复），由 DI 解析</summary>
+    private readonly IReadOnlyList<IStepRequestPolicy> _chatPolicies = chatPolicies?.ToArray() ?? [];
 
     /// <summary>重试最大等待时间（秒）</summary>
     private const Int32 MaxRetryDelaySec = 30;
@@ -220,10 +257,10 @@ public class GatewayService(UsageService usageService, ModelService modelService
         if (rawStreamClient == null)
             throw new InvalidOperationException(L.T("Provider not found: provider type '{1}' associated with model '{0}' is not registered", config.Code, config.ProviderInfo?.Provider));
 
-        // 应用 IChatFilter 链
+        // 应用步骤请求整形策略（纯转发不装配工具循环，只执行一次请求整形）
         using var streamClient = ChatClientPipeline.Create(rawStreamClient, new ChatClientPipelineOptions
         {
-            Filters = [.. _chatFilters],
+            RequestPolicies = [.. _chatPolicies],
             EnableTools = false,
             EnableUsageByte = false,
         });
@@ -450,6 +487,27 @@ public class GatewayService(UsageService usageService, ModelService modelService
         }
     }
 
+    /// <summary>生成正文已流出后的流内错误帧。OpenAI/Gemini 使用 data: JSON 帧，Ollama 使用 NDJSON error 行；Responses/Anthropic 由各自编码器处理。</summary>
+    /// <param name="protocol">目标协议</param>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误描述</param>
+    /// <param name="requestId">可选请求编号</param>
+    /// <returns>错误帧；由专用编码器处理的协议返回 null</returns>
+    public static String? FormatStreamError(GatewayProtocol protocol, String? code, String? message, String? requestId = null)
+    {
+        var errorCode = code.IsNullOrEmpty() ? "STREAM_ERROR" : code;
+        var errorMessage = message.IsNullOrEmpty() ? "Stream error" : message;
+
+        return protocol switch
+        {
+            GatewayProtocol.OpenAI or GatewayProtocol.Gemini =>
+                $"data: {FormatError(protocol, 500, errorCode, errorMessage, requestId)}\n\n",
+            GatewayProtocol.Ollama or GatewayProtocol.OllamaGenerate =>
+                JsonSerializer.Serialize(new Dictionary<String, Object?> { ["error"] = errorMessage }, SnakeCaseOptions) + "\n",
+            _ => null,
+        };
+    }
+
     /// <summary>按目标协议格式化错误响应体。同时保留旧版扁平 code/message 字段，兼容已有调用方</summary>
     /// <param name="protocol">目标协议</param>
     /// <param name="statusCode">HTTP 状态码</param>
@@ -640,7 +698,13 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 ["model"] = chunk.Model,
                 ["created_at"] = created,
                 ["done"] = true,
-                ["done_reason"] = msg.FinishReason == FinishReason.ToolCalls ? "tool_calls" : "stop",
+                ["done_reason"] = msg.FinishReason switch
+                {
+                    FinishReason.Length => "length",
+                    FinishReason.ContentFilter or FinishReason.Refusal => "content_filter",
+                    FinishReason.ToolCalls => "tool_calls",
+                    _ => "stop",
+                },
             };
             if (chunk.Usage != null)
             {

@@ -11,6 +11,8 @@ using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.AI.Turns;
 using NewLife.ChatAI;
+using NewLife.ChatAI.Entity;
+using NewLife.ChatAI.Services;
 using NewLife.Log;
 using Xunit;
 
@@ -40,13 +42,13 @@ public class TurnProfileTests
             => Task.FromResult<ToolApprovalRequest?>(null);
     }
 
-    private sealed class ScopedHandler(ChatFlowSource sources) : ITurnCompletedHandler, ITurnCompletedSourceScope
+    private sealed class ScopedHandler(ChatFlowSource sources) : ITurnCompletedHandler, ITurnSourceScope
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
-    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, IToolLoopObserver, ITurnRequestObserver, ITurnCompletedHandler
+    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, IToolLoopObserver, ITurnRequestObserver, ITurnCompletedHandler, IStepRequestPolicy
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -63,12 +65,14 @@ public class TurnProfileTests
         public ValueTask OnApprovalRequiredAsync(IChatContext? chatContext, ToolRunResult run, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public void Observe(IChatRequest request, IDictionary<String, Object?> items) => throw new NotSupportedException();
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class TestFlow(IServiceProvider services, ChatFlowSource source) : NewLife.ChatAI.Services.MessageFlow(null!, null, new ChatSetting(), null, Logger.Null, services)
     {
         protected override ChatFlowSource ProfileSource => source;
         public TurnProfile BuildProfile() => CreateTurnProfile(false);
+        public ChatFlowCore BuildCore(IChatClient rawClient, ChatFlowRequest request) => CreateCore(rawClient, request);
     }
 
     [Fact]
@@ -120,6 +124,8 @@ public class TurnProfileTests
         services.AddSingleton<IToolLoopObserver>(all);
         services.AddSingleton<ITurnRequestObserver>(web);
         services.AddSingleton<ITurnRequestObserver>(all);
+        services.AddSingleton<IStepRequestPolicy>(web);
+        services.AddSingleton<IStepRequestPolicy>(all);
         services.AddSingleton<ITurnCompletedHandler>(web);
         services.AddSingleton<ITurnCompletedHandler>(all);
         using var provider = services.BuildServiceProvider();
@@ -136,6 +142,7 @@ public class TurnProfileTests
         AssertScoped(gatewayProfile.StreamObservers, web, all, false);
         AssertScoped(gatewayProfile.ToolObservers, web, all, false);
         AssertScoped(gatewayProfile.RequestObservers, web, all, false);
+        AssertScoped(gatewayProfile.RequestPolicies, web, all, false);
         AssertScoped(gatewayProfile.CompletedHandlers, web, all, false);
         AssertScoped(webProfile.Gates, web, all, true);
         AssertScoped(webProfile.Contributors, web, all, true);
@@ -146,7 +153,38 @@ public class TurnProfileTests
         AssertScoped(webProfile.StreamObservers, web, all, true);
         AssertScoped(webProfile.ToolObservers, web, all, true);
         AssertScoped(webProfile.RequestObservers, web, all, true);
+        AssertScoped(webProfile.RequestPolicies, web, all, true);
         AssertScoped(webProfile.CompletedHandlers, web, all, true);
+    }
+
+    [Fact]
+    [DisplayName("CreateCore 优先使用 request.Profile 中的步骤策略与请求观察者")]
+    public void CreateCore_PrefersRequestProfile()
+    {
+        var servicePolicy = new ScopedPlugin(ChatFlowSource.All);
+        var serviceObserver = new ScopedPlugin(ChatFlowSource.All);
+        var services = new ServiceCollection();
+        services.AddSingleton<IStepRequestPolicy>(servicePolicy);
+        services.AddSingleton<ITurnRequestObserver>(serviceObserver);
+        using var provider = services.BuildServiceProvider();
+
+        var flow = new TestFlow(provider, ChatFlowSource.Web);
+        var requestPolicy = new ScopedPlugin(ChatFlowSource.All);
+        var requestObserver = new ScopedPlugin(ChatFlowSource.All);
+        var request = new ChatFlowRequest
+        {
+            Model = new ModelConfig { Code = "test-model" },
+            Profile = new TurnProfile { Name = "request-profile" },
+        };
+        request.Profile.RequestPolicies.Add(requestPolicy);
+        request.Profile.RequestObservers.Add(requestObserver);
+
+        var core = flow.BuildCore(new DummyInnerClient(), request);
+
+        Assert.Same(requestPolicy, Assert.Single(core.RequestPolicies));
+        Assert.Same(requestObserver, Assert.Single(core.RequestObservers));
+        Assert.DoesNotContain(servicePolicy, core.RequestPolicies);
+        Assert.DoesNotContain(serviceObserver, core.RequestObservers);
     }
 
     private static void AssertScoped<T>(IList<T> items, T web, T all, Boolean expectWeb) where T : class

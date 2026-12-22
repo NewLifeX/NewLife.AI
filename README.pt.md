@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -36,7 +38,7 @@
 - **Interface unificada `IChatClient`**: Alinhada com a especificação MEAI — turno único, streaming, chamadas de função, multimodal, tudo com uma única API
 - **Chamadas de função (Ferramentas)**: Atributo `[ToolDescription]` gera automaticamente JSON Schema; loop multi-turno `ToolChatClient`; ferramentas integradas de busca / clima / tradução / web scraping / geolocalização IP
 - **Suporte MCP bidirecional**: Cliente conecta-se a servidores MCP externos (stdio / HTTP SSE); Servidor expõe ferramentas locais como serviços MCP padrão
-- **Kernel de chat completo**: Pipeline de 3 estágios `IChatHandler` (OnBefore → Execute → OnAfter); manipuladores integrados (ativação de habilidades / injeção de memória / persistência / estatísticas de uso / geração de títulos); `IChatFilter` plugável
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Evolução da memória do usuário**: Extrai automaticamente 10 categorias de memórias estruturadas das conversas — quanto mais você conversa, melhor ele entende você
 - **Gateway de IA unificado**: Compatível com protocolos OpenAI / Anthropic / Gemini; adaptação automática snake_case/camelCase; multilocação AppKey; retentativa com backoff exponencial 429
 - **Sistema de habilidades**: Reutilização de prompts Markdown, referências recursivas `@`, ativação automática por palavras-chave
@@ -290,22 +292,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Adicionar um novo IChatHandler
+### Updated extension guide
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Hora atual: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -313,15 +303,15 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | Documento | Descrição |
 |-----------|-----------|
-| [Especificação de requisitos](Doc/需求规格说明.md) | Objetivos do produto, lista de funcionalidades, requisitos não funcionais |
+| [Especificação de requisitos](Doc/需求文档.md) | Objetivos do produto, lista de funcionalidades, requisitos não funcionais |
 | [Design de arquitetura](Doc/架构设计.md) | Arquitetura de 4 camadas, detalhes de design dos módulos |
 | [Framework de orquestração de IA](Doc/AI编排框架需求.md) | Design de ferramentas / agentes / planejador |
 | [Requisitos do API Gateway](Doc/API网关需求.md) | Detalhes de adaptação de protocolos do gateway |
 | [Arquitetura MCP](Doc/MCP架构.md) | Design de cliente e servidor MCP |
 | [Gerenciamento de habilidades](Doc/技能管理需求.md) | Design detalhado do sistema de habilidades |
 | [Sistema de autoaprendizagem](Doc/自学习系统需求.md) | Análise de conversas + extração de memória |
-| [Fluxo de persistência de dados](Doc/对话数据保存流程.md) | Processo detalhado do MessageFlow |
-| [Lista de módulos funcionais](Doc/功能模块清单.md) | Inventário completo de funcionalidades |
+| [Fluxo de persistência de dados](../Doc/新架构-核心数据流说明.md) | Processo detalhado do MessageFlow |
+| [Lista de módulos funcionais](Doc/功能清单.md) | Inventário completo de funcionalidades |
 
 ---
 

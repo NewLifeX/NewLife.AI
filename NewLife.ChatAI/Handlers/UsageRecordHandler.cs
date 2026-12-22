@@ -5,7 +5,7 @@ namespace NewLife.ChatAI.Handlers;
 
 /// <summary>用量入库处理器。轮次完成后通过 <see cref="UsageService"/> 记录 Token 使用、调用次数等度量</summary>
 /// <param name="usageService">用量服务（可为 null）</param>
-public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHandler, ITurnCompletedSourceScope
+public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHandler, ITurnSourceScope
 {
     /// <inheritdoc/>
     public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;

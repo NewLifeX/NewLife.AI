@@ -1,9 +1,8 @@
 namespace NewLife.AI.Handlers;
 
-/// <summary>对话消息流来源。标识当前 <see cref="IChatContext"/> 是从哪条路径进入 <see cref="IChatHandler"/> 链的</summary>
+/// <summary>对话消息流来源。标识当前 <see cref="IChatContext"/> 从哪条入口路径进入本轮处理。</summary>
 /// <remarks>
-/// 配合 <see cref="IChatHandlerScope"/> 接口使用：Handler 通过 <see cref="IChatHandlerScope.SupportedSources"/>
-/// 声明自己支持哪些来源，<see cref="ChatHandlerChain.BuildFor"/> 在构建链时自动剔除不适用的 Handler。
+/// 入口适配器据此构建本轮 <c>TurnProfile</c>；窄插件位通过 <c>ITurnSourceScope</c> 声明支持的来源。
 /// </remarks>
 [Flags]
 public enum ChatFlowSource

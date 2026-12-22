@@ -5,10 +5,10 @@ namespace NewLife.ChatAI.Handlers;
 
 /// <summary>自学习处理器。属于知识进化层，事前注入记忆上下文，事后异步触发自学习分析</summary>
 /// <remarks>
-/// 已从 <c>LearningFilter</c> 迁移而来，统一纳入 IChatHandler 三段式调用链。
+/// 记忆注入与学习分析通过轮次贡献者、完成处理器两个窄插件位接入。
 /// <list type="bullet">
-/// <item><description>OnBefore：从 MemoryService 注入用户记忆到系统提示词</description></item>
-/// <item><description>OnAfter：触发 ConversationAnalysisService 自学习分析（火焰即忘）</description></item>
+/// <item><description>贡献者：从 MemoryService 注入用户记忆到系统提示词</description></item>
+/// <item><description>完成处理器：触发 ConversationAnalysisService 自学习分析（火焰即忘）</description></item>
 /// </list>
 /// 注册顺序：应位于 SkillActivation / TitleGeneration 之后，位于 UsageRecord / PersistMessage 之前，
 /// 确保记忆上下文覆盖在技能提示词之后，同时分析时已有完整响应。

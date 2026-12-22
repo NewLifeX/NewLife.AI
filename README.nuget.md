@@ -38,9 +38,9 @@ The library ships **31 runtime languages** (English source with automatic fallba
 - **31 Runtime Languages**: English source messages with compiled locale tables; missing translations fall back to English, no code changes needed for new languages
 - **46 AI Providers, 6 Protocols**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — switch with a single line of code
 - **Unified `IChatClient` Interface**: Aligned with MEAI specification — single-turn, streaming, function calling, multimodal all via a single API
-- **Function Calling (Tools)**: `[ToolDescription]` attribute auto-generates JSON Schema; `ToolChatClient` multi-turn loop; built-in search / weather / translation / web scraping / IP geolocation tools
+- **Function Calling (Tools)**: `[ToolDescription]` attribute auto-generates JSON Schema; `ToolStepLoop` step loop (`ToolChatClient` compatibility subclass); built-in search / weather / translation / web scraping / IP geolocation tools
 - **Bidirectional MCP Support**: Client connects to external MCP Servers (stdio / HTTP SSE); Server exposes local tools as standard MCP services
-- **Complete Chat Kernel**: `IChatHandler` three-stage pipeline (OnBefore → Execute → OnAfter), built-in handlers (skill activation / memory injection / persistence / usage tracking / title generation), pluggable `IChatFilter`
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **User Memory Evolution**: Automatically extracts 10 categories of structured memories from conversations — the more you chat, the better it understands you
 - **Unified AI Gateway**: Compatible with OpenAI / Anthropic / Gemini protocols; snake_case/camelCase auto-adaptation; AppKey multi-tenancy; upstream 429 exponential backoff retry
 - **Skill System**: Markdown prompt reuse, `@` recursive references, trigger-word auto-activation
@@ -302,47 +302,41 @@ services.AddSingleton<IToolProvider>(_ =>
 });
 ```
 
-### Adding a New IChatHandler
+### Adding a Turn Plugin
 
-Inject custom logic before (OnBefore) or after (OnAfter) chat — e.g., context injection, auditing, logging:
+Implement one of the ten narrow turn slots (for example `ITurnContributor` for context injection) and register it with DI. `MessageFlow.CreateTurnProfile` selects the plugins that support the current source and puts them into this turn's profile. When using the SDK directly, build a `TurnProfile` explicitly.
 
 ```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
+public sealed class CurrentTimeContributor : ITurnContributor
 {
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Current time: {DateTime.Now:yyyy-MM-dd HH:mm}" });
+        draft.SystemSegments.Add($"Current time: {DateTime.Now:yyyy-MM-dd HH:mm}");
+        return ValueTask.CompletedTask;
+    }
+}
+
+services.AddSingleton<ITurnContributor, CurrentTimeContributor>();
+```
+
+Use `ITurnGate` for admission, `IAnswerSource` for a complete replacement answer, `IOutputGuard` / `ITurnResultRewriter` for output handling and rewriting, and `ITurnCompletedHandler` for idempotent post-save work. There is no Before/After/Interceptor Handler chain anymore.
+
+### Adding a Step Request Policy
+
+`IStepRequestPolicy` shapes only a per-call send copy. `StepRequestChatClient` clones the working messages, runs the policies in order, and then notifies `ITurnRequestObserver`; shared history and persisted messages are never modified.
+
+```csharp
+public sealed class AuditPolicy : IStepRequestPolicy
+{
+    public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
+    {
+        // context.Messages is the send copy for this model call.
         return Task.CompletedTask;
     }
 }
-
-// DI registration — MessageFlow auto-sorts by ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 ```
 
-### Adding a New Filter
-
-Onion-ring model for injecting logging, auditing, content moderation before/after chat:
-
-```csharp
-public class AuditFilter : IChatFilter
-{
-    public async Task OnChatAsync(
-        ChatFilterContext ctx,
-        Func<ChatFilterContext, CancellationToken, Task> next,
-        CancellationToken ct)
-    {
-        // before: log input / filter sensitive content
-        await next(ctx, ct);
-        // after: log output / write audit log
-    }
-
-    public Task OnStreamCompletedAsync(ChatFilterContext ctx, CancellationToken ct)
-        => Task.CompletedTask;
-}
-```
+Configure policies through `ChatClientPipelineOptions.RequestPolicies` (or the application's DI convention). `IChatFilter` / `FilteredChatClient` and their onion-ring pipeline have been removed.
 
 ---
 
@@ -350,14 +344,14 @@ public class AuditFilter : IChatFilter
 
 | Document | Description |
 |----------|-------------|
-| [Requirements Specification](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/需求规格说明.md) | Product goals, feature list, non-functional requirements |
+| [Requirements Specification](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/需求文档.md) | Product goals, feature list, non-functional requirements |
 | [Architecture Design](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/架构设计.md) | Four-layer architecture, module design details |
 | [AI Orchestration Framework](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/AI编排框架需求.md) | Tools / Agents / Planner design |
 | [API Gateway Requirements](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/API网关需求.md) | Gateway protocol adaptation details |
 | [MCP Architecture](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/MCP架构.md) | MCP client and server design |
 | [Skill Management](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/技能管理需求.md) | Skill system detailed design |
 | [Self-Learning System](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/自学习系统需求.md) | Conversation analysis + memory extraction |
-| [Chat Data Persistence Flow](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/对话数据保存流程.md) | MessageFlow detailed process |
+| [New Architecture Core Data Flow](https://github.com/NewLifeX/StarChat/blob/main/Doc/新架构-核心数据流说明.md) | Current TurnHost/TurnProfile/StepLoop mainline and request shaping |
 | [AOT Compatibility](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/AOT兼容性分析.md) | NativeAOT support boundary, smoke matrix and platform/architecture coverage |
 | [Runtime Localization](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/多语言本地化.md) | 31 runtime languages, locale tables and contribution workflow |
 | [Feature Module List](https://github.com/NewLifeX/NewLife.AI/blob/master/Doc/功能清单.md) | Complete feature inventory |

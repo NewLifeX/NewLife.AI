@@ -7,6 +7,8 @@ using System.Threading.Tasks;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
+using NewLife.AI.Turns;
 using NewLife.ChatAI;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Services;
@@ -22,32 +24,6 @@ namespace XUnitTest.Gateway;
 [DisplayName("网关领域模式与用户隔离测试")]
 public class GatewayDomainModeTests
 {
-    [Fact]
-    [DisplayName("领域模式关闭：网关链仅保留 Core 处理器")]
-    public void BuildFor_DomainOff_KeepsCoreOnly()
-    {
-        IChatHandler[] handlers = [new CoreHandler(), new FullHandler(), new WebHandler()];
-
-        var chain = ChatHandlerChain.BuildFor(handlers, ChatFlowSource.Gateway, false);
-
-        Assert.Equal(1, chain.Count);
-        Assert.Contains(chain.BeforeHandlers, h => h is CoreHandler);
-    }
-
-    [Fact]
-    [DisplayName("领域模式开启：网关链保留 Core 与 Full 处理器，仍剔除其他来源")]
-    public void BuildFor_DomainOn_KeepsCoreAndFull()
-    {
-        IChatHandler[] handlers = [new CoreHandler(), new FullHandler(), new WebHandler()];
-
-        var chain = ChatHandlerChain.BuildFor(handlers, ChatFlowSource.Gateway, true);
-
-        Assert.Equal(2, chain.Count);
-        Assert.Contains(chain.BeforeHandlers, h => h is CoreHandler);
-        Assert.Contains(chain.BeforeHandlers, h => h is FullHandler);
-        Assert.DoesNotContain(chain.BeforeHandlers, h => h is WebHandler);
-    }
-
     [Fact]
     [DisplayName("用户隔离开启且用户有效时透传 User 字段")]
     public void CreateFlowContext_UserIsolationOn_PassesUser()
@@ -148,15 +124,25 @@ public class GatewayDomainModeTests
     }
 
     [Fact]
-    [DisplayName("网关薄通道—复用 BuildPipelineClient 的管道装配")]
-    public async Task CompletionGatewayAsync_UsesBuildPipelineClient()
+    [DisplayName("网关薄通道—流式与非流式都执行统一的步骤请求策略")]
+    public async Task GatewayThinChannels_RunStepRequestPolicies()
     {
-        var flow = new PipelineObservingFlow(new ChatSetting(), new ThinkingChatClient());
+        var policy = new CountingPolicy();
+        var observer = new CountingObserver();
+        var completionFlow = new PolicyFlow(new ChatSetting(), new ThinkingChatClient(), policy, observer);
 
-        var result = await flow.CompletionGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None);
-
-        Assert.True(flow.PipelineCalled);
+        var result = await completionFlow.CompletionGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None);
         Assert.Equal("正文", result.Messages![0].Message!.Content);
+
+        var streamFlow = new PolicyFlow(new ChatSetting(), new StreamingRichChatClient(), policy, observer);
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in streamFlow.StreamGatewayAsync([new AiChatMessage { Role = "user", Content = "你好" }], NewModel(), 0, 0, null, CancellationToken.None))
+            events.Add(ev);
+
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Contains(events, e => e.Type == "message_done");
+        Assert.Equal(2, policy.Calls);
+        Assert.Equal(2, observer.Calls);
     }
 
     [Fact]
@@ -214,17 +200,37 @@ public class GatewayDomainModeTests
         protected override IChatClient? CreateClient(ModelConfig model) => new ThinkingChatClient();
     }
 
-    private sealed class PipelineObservingFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
+    private sealed class PolicyFlow(ChatSetting setting, IChatClient client, IStepRequestPolicy policy, ITurnRequestObserver observer)
+        : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
     {
-        public Boolean PipelineCalled { get; private set; }
-
         protected override IChatClient? CreateClient(ModelConfig model) => client;
 
-        protected override IChatClient BuildPipelineClient(IChatClient rawClient, IChatContext context)
+        protected override TurnProfile CreateTurnProfile(ChatFlowRequest request)
         {
-            PipelineCalled = true;
-            return base.BuildPipelineClient(rawClient, context);
+            var profile = base.CreateTurnProfile(request);
+            profile.RequestPolicies.Add(policy);
+            profile.RequestObservers.Add(observer);
+            profile.EnableTools = false;
+            return profile;
         }
+    }
+
+    private sealed class CountingPolicy : IStepRequestPolicy
+    {
+        public Int32 Calls { get; private set; }
+
+        public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CountingObserver : ITurnRequestObserver
+    {
+        public Int32 Calls { get; private set; }
+
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items) => Calls++;
     }
 
     private sealed class RichFlow(ChatSetting setting, IChatClient client) : MessageFlowForGateway(null!, setting, null, Logger.Null, null)
@@ -314,22 +320,5 @@ public class GatewayDomainModeTests
         public void Dispose() { }
     }
 
-    private sealed class CoreHandler : ChatHandlerBase, IChatHandlerScope
-    {
-        public ChatFlowSource SupportedSources => ChatFlowSource.Gateway;
-        public ChatHandlerTier Tier => ChatHandlerTier.Core;
-    }
-
-    private sealed class FullHandler : ChatHandlerBase, IChatHandlerScope
-    {
-        public ChatFlowSource SupportedSources => ChatFlowSource.Gateway;
-        public ChatHandlerTier Tier => ChatHandlerTier.Full;
-    }
-
-    private sealed class WebHandler : ChatHandlerBase, IChatHandlerScope
-    {
-        public ChatFlowSource SupportedSources => ChatFlowSource.Web;
-        public ChatHandlerTier Tier => ChatHandlerTier.Core;
-    }
     #endregion
 }

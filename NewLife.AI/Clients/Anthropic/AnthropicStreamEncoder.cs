@@ -79,6 +79,9 @@ public class AnthropicStreamEncoder
     public IList<String> OnEvent(ChatStreamEvent ev)
     {
         var events = new List<String>();
+        // 成功或失败终态一旦产生，后续晚到事件全部忽略，避免终态之后继续下发流事件。
+        if (_stopped) return events;
+
         switch (ev.Type)
         {
             case "content_delta":
@@ -154,6 +157,8 @@ public class AnthropicStreamEncoder
             case "message_done":
                 return Complete(ev.FinishReason, ev.Usage);
             case "error":
+                // 错误事件是失败终态：只发一次 error，不关闭内容块，也不伪造正常的 message_delta/message_stop。
+                _stopped = true;
                 events.Add(Event("error", new Dictionary<String, Object?>
                 {
                     ["type"] = "error",

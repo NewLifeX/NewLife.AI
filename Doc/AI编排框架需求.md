@@ -36,15 +36,17 @@
   - [x] 单元测试
 - **优先级**：Must
 
-### 1.3 过滤器（Filters）
+### 1.3 步骤请求整形与函数调用过滤
 
-- **描述**：在 IChatClient 调用链和函数调用链中插入横切关注点（审计、内容安全、限流），对标 SK 的 `IFunctionInvocationFilter`
-- **用户故事**：作为开发者，我希望通过注册 Filter 在 Chat 调用前后注入自定义逻辑，而无需修改核心代码
+> 2026-12-22：旧 `IChatFilter` / `FilteredChatClient` 及洋葱圈管道已删除；本节已改写为新契约。函数调用过滤 `IFunctionInvocationFilter` 仍保留。
+
+- **描述**：在每次模型调用前通过 `IStepRequestPolicy` 整理本次发送副本（审计、内容安全、预算、工具消息配对），通过 `ITurnRequestObserver` 观察最终请求；不再在 IChatClient 外包装全局 Filter 链。
+- **用户故事**：作为开发者，我希望请求整形只作用于本次发送副本、每步可重复执行，而不会改写共享历史；函数调用级横切仍使用 `IFunctionInvocationFilter`。
 - **验收条件**：
-  - [x] `IChatFilter` 接口（`OnChatAsync`，有 next delegate）
-  - [x] `IFunctionInvocationFilter` 接口（`OnFunctionInvocationAsync`，有 next delegate）
-  - [x] `FilteredChatClient : DelegatingChatClient`，支持注册多个 IChatFilter 链式执行
-  - [x] 单元测试：验证 Filter 执行顺序和 context 透传
+  - [x] `IStepRequestPolicy` / `StepRequestContext`（可改写本次 `Request` / `Messages`，不写共享历史）
+  - [x] `IFunctionInvocationFilter`（仍保留的函数调用级过滤接口）
+  - [x] `StepRequestChatClient` 克隆发送副本，按序执行策略，并在策略完成后通知 `ITurnRequestObserver`
+  - [x] 单元测试：验证每步策略顺序、观察者顺序、发送副本隔离与流式/非流式行为
 - **优先级**：Must
 
 ### 1.4 规划器（Planner）

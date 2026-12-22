@@ -4,7 +4,7 @@ using NewLife.AI.Handlers;
 namespace NewLife.AI.Turns;
 
 /// <summary>一轮对话使用的插件组合快照。入口选择或覆盖配置，插件本身不再判断来源。</summary>
-/// <remarks>把当前已注册的十个插件位与工具/过滤器开关装进同一对象，并支持打印核对；旧处理器仍由原链管理。</remarks>
+/// <remarks>把当前已注册的十个插件位、步骤请求策略与工具开关装进同一对象，并支持打印核对。</remarks>
 public sealed class TurnProfile
 {
     /// <summary>配置名称，通常取入口类型名</summary>
@@ -18,9 +18,6 @@ public sealed class TurnProfile
 
     /// <summary>是否启用工具循环</summary>
     public Boolean EnableTools { get; set; }
-
-    /// <summary>是否启用客户端过滤器</summary>
-    public Boolean EnableFilters { get; set; } = true;
 
     /// <summary>工具需要审批时是否先挂起并在后续请求恢复（延迟审批）</summary>
     public Boolean DeferToolApprovals { get; set; }
@@ -54,6 +51,9 @@ public sealed class TurnProfile
 
     /// <summary>轮次完成处理器</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = [];
+
+    /// <summary>步骤请求整形策略。按列表顺序在每次模型调用的发送副本上执行</summary>
+    public IList<IStepRequestPolicy> RequestPolicies { get; } = [];
 
     /// <summary>可选步骤预算策略；为空时使用 <see cref="ToolChatClient"/> 的默认策略</summary>
     public IStepBudgetPolicy? BudgetPolicy { get; set; }
@@ -92,5 +92,5 @@ public sealed class TurnProfile
     /// <summary>打印配置名称、开关与各插件数量，便于启动或排障时核对</summary>
     /// <returns>可读摘要</returns>
     public override String ToString()
-        => $"{Name}(persist={Persist}, tools={EnableTools}, filters={EnableFilters}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, requestObservers={RequestObservers.Count}, completed={CompletedHandlers.Count})";
+        => $"{Name}(persist={Persist}, tools={EnableTools}, policies={RequestPolicies.Count}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, requestObservers={RequestObservers.Count}, completed={CompletedHandlers.Count})";
 }

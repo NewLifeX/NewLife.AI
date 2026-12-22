@@ -10,7 +10,7 @@
 **NewLife.AI 是"大模型接入与编排基座"，不是所有 AI 能力的容器。**
 
 - 保留：`IChatClient`、协议适配、工具调用、MCP、Agent 原语。
-- 外移：Web 聊天/AI 网关（ChatAI）、Skills/Handlers/Memory/Filters（Extensions）。
+- 外移：Web 聊天/AI 网关（ChatAI）、Skills/Handlers/Memory（Extensions）。
 - 不进 AI：机器学习（NewLife.ML）、视觉/OCR（NewLife.Vision）、语音（NewLife.Audio.Speech）。
 - 连接方式：能力项目定义契约；AI 只提供可选的 `*.AI` 适配包。
 
@@ -25,7 +25,7 @@
 | 模型接入 | 46 家提供商、6 种协议、多模态 | 核心测试矩阵过大 |
 | 聊天内核 | `IChatClient`、流式、函数调用、MCP、Agent | 合理，但应保持精简 |
 | 应用层 | Web 聊天、AI 网关、用户管理、Request Trace | 与库的发布节奏绑定 |
-| 扩展层 | Skills、Handlers、Memory、Filters | 可选能力，不应压在主包 |
+| 扩展层 | Skills、Handlers、Memory、轮次插件与步骤请求策略 | 可选能力，不应压在主包（SDK 保留 Turns / StepLoop 抽象） |
 | 领域能力 | 部分 OCR/视觉/语音相关适配 | 边界模糊，容易继续膨胀 |
 
 结果：依赖图大、发布慢、用户只想用 LLM 客户端却被拖入整个应用栈。
@@ -36,7 +36,7 @@
 
 ```text
 NewLife.AI                 大模型接入 + 工具/Agent 原语（核心，定界）
-NewLife.AI.Extensions      Skills / Handlers / Memory / Filters（可选）
+NewLife.AI.Extensions      Skills / Handlers / Memory（可选）
 NewLife.AI.Providers.*     Tier2 提供商适配（独立版本）
 NewLife.ChatAI             Web 聊天 / AI 网关 / 用户管理（独立仓库）
 NewLife.AI.All             元包，聚合核心 + 常用扩展（便利，不承载领域能力）
@@ -68,7 +68,7 @@ NewLife.Audio.AI → NewLife.Audio + NewLife.AI
 | LLM 对话/流式/函数调用 | NewLife.AI | 核心 |
 | MCP 客户端/服务端 | NewLife.AI | 核心 |
 | Agent/多 Agent 编排 | NewLife.AI | 核心原语；复杂应用放 ChatAI |
-| 技能/记忆/过滤器/处理管线 | NewLife.AI.Extensions | 可选扩展 |
+| 技能/记忆/轮次插件/步骤请求策略 | NewLife.AI.Extensions | 可选扩展；Turns / StepLoop 抽象由 NewLife.AI 提供 |
 | Web 聊天/网关/用户管理 | NewLife.ChatAI | 应用层，独立仓 |
 | 云端 OCR/VLM 兜底 | NewLife.Vision.AI | Vision 定义契约，AI 提供适配 |
 | 本地 OCR/条码/检测/人脸 | NewLife.Vision | 不在 AI |

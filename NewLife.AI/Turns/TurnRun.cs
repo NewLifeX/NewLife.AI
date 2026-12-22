@@ -67,6 +67,7 @@ public sealed class TurnRun(Int64 messageId, Int64 conversationId = 0)
         lock (_lock)
         {
             if (_status != TurnStatus.Running) return;
+            ev.Seq = _events.Count;
             _events.Add(ev);
             if (ev.Type == "message_done" && ev.Usage != null) _usage = ev.Usage;
         }

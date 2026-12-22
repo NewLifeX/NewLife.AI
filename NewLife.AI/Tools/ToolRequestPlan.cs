@@ -1,0 +1,33 @@
+using NewLife.AI.Models;
+
+namespace NewLife.AI.Tools;
+
+/// <summary>单次工具循环请求的工具目录、路由与请求选项快照</summary>
+internal sealed class ToolRequestPlan
+{
+    /// <summary>合并后提交给模型的工具定义（已本地化）</summary>
+    public List<ChatTool> MergedTools { get; init; } = [];
+
+    /// <summary>当前 SelectedTools 可见工具的路由表</summary>
+    public Dictionary<String, IToolProvider> ToolMap { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>全部 Provider 注册的工具名（不受 SelectedTools 过滤）</summary>
+    public HashSet<String> ProviderToolNames { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>本轮直接暴露给模型的工具名集合；无工具时为空</summary>
+    public ISet<String>? DirectToolNames { get; init; }
+
+    /// <summary>合并工具定义后的请求选项</summary>
+    public ChatOptions Options { get; init; } = new();
+
+    /// <summary>工具 schema 的 Token 估算，循环外计算一次</summary>
+    public Int32 ToolsTokens { get; init; }
+
+    /// <summary>判断本轮工具调用是否包含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）。含任一客户端工具时整轮透传</summary>
+    /// <param name="toolCalls">本轮工具调用列表</param>
+    /// <returns>true=含客户端工具，需整轮透传</returns>
+    public Boolean HasClientToolCalls(IList<ToolCall> toolCalls)
+        => toolCalls.Any(tc => tc.Function?.Name != null
+            && !ToolMap.ContainsKey(tc.Function.Name)
+            && !ProviderToolNames.Contains(tc.Function.Name));
+}

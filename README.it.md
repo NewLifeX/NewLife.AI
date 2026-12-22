@@ -1,5 +1,7 @@
 # NewLife.AI
 
+> **Translation pending (2026-12-22):** this translated README still contains pre-v2 architecture wording in some places. The removed `IChatHandler` / `IChatFilter` extension examples have been replaced by a link to the current guide. Authoritative, updated versions: [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md); current architecture: [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
+
 ![GitHub License](https://img.shields.io/github/license/NewLifeX/NewLife.AI?logo=github)
 ![NuGet Downloads](https://img.shields.io/nuget/dt/NewLife.AI?logo=nuget)
 ![NuGet](https://img.shields.io/nuget/v/NewLife.AI?logo=nuget)
@@ -38,7 +40,7 @@ La libreria supporta **31 lingue di runtime** (messaggi sorgente in inglese con 
 - **Interfaccia unificata `IChatClient`**: allineata alla specifica MEAI — turno singolo, streaming, function calling e multimodale con un'unica API
 - **Function calling (strumenti)**: l'attributo `[ToolDescription]` genera automaticamente lo schema JSON; ciclo multi-turno di `ToolChatClient`; strumenti integrati per ricerca / meteo / traduzione / web scraping / geolocalizzazione IP
 - **Supporto MCP bidirezionale**: il client si connette a server MCP esterni (stdio / HTTP SSE); il server espone gli strumenti locali come servizi MCP standard
-- **Kernel di chat completo**: pipeline a tre fasi di `IChatHandler` (OnBefore → Execute → OnAfter), handler integrati (attivazione delle competenze / iniezione della memoria / persistenza / tracciamento dell'utilizzo / generazione del titolo), `IChatFilter` collegabile
+- **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **Evoluzione della memoria utente**: estrae automaticamente dalle conversazioni 10 categorie di memorie strutturate — più si chatta, meglio comprende l'utente
 - **Gateway AI unificato**: compatibile con i protocolli OpenAI / Anthropic / Gemini; adattamento automatico snake_case/camelCase; multi-tenancy tramite AppKey; retry con backoff esponenziale sugli errori 429 a monte
 - **Sistema di competenze**: riuso di prompt Markdown, riferimenti ricorsivi con `@`, attivazione automatica tramite parole chiave
@@ -294,25 +296,10 @@ var registry = new ToolRegistry();
 registry.AddTools<MyTools>(new MyTools());
 ```
 
-### Aggiunta di un nuovo IChatHandler
+### Updated extension guide
 
-Inietta logica personalizzata prima (OnBefore) o dopo (OnAfter) la chat, ad esempio iniezione di contesto, auditing o logging:
+The legacy IChatHandler / IChatFilter extension examples were removed. Use the Turn plugin and IStepRequestPolicy examples in [README.md](README.md) or [README.zh-CN.md](README.zh-CN.md); current architecture is in [New Architecture Core Data Flow](../Doc/新架构-核心数据流说明.md).
 
-```csharp
-[ChatHandlerOrder(150)]
-public class CurrentTimeHandler : ChatHandlerBase
-{
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
-    {
-        context.ContextMessages.Insert(0,
-            new ChatMessage { Role = "system", Content = $"Ora corrente: {DateTime.Now:yyyy-MM-dd HH:mm}" });
-        return Task.CompletedTask;
-    }
-}
-
-// Registrazione DI: MessageFlow ordina automaticamente in base a ChatHandlerOrderAttribute
-services.AddSingleton<IChatHandler, CurrentTimeHandler>();
-```
 
 ---
 
@@ -320,14 +307,14 @@ services.AddSingleton<IChatHandler, CurrentTimeHandler>();
 
 | Documento | Descrizione |
 |----------|-------------|
-| [Specifica dei requisiti](Doc/需求规格说明.md) | Obiettivi del prodotto, elenco delle funzionalità, requisiti non funzionali |
+| [Specifica dei requisiti](Doc/需求文档.md) | Obiettivi del prodotto, elenco delle funzionalità, requisiti non funzionali |
 | [Progettazione dell'architettura](Doc/架构设计.md) | Architettura a quattro livelli, dettagli di progettazione dei moduli |
 | [Framework di orchestrazione AI](Doc/AI编排框架需求.md) | Progettazione di strumenti / agenti / planner |
 | [Requisiti del gateway API](Doc/API网关需求.md) | Dettagli di adattamento dei protocolli del gateway |
 | [Architettura MCP](Doc/MCP架构.md) | Progettazione di client e server MCP |
 | [Gestione delle competenze](Doc/技能管理需求.md) | Progettazione dettagliata del sistema di competenze |
 | [Sistema di autoapprendimento](Doc/自学习系统需求.md) | Analisi delle conversazioni + estrazione della memoria |
-| [Flusso di persistenza dei dati di chat](Doc/对话数据保存流程.md) | Processo dettagliato di MessageFlow |
+| [Flusso di persistenza dei dati di chat](../Doc/新架构-核心数据流说明.md) | Processo dettagliato di MessageFlow |
 | [Compatibilità AOT](Doc/AOT兼容性分析.md) | Confini del supporto NativeAOT, matrice smoke e copertura di piattaforme e architetture |
 | [Localizzazione di runtime](Doc/多语言本地化.md) | 31 lingue di runtime, tabelle di localizzazione e flusso di contribuzione |
 | [Elenco delle funzionalità](Doc/功能清单.md) | Inventario completo delle funzionalità |

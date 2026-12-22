@@ -1,11 +1,11 @@
-﻿using System.Text;
+using System.Text;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
 using NewLife.Data;
 
 namespace NewLife.AI.Handlers;
 
-/// <summary>对话处理上下文。在 <see cref="IChatHandler"/> 链各节点之间流转，
+/// <summary>对话处理上下文。在轮次引擎与各窄插件位之间流转，
 /// 统一承载会话/模型/消息实体、对话上下文、收集器、用量与扩展数据</summary>
 /// <remarks>
 /// <para>本接口合并了原 <c>IMessageFlowContext</c>（消息流上下文）与 <c>ChatPipelineContext</c>（管道上下文）的全部字段，
@@ -53,11 +53,11 @@ public interface IChatContext : IExtend
 
     #region 对话内容
 
-    /// <summary>对话上下文消息列表。事前处理器可追加/修改/截断；核心处理器据此发起模型调用</summary>
+    /// <summary>对话上下文消息列表。贡献者可在写回草稿时追加片段，核心据此发起模型调用</summary>
     IList<ChatMessage> ContextMessages { get; set; }
 
-    /// <summary>待注入的会话级稳定上下文片段列表（头部）。各处理器在 OnBefore 阶段调用 Add 追加内容，
-    /// <c>MessageFlow</c> 在所有 OnBefore 完成后统一以 <c>"\n\n"</c> 拼接，合并进请求首条 system 消息。
+    /// <summary>待注入的会话级稳定上下文片段列表（头部）。各贡献者通过草稿追加内容，
+    /// <c>MessageFlow</c> 在贡献者全部完成后统一以 <c>"\n\n"</c> 拼接，合并进请求首条 system 消息。
     /// 内容只在会话级变化（切换技能、修改设置）时改变，以命中供应商的前缀缓存。
     /// 适合注入：技能提示、卡片风格、制品清单等会话内稳定的内容</summary>
     IList<String> SystemSegments { get; }
@@ -87,7 +87,7 @@ public interface IChatContext : IExtend
 
     #region 模型调用参数
 
-    /// <summary>模型调用选项。由入口方法（四大方法/网关入口）在初始化上下文时完整填充，各 Handler 可在 OnBefore 阶段读取或修改</summary>
+    /// <summary>模型调用选项。由入口方法（四大方法/网关入口）在初始化上下文时完整填充，各插件可在准备阶段读取或修改</summary>
     ChatOptions Options { get; set; }
 
     /// <summary>完成原因。由核心处理器在流式/非流式结束后填充</summary>
@@ -120,23 +120,17 @@ public interface IChatContext : IExtend
     /// <summary>是否出现可恢复错误。事后处理器可据此调整持久化策略</summary>
     Boolean HasError { get; set; }
 
-    /// <summary>流控信号。由 OnBefore 阶段任一处理器设置，调度器据此决定后续 Before 处理器与 LLM 核心阶段的执行策略。
-    /// 默认 <see cref="ChatFlowControl.Continue"/>；设为 <see cref="ChatFlowControl.SkipRemaining"/> 跳过后续 Before 但仍走 LLM；
-    /// 设为 <see cref="ChatFlowControl.Cancel"/> 同时跳过后续 Before 与 LLM，并向客户端推送 error 事件。
-    /// 已执行过 OnBefore 的处理器其 OnAfter 仍按序执行，便于资源回收/扣减回滚</summary>
-    ChatFlowControl FlowControl { get; set; }
-
-    /// <summary>取消代码。<see cref="ChatFlowControl.Cancel"/> 时填写，便于客户端识别（如 quota_exceeded、content_blocked 等）</summary>
+    /// <summary>取消或拒绝代码。门禁拒绝、插件失败或用户取消时填写，便于客户端识别（如 quota_exceeded、content_blocked 等）</summary>
     String? CancelCode { get; set; }
 
-    /// <summary>取消消息。<see cref="ChatFlowControl.Cancel"/> 时填写，将作为错误事件文本回写给客户端</summary>
+    /// <summary>取消或拒绝消息。将作为错误事件文本回写给客户端</summary>
     String? CancelMessage { get; set; }
 
     #endregion
 
     #region 来源与持久化
 
-    /// <summary>消息流来源。标识当前上下文从哪条路径进入处理器链（Web / Gateway / Channel）。
+    /// <summary>消息流来源。标识当前上下文从哪条路径进入（Web / Gateway / Channel）。
     /// 由各 <see cref="NewLife.AI.Services.IMessageFlow"/> 子类在构建上下文时设置，默认 <see cref="ChatFlowSource.Web"/></summary>
     ChatFlowSource Source { get; set; }
 

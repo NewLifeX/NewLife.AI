@@ -7,8 +7,8 @@ namespace NewLife.ChatAI.Services;
 /// <summary>消息流处理上下文。在 Validate → Prepare → Execute → Persist → PostProcess 五段式模板间流转，
 /// 统一承载 DB 实体、执行过程中的收集结果、以及跨阶段的扩展数据</summary>
 /// <remarks>
-/// 各 <see cref="IChatHandler"/> 通过本上下文读取/修改状态，
-/// 无需互相感知。四大入口通过 <see cref="Kind"/> 区分。
+/// 各窄插件位通过本上下文读取状态，按职责经门禁、贡献者、校验器、完成处理器等接口协作。
+/// 四大入口通过 <see cref="Kind"/> 区分。
 /// </remarks>
 public class MessageFlowContext : IChatContext
 {
@@ -53,7 +53,7 @@ public class MessageFlowContext : IChatContext
     #region 执行产物
 
     /// <summary>对话上下文消息列表。<b>Prepare</b> 阶段由 <c>BuildContextAsync</c> 填充，
-    /// <see cref="IChatHandler"/> 可在此基础上追加/修改/截断，管道执行时据此发起模型调用</summary>
+    /// 轮次贡献者通过草稿补充片段，管道执行时据此发起模型调用</summary>
     public IList<AiChatMessage> ContextMessages { get; set; } = [];
 
     /// <summary>原始正文文本。缓存回放或非流式路径可直接指定，随后内容增量仍写入 <see cref="ContentBuilder"/></summary>
@@ -84,9 +84,6 @@ public class MessageFlowContext : IChatContext
     /// <summary>是否出现可恢复错误。Persist 阶段会据此调整落库策略</summary>
     public Boolean HasError { get; set; }
 
-    /// <summary>流控信号。OnBefore 阶段任一处理器设置，调度器据此决定后续执行策略</summary>
-    public ChatFlowControl FlowControl { get; set; }
-
     /// <summary>取消代码</summary>
     public String? CancelCode { get; set; }
 
@@ -103,7 +100,7 @@ public class MessageFlowContext : IChatContext
 
     #region 扩展数据
 
-    /// <summary>跨阶段扩展数据。供自定义 <see cref="IChatHandler"/> 在阶段间传递状态，避免继承 MessageFlowContext</summary>
+    /// <summary>跨阶段扩展数据。供各插件在阶段间传递状态，避免继承 MessageFlowContext</summary>
     public IDictionary<String, Object?> Items { get; } = new Dictionary<String, Object?>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>获取或设置扩展数据项</summary>
@@ -125,7 +122,7 @@ public class MessageFlowContext : IChatContext
     /// <summary>思考模式（IChatContext 新增）</summary>
     public ThinkingMode ThinkingMode { get; set; }
 
-    /// <summary>待注入 system 消息的有序文本片段列表（中段）。各处理器在 OnBefore 阶段追加，MessageFlow 在所有 OnBefore 完成后统一 flush</summary>
+    /// <summary>待注入 system 消息的有序文本片段列表（中段）。各贡献者通过草稿追加，MessageFlow 在贡献者完成后统一 flush</summary>
     public IList<String> SystemSegments { get; } = [];
 
     /// <summary>注入 system 消息末段的有序文本片段列表（末段）。在 <see cref="SystemSegments"/> 之后追加，
@@ -138,7 +135,7 @@ public class MessageFlowContext : IChatContext
     /// <summary>本轮实际注入给模型的工具名称集合</summary>
     public ISet<String> AvailableToolNames { get; } = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>模型调用选项。由入口方法初始化并填充全部字段，各 Handler 可在 OnBefore 阶段读取或修改</summary>
+    /// <summary>模型调用选项。由入口方法初始化并填充全部字段，各插件可在准备阶段读取或修改</summary>
     public ChatOptions Options { get; set; } = new();
 
     /// <summary>完成原因</summary>

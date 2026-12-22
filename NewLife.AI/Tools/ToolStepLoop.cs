@@ -94,7 +94,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     public IToolResultStorage? ResultStorage { get; set; }
 
     /// <summary>本次请求的工具可见性过滤集合。null 表示全量；空集合仅保留系统工具；非空集合保留系统工具 + 指定工具。
-    /// 由 <see cref="GetMergedTools"/> 传入各 <see cref="IToolProvider.GetTools"/>，实现会话级工具范围控制</summary>
+    /// 由 <see cref="ToolRequestComposer"/> 传入各 <see cref="IToolProvider.GetTools"/>，实现会话级工具范围控制</summary>
     public ISet<String>? SelectedTools { get; set; }
 
     private Int32 _failureThreshold = 5;
@@ -149,27 +149,34 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         // 请求级状态随方法局部变量创建，不在共享客户端实例上保存，避免并发请求互相污染
         // 兼容属性只保留最后一次快照；并发调用请读取响应上的 ChatResponse.ToolRun
         StopReason = ToolLoopStopReason.Completed;
-        var state = new LoopState();
+        var state = new ToolStepRunState();
         var budget = ResolveBudget();
+        var resultPipeline = CreateResultPipeline();
+        var runGuard = CreateRunGuard();
 
-        var (mergedTools, toolMap, providerToolNames) = GetMergedTools(request);
-        if (mergedTools.Count == 0)
+        var requestComposer = new ToolRequestComposer(Providers, () => SelectedTools, () => Tracer, WriteLog);
+        var plan = requestComposer.CreatePlan(request);
+        if (plan.MergedTools.Count == 0)
+        {
+            request[ChatContextKeys.StepIndex] = 0;
             return await InnerClient.GetResponseAsync(request, cancellationToken).ConfigureAwait(false);
+        }
 
+        var toolMap = plan.ToolMap;
         // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
-        var directToolNames = GetDirectToolNames(mergedTools);
+        var directToolNames = plan.DirectToolNames;
 
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
-        var workOptions = MergeToolOptions(request, mergedTools);
+        var workOptions = plan.Options;
         var workMessages = request.Messages.ToList();
         state.Messages = workMessages;
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
         if (maxIterations <= 0) maxIterations = 10;
         // 工具 schema Token 估算在循环外计算一次：工具列表在循环中不变，避免每轮重复序列化
-        var toolsTokens = TokenEstimator.EstimateTokens(mergedTools);
+        var toolsTokens = plan.ToolsTokens;
 
         IChatResponse response = null!;
         var iterations = 0;
@@ -183,7 +190,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
         {
             var waitingRun = BuildRunResult(state, null);
             return AttachRunResult(new ChatResponse(), waitingRun);
@@ -194,7 +201,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             cancellationToken.ThrowIfCancellationRequested();
 
             // 运行预算检查：模型调用次数与总时长
-            if (IsModelBudgetExhausted(budget, state))
+            if (runGuard.IsModelBudgetExhausted(budget, state))
             {
                 if (response == null)
                 {
@@ -205,7 +212,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 上下文窗口预算检查（Token 守卫）：工具结果逐轮累积进消息列表，超限时折叠/截断，仍超限中断循环
-            if (CheckContextLimit(workMessages, toolsTokens, request, state))
+            if (runGuard.CheckContextLimit(workMessages, toolsTokens, request, state))
             {
                 // 入口首次即超预算（尚未产生任何响应）：直接 break 会返回 null，下游 ChatResponse.From(null)
                 // 读取 response.Id 抛 NRE——抛类型化异常，上层经 ChatErrorHelper 映射为 CONTEXT_TOO_LONG 友好错误
@@ -224,11 +231,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            workOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
             state.ModelCalls++;
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
 
             // 累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）
-            accumulatedUsage = AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
+            accumulatedUsage = ToolUsageAccumulator.AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
 
             // 从第一个 Choice 中获取工具调用
             var assistantMessage = response.Messages?.FirstOrDefault()?.Message;
@@ -241,7 +249,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 混合工具分流：含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）的轮次整轮透传——
             // 不执行、不追加 tool 结果，原样返回 tool_calls 由客户端执行后在下一次请求回传。
             // 已注册但被 SelectedTools 过滤的目录工具仍走 ExecuteToolAsync 的目录回退执行
-            if (HasClientToolCalls(toolCalls, toolMap, providerToolNames))
+            if (plan.HasClientToolCalls(toolCalls))
             {
                 state.StopReason = ToolLoopStopReason.Passthrough;
                 WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
@@ -262,7 +270,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求
             if (await CreateDeferredApprovalsAsync(toolCalls, state, cancellationToken).ConfigureAwait(false))
             {
-                await FireApprovalRequiredAsync(BuildRunResult(state, accumulatedUsage), cancellationToken, request).ConfigureAwait(false);
+                await ToolLoopEventDispatcher.FireApprovalRequiredAsync(BuildRunResult(state, accumulatedUsage), cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
                 break;
             }
 
@@ -277,10 +285,10 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 if (tc.Function == null) continue;
 
                 // 去重/失败拦截命中：直接返回占位任务（不执行）；否则启动真实执行
-                var skip = TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
+                var skip = resultPipeline.TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
                 if (skip != null)
                     tasks[i] = Task.FromResult(skip);
-                else if (!TryReserveToolCall(budget, state))
+                else if (!runGuard.TryReserveToolCall(budget, state))
                 {
                     state.RejectedCalls++;
                     tasks[i] = Task.FromResult<IToolResult>(ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
@@ -289,7 +297,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 {
                     // 先建上下文再回调，回调中写入的会话信息，工具执行时能直接读到
                     var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id, DirectToolNames = directToolNames };
-                    await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request).ConfigureAwait(false);
+                    await ToolLoopEventDispatcher.FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                     tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
                 }
             }
@@ -307,12 +315,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
                 roundResults.Add(toolResult);
-                await FireToolCompletedAsync(tc.Function.Name, tc.Function.Arguments, toolResult, cancellationToken, request).ConfigureAwait(false);
-                CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iterations + 1, request, state);
+                await ToolLoopEventDispatcher.FireToolCompletedAsync(tc.Function.Name, tc.Function.Arguments, toolResult, cancellationToken, request, OnToolCompleted, ToolObservers, WriteLog).ConfigureAwait(false);
+                resultPipeline.CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iterations + 1, request, state);
             }
 
             // 连续失败检测：整轮所有工具均失败时递增，任一成功则归零。达到升级阈值时注入警告消息
-            EvaluateFailureAndEscalate(roundSummaries, workMessages, state);
+            runGuard.EvaluateFailureAndEscalate(roundSummaries, workMessages, state);
 
             // 工具结果主动停止（如 ask_user 超时）：结果已完整回传，不再发起下一轮模型调用
             if (ShouldStopAfterTool != null && roundResults.Any(ShouldStopAfterTool))
@@ -322,10 +330,10 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 触发循环迭代回调（检查点持久化等），回调异常不中断循环
-            FireLoopIteration(iterations, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request);
+            ToolLoopEventDispatcher.FireLoopIteration(iterations, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
 
             // 轮次结束回调：允许宿主注入工作便签/完成验证，影响下一次模型请求
-            await FireTurnEndAsync(new ToolLoopTurnContext
+            await ToolLoopEventDispatcher.FireTurnEndAsync(new ToolLoopTurnContext
             {
                 Iteration = iterations + 1,
                 MaxIterations = maxIterations,
@@ -334,13 +342,13 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolResults = roundSummaries,
                 Messages = workMessages,
                 IsLastIteration = iterations + 1 >= maxIterations,
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
             if (state.BudgetExhausted) break;
 
             // 若本轮所有工具结果均无 LLM 受众内容，继续循环无意义，直接退出
-            if (toolCalls.All(call => call.Function?.Name is not null && !HasLlmAudience(toolResults, call.Function.Name))) break;
+            if (toolCalls.All(call => call.Function?.Name is not null && !ToolResultPipeline.HasLlmAudience(toolResults, call.Function.Name))) break;
 
             // 执行满 maxIterations 轮工具后停止：本轮工具调用与结果已完整执行回传后才中断，不再发起新的 LLM-工具往返。
             // 上限检查放在工具执行后（此前放在执行前会把第 maxIterations 轮工具调用直接丢弃且不回传结果），
@@ -365,8 +373,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             && executedAnyTool && response.Text.IsNullOrEmpty()
             // 兜底前再做一次预算守卫：最后一批工具结果追加后可能已逼近预算，追加提示前先折叠/截断；
             // 若仍无法降到预算内则放弃兜底（CheckContextLimit 已置 ContextLimit 终止原因）
-            && !CheckContextLimit(workMessages, toolsTokens, request, state)
-            && !IsModelBudgetExhausted(budget, state))
+            && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state)
+            && !runGuard.IsModelBudgetExhausted(budget, state))
         {
             WriteLog("Final reply was empty; removing tools and forcing a final answer");
             workMessages.Add(new ChatMessage
@@ -378,10 +386,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             if (span != null) DefaultSpan.Current = span;
 
             RepairWorkMessages(workMessages);
+            var finalOptions = requestComposer.CreateOptionsWithoutTools(request);
+            finalOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
             state.ModelCalls++;
             // 工具声明移除后模型只能输出文字，避免最后一轮又返回一个无法执行的 tool_calls
-            response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, CreateOptionsWithoutTools(request)), cancellationToken).ConfigureAwait(false);
-            accumulatedUsage = AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
+            response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, finalOptions), cancellationToken).ConfigureAwait(false);
+            accumulatedUsage = ToolUsageAccumulator.AccumulateResponseUsage(accumulatedUsage, response, workMessages, toolsTokens, state);
         }
 
         // 将所有轮次的 Token 用量累加值写回最终 response，供上层（如 InvokeLlmDirectAsync）使用
@@ -403,31 +413,36 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         // 请求级状态随方法局部变量创建，不在共享客户端实例上保存
         // 兼容属性只保留最后一次快照；并发调用请读取响应上的 ChatResponse.ToolRun
         StopReason = ToolLoopStopReason.Completed;
-        var state = new LoopState();
+        var state = new ToolStepRunState();
         var budget = ResolveBudget();
+        var resultPipeline = CreateResultPipeline();
+        var runGuard = CreateRunGuard();
 
-        var (mergedTools, toolMap, providerToolNames) = GetMergedTools(request);
-        if (mergedTools.Count == 0)
+        var requestComposer = new ToolRequestComposer(Providers, () => SelectedTools, () => Tracer, WriteLog);
+        var plan = requestComposer.CreatePlan(request);
+        if (plan.MergedTools.Count == 0)
         {
+            request[ChatContextKeys.StepIndex] = 0;
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(request, cancellationToken).ConfigureAwait(false))
                 yield return chunk;
             yield break;
         }
 
+        var toolMap = plan.ToolMap;
         // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
-        var directToolNames = GetDirectToolNames(mergedTools);
+        var directToolNames = plan.DirectToolNames;
 
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
-        var workOptions = MergeToolOptions(request, mergedTools);
+        var workOptions = plan.Options;
         var workMessages = request.Messages.ToList();
         state.Messages = workMessages;
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
         if (maxIterations <= 0) maxIterations = 10;
         // 工具 schema Token 估算在循环外计算一次：工具列表在循环中不变，避免每轮重复序列化
-        var toolsTokens = TokenEstimator.EstimateTokens(mergedTools);
+        var toolsTokens = plan.ToolsTokens;
 
         UsageDetails? accumulatedUsage = null;
 
@@ -438,7 +453,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
         {
             yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
             yield break;
@@ -453,11 +468,13 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 state.StopReason = ToolLoopStopReason.MaxIterations;
                 WriteLog("Tool call rounds reached the limit of {0}; removing tools and forcing a final answer", maxIterations);
-                if (!IsModelBudgetExhausted(budget, state) && !CheckContextLimit(workMessages, toolsTokens, request, state))
+                if (!runGuard.IsModelBudgetExhausted(budget, state) && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state))
                 {
+                    var finalOptions = requestComposer.CreateOptionsWithoutTools(request);
+                    finalOptions.Items[ChatContextKeys.StepIndex] = iteration;
                     state.ModelCalls++;
                     await foreach (var chunk in InnerClient.GetStreamingResponseAsync(
-                        ChatRequest.Create(workMessages, CreateOptionsWithoutTools(request), stream: true), cancellationToken).ConfigureAwait(false))
+                        ChatRequest.Create(workMessages, finalOptions, stream: true), cancellationToken).ConfigureAwait(false))
                     {
                         if (chunk.Usage != null)
                             accumulatedUsage = MergeChunkUsage(accumulatedUsage, chunk.Usage);
@@ -469,30 +486,22 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 运行预算检查：模型调用次数与总时长。尚未产生任何 chunk 时不额外补结果块，保持流式契约干净
-            if (IsModelBudgetExhausted(budget, state))
+            if (runGuard.IsModelBudgetExhausted(budget, state))
             {
                 BuildRunResult(state, accumulatedUsage);
                 yield break;
             }
 
             // 上下文窗口预算检查（Token 守卫）：工具结果逐轮累积进消息列表，超限时折叠/截断，仍超限中断循环
-            if (CheckContextLimit(workMessages, toolsTokens, request, state))
+            if (runGuard.CheckContextLimit(workMessages, toolsTokens, request, state))
             {
                 BuildRunResult(state, accumulatedUsage);
                 yield break;
             }
             if (span != null) span.Value++;
 
-            var toolCalls = new List<ToolCall>();
-            String? finishReason = null;
-            var contentSb = Pool.StringBuilder.Get();
-            var reasoningSb = Pool.StringBuilder.Get();
-            UsageDetails? iterUsage = null;
-            // Anthropic 多轮思考回传：流式累积 thinking 签名与 redacted_thinking 数据
-            String? thinkingSignature = null;
-            List<String>? redactedThinking = null;
-            // 记录已在流式传输阶段提前发出 start 事件的工具调用 ID，避免 Step 1 重复发送
-            var earlyStartedToolIds = new HashSet<String>();
+            var round = new ToolStreamRoundAccumulator(MergeChunkUsage);
+            var toolCalls = round.ToolCalls;
 
             span?.AppendTag($"workMessages: {workMessages.Count}");
             // async iterator 跨 yield 不保留 AsyncLocal：本方法首段设置的 ai:tool:loop 上下文在首个 chunk 后失效，
@@ -501,67 +510,16 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            workOptions.Items[ChatContextKeys.StepIndex] = iteration;
             state.ModelCalls++;
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(ChatRequest.Create(workMessages, workOptions, stream: true), cancellationToken).ConfigureAwait(false))
             {
-                // 轮次内合并 chunk Usage（各协议差异由 MergeChunkUsage 虚拟方法处理）
-                if (chunk.Usage != null)
-                    iterUsage = MergeChunkUsage(iterUsage, chunk.Usage);
-
-                var choice = chunk.Messages?.FirstOrDefault();
-                if (choice != null)
+                var earlyEvents = round.Observe(chunk);
+                if (earlyEvents != null)
                 {
-                    // 防御：部分网关/代理在 tool_calls 之后补发 finish_reason=stop，
-                    // 已识别的工具回合标记不得被后续 stop 覆盖（否则工具永不执行）
-                    var fr = choice.FinishReason?.ToApiString();
-                    if (!fr.IsNullOrEmpty())
+                    foreach (var earlyEvent in earlyEvents)
                     {
-                        if (!finishReason.EqualIgnoreCase("tool_calls", "stop"))
-                            finishReason = fr;
-                    }
-                    var delta = choice.Delta;
-                    if (delta != null)
-                    {
-                        // 累积正文内容（供追加 assistant 消息）
-                        var text = delta.Content as String;
-                        if (!text.IsNullOrEmpty()) contentSb.Append(text);
-
-                        // 累积思维链内容（DeepSeek 思考模式要求：有工具调用时必须将 reasoning_content 一并回传）
-                        if (!delta.ReasoningContent.IsNullOrEmpty())
-                            reasoningSb.Append(delta.ReasoningContent);
-
-                        // 累积 Anthropic 思考签名与 redacted_thinking 数据（多轮/工具轮次原样回传必需）
-                        if (delta["Signature"] is String sig && !sig.IsNullOrEmpty())
-                            thinkingSignature = sig;
-                        if (delta["RedactedThinking"] is IList<String> reds)
-                        {
-                            redactedThinking ??= [];
-                            redactedThinking.AddRange(reds);
-                        }
-
-                        // 合并流式 tool_calls 增量
-                        if (delta.ToolCalls != null)
-                        {
-                            foreach (var tc in delta.ToolCalls)
-                            {
-                                MergeToolCallDelta(toolCalls, tc);
-                            }
-
-                            // 函数名首次已知时立即发出 tool_call_start 事件，打破 SVG/HTML 大参数流式传输期间的 SSE 静默。
-                            // ask_user（检查点）需要前端用完整 arguments 解析问题组，故排除在外（其参数短，不会触发长时间静默）
-                            foreach (var earlyTc in toolCalls)
-                            {
-                                var earlyName = earlyTc.Function?.Name;
-                                if (earlyName.IsNullOrEmpty()) continue;
-                                if (earlyName.EqualIgnoreCase("ask_user")) continue;
-                                if (earlyTc.Id.IsNullOrEmpty()) continue;
-                                if (!earlyStartedToolIds.Add(earlyTc.Id)) continue;
-                                yield return new ChatResponse
-                                {
-                                    ToolCallEvents = [new ToolCallEventInfo("start", earlyTc.Id, earlyName, null)]
-                                };
-                            }
-                        }
+                        yield return new ChatResponse { ToolCallEvents = [earlyEvent] };
                     }
                 }
 
@@ -571,32 +529,26 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 // 尽早原则：多轮场景下（有历史轮累计量），每个含 Usage 的 chunk 后
                 // 立即追加一个运行时累计总量 chunk，让消费方随时能获取到正确的跨轮累计值
                 if (chunk.Usage != null && accumulatedUsage != null)
-                    yield return new ChatResponse { Usage = accumulatedUsage.Add(iterUsage!) };
+                    yield return new ChatResponse { Usage = accumulatedUsage.Add(round.Usage!) };
             }
 
             // 跨轮 Token 累加：将本轮 Usage 加到全局累加值。
             // 部分本地 OpenAI 兼容网关不支持 stream_options.include_usage，整轮无 Usage，
             // 此时按请求消息与输出文本估算，保证前端仍能展示 Token 消耗（标记 Estimated）
-            var usageEstimated = false;
-            if (iterUsage == null)
-            {
-                iterUsage = EstimateRoundUsage(workMessages, toolsTokens, contentSb, reasoningSb, toolCalls);
-                usageEstimated = iterUsage != null;
-            }
-            accumulatedUsage = AccumulateUsage(accumulatedUsage, iterUsage, workMessages, state);
+            var usageEstimated = round.TryEstimateUsage(workMessages, toolsTokens);
+            accumulatedUsage = ToolUsageAccumulator.AccumulateUsage(accumulatedUsage, round.Usage, workMessages, state);
 
             // 已流式累积到工具调用即为工具回合：少数网关整个回合只补发 finish_reason=stop（从不发送 tool_calls），
             // 若再按 finish_reason 判定，会把该轮的中间叙述误当最终答案提前收尾，工具也不会执行。
             // 与非流式路径一致：只看是否收到工具调用
-            var isToolRound = toolCalls.Count > 0 || finishReason.EqualIgnoreCase("tool_calls");
+            var isToolRound = toolCalls.Count > 0 || round.FinishReason.EqualIgnoreCase("tool_calls");
 
             if (!isToolRound || toolCalls.Count == 0)
             {
-                contentSb.Return();
-                reasoningSb.Return();
+                round.ReleaseBuffers();
                 // 估算兜底：本轮没有真实 Usage chunk，补发累计总量，否则上层收不到 Token 统计。
                 // 兜底：最终轮无 Usage chunk 但存在历史轮（极少见），补发累计总量
-                if ((usageEstimated || iterUsage == null) && accumulatedUsage != null)
+                if ((usageEstimated || round.Usage == null) && accumulatedUsage != null)
                     yield return new ChatResponse { Usage = accumulatedUsage };
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
@@ -607,10 +559,9 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 混合工具分流：含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）的轮次整轮透传——
             // 不执行、不追加 tool 结果，仅补发 start/done 事件，由客户端执行后在下一次请求回传
-            if (HasClientToolCalls(toolCalls, toolMap, providerToolNames))
+            if (plan.HasClientToolCalls(toolCalls))
             {
-                contentSb.Return();
-                reasoningSb.Return();
+                round.ReleaseBuffers();
                 state.StopReason = ToolLoopStopReason.Passthrough;
                 WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
                 foreach (var tc in toolCalls)
@@ -620,7 +571,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, args)] };
                     yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("done", tc.Id, tc.Function.Name, args)] };
                 }
-                if ((usageEstimated || iterUsage == null) && accumulatedUsage != null)
+                if ((usageEstimated || round.Usage == null) && accumulatedUsage != null)
                     yield return new ChatResponse { Usage = accumulatedUsage };
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
@@ -645,16 +596,16 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     tc.Function.Arguments = "{}";
             }
 
-            var assistantContent = contentSb.Return(true);
-            var assistantReasoning = reasoningSb.Return(true);
+            var assistantContent = round.TakeContent();
+            var assistantReasoning = round.TakeReasoning();
 
             // 构建本轮聚合响应，供工具上下文访问（流式下每轮由多个 chunk 拼合，工具通过 ToolCallContext.Response 读取本轮模型输出）
-            var roundResponse = BuildRoundResponse(assistantContent, assistantReasoning, toolCalls, finishReason);
+            var roundResponse = round.BuildRoundResponse();
 
             // 追加 assistant 消息（思考签名/redacted_thinking 放入 Items 原样回传，ToolCalls 浅拷贝隔离后续修改）
             var assistantItems = new Dictionary<String, Object?>();
-            if (thinkingSignature != null) assistantItems["Signature"] = thinkingSignature;
-            if (redactedThinking != null) assistantItems["RedactedThinking"] = redactedThinking;
+            if (round.ThinkingSignature != null) assistantItems["Signature"] = round.ThinkingSignature;
+            if (round.RedactedThinking != null) assistantItems["RedactedThinking"] = round.RedactedThinking;
 
             workMessages.Add(new ChatMessage
             {
@@ -669,7 +620,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             if (await CreateDeferredApprovalsAsync(toolCalls, state, cancellationToken).ConfigureAwait(false))
             {
                 var pendingRun = BuildRunResult(state, accumulatedUsage);
-                await FireApprovalRequiredAsync(pendingRun, cancellationToken, request).ConfigureAwait(false);
+                await ToolLoopEventDispatcher.FireApprovalRequiredAsync(pendingRun, cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
                 yield return new ChatResponse { ToolRun = pendingRun };
                 yield break;
             }
@@ -687,7 +638,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 if (tc.Function == null) continue;
 
                 // 去重/失败拦截命中：返回占位任务且不 yield start（前端不渲染重复卡片）
-                var skip = TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
+                var skip = resultPipeline.TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
                 if (skip != null)
                 {
                     tasks[i] = Task.FromResult(skip);
@@ -695,7 +646,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 }
 
                 // 预算不足：不执行，回一个错误结果保持调用-结果配对，循环在本轮结束后停止
-                if (!TryReserveToolCall(budget, state))
+                if (!runGuard.TryReserveToolCall(budget, state))
                 {
                     state.RejectedCalls++;
                     tasks[i] = Task.FromResult<IToolResult>(ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed.")));
@@ -706,7 +657,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 // 前端 ToolCallBadge 展示、ask_user 解析问题组都需要完整参数，不截断）
                 // 上下文只建一次，先交给回调写会话信息；start 事件仍使用回调之后才产出的完整参数
                 var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DirectToolNames = directToolNames };
-                await FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request).ConfigureAwait(false);
+                await ToolLoopEventDispatcher.FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                 yield return new ChatResponse
                 {
                     ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, tc.Function.Arguments)]
@@ -728,14 +679,14 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
                 var toolResult = await tasks[i].ConfigureAwait(false);
                 roundResults.Add(toolResult);
-                await FireToolCompletedAsync(tc.Function.Name, tc.Function.Arguments, toolResult, cancellationToken, request).ConfigureAwait(false);
-                var evt = CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iteration + 1, request, state);
+                await ToolLoopEventDispatcher.FireToolCompletedAsync(tc.Function.Name, tc.Function.Arguments, toolResult, cancellationToken, request, OnToolCompleted, ToolObservers, WriteLog).ConfigureAwait(false);
+                var evt = resultPipeline.CollectToolResult(workMessages, dedupCache, tc, toolResult, toolResults, roundSummaries, sessionDedupKeys, iteration + 1, request, state);
                 if (evt != null)
                     yield return new ChatResponse { ToolCallEvents = [evt] };
             }
 
             // 连续失败检测：整轮所有工具均失败时递增，任一成功则归零。达到升级阈值时注入警告消息
-            EvaluateFailureAndEscalate(roundSummaries, workMessages, state);
+            runGuard.EvaluateFailureAndEscalate(roundSummaries, workMessages, state);
 
             // 工具结果主动停止（如 ask_user 超时）：结果已完整回传，不再发起下一轮模型调用
             if (ShouldStopAfterTool != null && roundResults.Any(ShouldStopAfterTool))
@@ -745,10 +696,10 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 触发循环迭代回调（检查点持久化等），回调异常不中断循环
-            FireLoopIteration(iteration, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request);
+            ToolLoopEventDispatcher.FireLoopIteration(iteration, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
 
             // 轮次结束回调：允许宿主注入工作便签/完成验证，影响下一次模型请求
-            await FireTurnEndAsync(new ToolLoopTurnContext
+            await ToolLoopEventDispatcher.FireTurnEndAsync(new ToolLoopTurnContext
             {
                 Iteration = iteration + 1,
                 MaxIterations = maxIterations,
@@ -757,7 +708,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolResults = roundSummaries,
                 Messages = workMessages,
                 IsLastIteration = iteration + 1 >= maxIterations,
-            }, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
             if (state.BudgetExhausted)
@@ -767,7 +718,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 若本轮所有工具结果均无 LLM 受众内容，继续循环无意义，直接退出
-            if (toolCalls.All(call => call.Function?.Name is not null && !HasLlmAudience(toolResults, call.Function.Name)))
+            if (toolCalls.All(call => call.Function?.Name is not null && !ToolResultPipeline.HasLlmAudience(toolResults, call.Function.Name)))
             {
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
@@ -781,60 +732,19 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
     #region 辅助
 
-    /// <summary>单次工具循环的请求级状态。所有状态随方法局部变量创建，保证同一个客户端实例可被并发请求共享</summary>
-    private sealed class LoopState
-    {
-        public Dictionary<String, String> FailedKeys { get; } = new(StringComparer.Ordinal);
-        public Dictionary<String, Int32> CallCounts { get; } = new(StringComparer.Ordinal);
-        public List<ToolCallSummary> Steps { get; } = [];
-        public List<ToolApprovalRequest> PendingApprovals { get; } = [];
-        public List<ChatMessage>? Messages { get; set; }
-        public Stopwatch Watch { get; } = Stopwatch.StartNew();
-        public Int32 FallbackEstimatedTokens;
-        public StepFailureState Failure { get; } = new();
-        public Int32 ModelCalls;
-        public Int32 ToolCalls;
-        public Int32 RejectedCalls;
-        public ToolLoopStopReason StopReason = ToolLoopStopReason.Completed;
-        public Boolean BudgetExhausted;
-    }
-
     /// <summary>解析本次运行预算。客户端属性优先，其次读取 <see cref="ToolSetting"/> 实现上的预算</summary>
     private RunBudget? ResolveBudget() => Budget ?? (ToolSetting as IToolRunBudgetSetting)?.Budget;
 
-    /// <summary>模型调用前的预算检查。超限时把终止原因写进本次运行状态</summary>
-    private Boolean IsModelBudgetExhausted(RunBudget? budget, LoopState state)
-    {
-        if (!BudgetPolicy.IsModelBudgetExhausted(budget, state.ModelCalls, state.Watch.Elapsed)) return false;
-        state.StopReason = ToolLoopStopReason.BudgetExhausted;
-        state.BudgetExhausted = true;
-        return true;
-    }
+    /// <summary>创建读取当前实例策略与配置的结果处理协作者；不缓存配置值</summary>
+    private ToolResultPipeline CreateResultPipeline()
+        => new(() => DedupPolicy, () => ToolResultFactory, () => ToolSetting, () => ResultStorage, ResolveBudget, WriteLog);
 
-    /// <summary>工具调用前的预算检查。通过时累计工具调用数；超限时置终止原因并返回 false</summary>
-    private Boolean TryReserveToolCall(RunBudget? budget, LoopState state)
-    {
-        if (!BudgetPolicy.TryReserveToolCall(budget, state.ToolCalls, state.Watch.Elapsed))
-        {
-            state.StopReason = ToolLoopStopReason.BudgetExhausted;
-            state.BudgetExhausted = true;
-            return false;
-        }
-        state.ToolCalls++;
-        return true;
-    }
-
-    /// <summary>构造不携带工具的请求选项，用于最后一轮强制模型用文字回答</summary>
-    private static ChatOptions CreateOptionsWithoutTools(IChatRequest? request)
-    {
-        var options = MergeToolOptions(request, []);
-        options.Tools = null;
-        options.ToolChoice = null;
-        return options;
-    }
+    /// <summary>创建读取当前实例策略与配置的运行守卫；不缓存配置值</summary>
+    private ToolRunGuard CreateRunGuard()
+        => new(() => BudgetPolicy, () => FailurePolicy, () => ContextFoldPolicy, () => EscalationThreshold, ResolveBudget, WriteLog);
 
     /// <summary>把本次运行状态固化为结果对象，并同步兼容属性</summary>
-    private ToolRunResult BuildRunResult(LoopState state, UsageDetails? usage)
+    private ToolRunResult BuildRunResult(ToolStepRunState state, UsageDetails? usage)
     {
         var result = new ToolRunResult
         {
@@ -862,364 +772,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         return cr;
     }
 
-    /// <summary>工具执行前的跳过判定：同轮/跨轮去重命中与跨轮重复失败拦截返回占位结果（不执行工具，前端不渲染卡片）；
-    /// 未命中返回 null，由调用方启动真实执行。是否跳过需在执行前显式得知（决定流式 start 事件与占位分支），
-    /// 不能依赖任务完成状态判断——真实执行的 async 任务在同步完成的工具下也可能立即完成</summary>
-    /// <param name="tc">工具调用</param>
-    /// <param name="dedupKeys">同轮去重集合（同名同参只执行第一次，轮级）</param>
-    /// <param name="sessionDedupKeys">请求级跨轮去重集合（show_* 工具整请求只执行一次）</param>
-    /// <param name="state">本次请求的运行状态</param>
-    /// <returns>占位结果（去重/失败拦截命中）；未命中返回 null 表示应正常执行</returns>
-    private IToolResult? TrySkipToolCall(ToolCall tc, HashSet<String> dedupKeys, HashSet<String> sessionDedupKeys, LoopState state)
-    {
-        var name = tc.Function!.Name;
-
-        // 去重命中：直接返回占位结果，不执行工具
-        var dup = TryBuildDedupResult(name, tc.Function.Arguments, dedupKeys, sessionDedupKeys);
-        if (dup != null)
-        {
-            state.RejectedCalls++;
-            return dup;
-        }
-
-        // 跨轮重复失败拦截：相同工具+参数已在本请求失败过 → 不再执行，回传失败原因引导模型修改参数/换工具
-        var failedKey = name + "|" + (tc.Function.Arguments ?? "");
-        if (!name.EqualIgnoreCase("ask_user") && state.FailedKeys.TryGetValue(failedKey, out var failedReason))
-        {
-            state.RejectedCalls++;
-            return ToolResultFactory.BuildRepeatFailureResult(name, failedReason);
-        }
-
-        // 单调用重复上限：同名同参调用次数达到上限时只拒绝本次调用，循环继续
-        var maxRepeated = ResolveBudget()?.MaxRepeatedCalls ?? 0;
-        if (maxRepeated > 0 && !name.EqualIgnoreCase("ask_user"))
-        {
-            state.CallCounts.TryGetValue(failedKey, out var count);
-            state.CallCounts[failedKey] = ++count;
-            if (count > maxRepeated)
-            {
-                state.RejectedCalls++;
-                return ToolResultHelper.Error("REPEATED_CALL_LIMIT", L.T("Tool {0} has been called with the same arguments {1} times; this call was rejected. Use the existing results or change the arguments.", name, count - 1));
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>处理单个工具执行结果：去重复用（占位换缓存）、失败登记、追加 role=tool 回喂消息，更新工具结果表与轮摘要。
-    /// 返回流式需产出的事件数据（成功 done / 失败 error；Value=用户完整内容，LlmResult=截断后内容），同步忽略返回值。
-    /// 工作消息/去重缓存/失败登记等可变状态由调用方持有并以参数传入（就地更新）</summary>
-    /// <param name="workMessages">工作消息列表（追加 role=tool 回喂消息）</param>
-    /// <param name="dedupCache">请求级去重复用缓存（同名同参首次结果复用）</param>
-    /// <param name="tc">工具调用</param>
-    /// <param name="toolResult">工具执行结果</param>
-    /// <param name="toolResults">本轮工具结果表（按工具名）</param>
-    /// <param name="roundSummaries">本轮工具调用摘要</param>
-    /// <param name="sessionDedupKeys">请求级跨轮去重键集合</param>
-    /// <param name="round">当前 LLM 轮次（从 1 开始），随事件传给上层用于历史回放</param>
-    /// <param name="request">当前请求，用于读取会话编号做工具结果隔离</param>
-    /// <param name="state">本次请求的运行状态</param>
-    /// <returns>流式需产出的事件数据；无 LLM 受众占位等场景调用方无需 yield 时返回 null 由调用方决定</returns>
-    private ToolCallEventInfo? CollectToolResult(List<ChatMessage> workMessages, Dictionary<String, IToolResult> dedupCache,
-        ToolCall tc, IToolResult toolResult, Dictionary<String, IToolResult> toolResults, List<ToolCallSummary> roundSummaries,
-        HashSet<String> sessionDedupKeys, Int32 round, IChatRequest? request, LoopState state)
-    {
-        var name = tc.Function!.Name;
-
-        // 去重复用：占位结果且缓存已有首次结果 → 替换为复用结果（用户端完整展示，LLM 端简短说明不重复消耗 Token）；
-        // 首次成功执行 → 写入缓存供后续去重复用
-        var key = name + "|" + (tc.Function.Arguments ?? "");
-        if (toolResult is ToolResult { IsError: false } tr && tr["DedupPlaceholder"] is true
-            && dedupCache.TryGetValue(key, out var cached) && cached != null)
-            toolResult = ToolResultFactory.BuildReuseResult(name, cached);
-        else if (!toolResult.IsError && ToolResultHelper.ProjectUser(toolResult) != null)
-        {
-            dedupCache[key] = toolResult;
-            // show_* 跨轮去重：仅首次真实执行成功后才占键（T-4——原在执行前占键：首次执行失败后模型重试
-            // 会被去重当"已跳过执行"成功语义回喂，吞掉失败反馈；且与跨轮失败自修复引导矛盾）
-            if (name.StartsWith("show_", StringComparison.OrdinalIgnoreCase)
-                && toolResult is ToolResult t2 && t2["DedupPlaceholder"] is not true)
-                sessionDedupKeys.Add(key);
-        }
-
-        // 失败登记：同参失败写入请求级集合，供后续轮次相同调用直接拦截（防反复重试同一失败调用）
-        if (toolResult.IsError && !state.FailedKeys.ContainsKey(key))
-        {
-            var reason = ToolResultHelper.ProjectUser(toolResult) ?? ToolResultHelper.ProjectLlm(toolResult, name);
-            state.FailedKeys[key] = ToolResultHelper.TruncateSummary(reason) ?? "Unknown error";
-        }
-
-        var elapsedMs = toolResult is ToolResult tr2 ? tr2["ElapsedMs"].ToLong() : 0;
-        toolResults[name] = toolResult;
-        var summary = new ToolCallSummary(name, toolResult.IsError, elapsedMs);
-        roundSummaries.Add(summary);
-        state.Steps.Add(summary);
-
-        // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
-        var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
-        var llmResult = TruncateResult(llmContent, tc.Id, name, request?.ConversationId);
-        workMessages.Add(new ChatMessage
-        {
-            Role = "tool",
-            ToolCallId = tc.Id,
-            Content = llmResult
-        });
-
-        // SSE 事件数据（流式方 yield）：取用户内容（不截断——ToolResultMaxChars 仅控制发给 AI 的内容长度，
-        // 给用户展示的 SVG/HTML/图表 JSON 必须完整，否则前端解析失败）
-        var userContent = ToolResultHelper.ProjectUser(toolResult);
-        var eventType = toolResult.IsError ? "error" : "done";
-        // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
-        // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
-        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, llmResult, round);
-    }
-
-    /// <summary>累加每轮 LLM 调用的 Token 用量（N 次工具调用 = N+1 次 LLM 调用，每轮都有独立 Usage）。
-    /// API 缺失 Usage 时回退基于工作消息的字符估算</summary>
-    /// <param name="accumulated">既有累计值（跨轮，可为 null）</param>
-    /// <param name="usage">本轮 Usage，可为 null（缺失时走回退估算）</param>
-    /// <param name="workMessages">当前工作消息（回退估算依据）</param>
-    /// <param name="state">本次请求的运行状态</param>
-    /// <returns>累加后的新累计值（缺失时返回原值）</returns>
-    private UsageDetails? AccumulateUsage(UsageDetails? accumulated, UsageDetails? usage, List<ChatMessage> workMessages, LoopState state)
-    {
-        if (usage != null)
-        {
-            DefaultSpan.Current?.AppendTag($"Tokens: {usage.InputTokens}+{usage.OutputTokens}={usage.TotalTokens}");
-            return accumulated?.Add(usage) ?? usage;
-        }
-
-        state.FallbackEstimatedTokens += TokenEstimator.EstimateTokens(workMessages);
-        return accumulated;
-    }
-
-    /// <summary>累计非流式一轮调用的用量；服务商未返回 Usage 时按请求消息、输出与工具调用参数估算</summary>
-    /// <param name="accumulated">此前轮次的累计用量</param>
-    /// <param name="response">本轮模型响应</param>
-    /// <param name="workMessages">本轮发送的工作消息</param>
-    /// <param name="toolsTokens">工具定义的 Token 估算</param>
-    /// <param name="state">本次运行状态</param>
-    /// <returns>累计用量</returns>
-    private UsageDetails? AccumulateResponseUsage(UsageDetails? accumulated, IChatResponse response, List<ChatMessage> workMessages, Int32 toolsTokens, LoopState state)
-    {
-        if (response.Usage != null) return accumulated?.Add(response.Usage) ?? response.Usage;
-
-        var msg = response.Messages?.FirstOrDefault()?.Message ?? response.Messages?.FirstOrDefault()?.Delta;
-        var contentSb = Pool.StringBuilder.Get();
-        contentSb.Append(response.Text);
-        var reasoningSb = Pool.StringBuilder.Get();
-        if (msg?.ReasoningContent is { Length: > 0 } reasoning) reasoningSb.Append(reasoning);
-        List<ToolCall> toolCalls = msg?.ToolCalls?.ToList() ?? [];
-        var usage = EstimateRoundUsage(workMessages, toolsTokens, contentSb, reasoningSb, toolCalls);
-        contentSb.Return(true);
-        reasoningSb.Return(true);
-        return AccumulateUsage(accumulated, usage, workMessages, state);
-    }
-
-    /// <summary>整轮未返回 Usage 时按请求消息、工具定义与本轮输出文本估算消耗。
-    /// 估算结果标记 <see cref="UsageDetails.Estimated"/>，仅供界面展示，不代表计费数据</summary>
-    private static UsageDetails? EstimateRoundUsage(List<ChatMessage> workMessages, Int32 toolsTokens, System.Text.StringBuilder contentSb, System.Text.StringBuilder reasoningSb, List<ToolCall> toolCalls)
-    {
-        if (workMessages.Count == 0) return null;
-
-        var input = TokenEstimator.EstimateTokens(workMessages) + toolsTokens;
-        var output = TokenEstimator.EstimateTokens(contentSb.ToString()) + TokenEstimator.EstimateTokens(reasoningSb.ToString());
-        foreach (var tc in toolCalls)
-        {
-            var args = tc.Function?.Arguments;
-            if (!args.IsNullOrEmpty()) output += TokenEstimator.EstimateTokens(args);
-        }
-
-        return new UsageDetails
-        {
-            InputTokens = input,
-            OutputTokens = output,
-            TotalTokens = input + output,
-            Estimated = true,
-        };
-    }
-
-    /// <summary>构建流式单轮聚合响应。流式下每轮由多个 chunk 拼合，供工具方法通过 <see cref="ToolCallContext.Response"/> 访问本轮模型输出</summary>
-    /// <param name="content">本轮正文内容</param>
-    /// <param name="reasoning">本轮思考内容</param>
-    /// <param name="toolCalls">本轮工具调用列表</param>
-    /// <param name="finishReason">本轮结束原因（API 字符串）</param>
-    /// <returns>聚合后的单轮响应</returns>
-    private static ChatResponse BuildRoundResponse(String? content, String? reasoning, List<ToolCall> toolCalls, String? finishReason)
-    {
-        var response = new ChatResponse { Object = "chat.completion.chunk" };
-        var choice = response.Add(content, reasoning, FinishReasonHelper.Parse(finishReason));
-        if (toolCalls.Count > 0)
-        {
-            choice.Message ??= new ChatMessage { Role = "assistant" };
-            choice.Message.ToolCalls = toolCalls.ToList();
-        }
-        return response;
-    }
-
-    /// <summary>触发工具循环迭代回调（检查点持久化等）。同步异常与异步异常均记录日志，不中断工具循环</summary>
-    /// <param name="iteration">当前迭代轮次（0-based）</param>
-    /// <param name="maxIterations">最大迭代轮次</param>
-    /// <param name="accumulatedUsage">累计 Token 用量</param>
-    /// <param name="roundSummaries">本轮工具调用摘要</param>
-    /// <param name="cancellationToken">取消令牌</param>
-    /// <param name="state">本次请求的运行状态</param>
-    private void FireLoopIteration(Int32 iteration, Int32 maxIterations, UsageDetails? accumulatedUsage, List<ToolCallSummary> roundSummaries, CancellationToken cancellationToken, LoopState state, IChatRequest? request)
-    {
-        if (OnLoopIteration == null && ToolObservers.Count == 0) return;
-
-        var totalTokens = accumulatedUsage?.TotalTokens ?? state.FallbackEstimatedTokens;
-        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, roundSummaries, state.Failure.ConsecutiveFailureRounds);
-        if (OnLoopIteration != null)
-        {
-            try
-            {
-                var task = OnLoopIteration.Invoke(loopState, cancellationToken);
-                if (task != null)
-                    _ = task.ContinueWith(t =>
-                    {
-                        if (t.IsFaulted)
-                            WriteLog("Tool loop iteration callback failed: {0}", t.Exception?.GetBaseException().Message ?? "");
-                    }, TaskScheduler.Default);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool loop iteration callback failed: {0}", ex.Message);
-            }
-        }
-
-        if (ToolObservers.Count == 0) return;
-
-        var chatContext = GetChatContext(request);
-        foreach (var observer in ToolObservers)
-        {
-            try
-            {
-                var task = observer.OnLoopIterationAsync(chatContext, loopState, cancellationToken).AsTask();
-                if (task != null)
-                    _ = task.ContinueWith(t =>
-                    {
-                        if (t.IsFaulted)
-                            WriteLog("Tool loop observer failed: {0}", t.Exception?.GetBaseException().Message ?? "");
-                    }, TaskScheduler.Default);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool loop observer failed: {0}", ex.Message);
-            }
-        }
-    }
-
-    /// <summary>触发工具开始执行前的回调。回调拿到的就是实际传给工具的上下文；异常只记日志，不阻断执行</summary>
-    private async Task FireToolStartingAsync(String toolName, String? arguments, ToolCallContext context, CancellationToken cancellationToken, IChatRequest? request)
-    {
-        if (OnToolStarting != null)
-        {
-            try
-            {
-                await OnToolStarting(toolName, arguments, context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool starting callback failed for {0}: {1}", toolName, ex.Message);
-            }
-        }
-
-        if (ToolObservers.Count == 0) return;
-
-        var chatContext = GetChatContext(request);
-        foreach (var observer in ToolObservers)
-        {
-            try
-            {
-                await observer.OnToolStartingAsync(chatContext, toolName, arguments, context, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool starting observer failed for {0}: {1}", toolName, ex.Message);
-            }
-        }
-    }
-
-    /// <summary>触发工具执行后回调。回调异常只记录日志，不中断工具执行</summary>
-    private async Task FireToolCompletedAsync(String toolName, String? arguments, IToolResult result, CancellationToken cancellationToken, IChatRequest? request)
-    {
-        if (OnToolCompleted != null)
-        {
-            try
-            {
-                await OnToolCompleted(toolName, arguments, result, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool completed callback failed for {0}: {1}", toolName, ex.Message);
-            }
-        }
-
-        if (ToolObservers.Count == 0) return;
-
-        var chatContext = GetChatContext(request);
-        foreach (var observer in ToolObservers)
-        {
-            try
-            {
-                await observer.OnToolCompletedAsync(chatContext, toolName, arguments, result, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool completed observer failed for {0}: {1}", toolName, ex.Message);
-            }
-        }
-    }
-
-    /// <summary>触发轮次结束回调。回调异常只记录日志；回调可修改上下文中的消息列表</summary>
-    private async Task FireTurnEndAsync(ToolLoopTurnContext context, CancellationToken cancellationToken)
-    {
-        if (OnTurnEnd == null) return;
-
-        try
-        {
-            await OnTurnEnd(context, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            WriteLog("Tool turn-end callback failed: {0}", ex.Message);
-        }
-    }
-
-    /// <summary>触发审批挂起回调。回调异常只记录日志，不改变停止原因</summary>
-    private async Task FireApprovalRequiredAsync(ToolRunResult run, CancellationToken cancellationToken, IChatRequest? request)
-    {
-        if (OnApprovalRequired != null)
-        {
-            try
-            {
-                await OnApprovalRequired(run, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool approval-required callback failed: {0}", ex.Message);
-            }
-        }
-
-        if (ToolObservers.Count == 0) return;
-
-        var chatContext = GetChatContext(request);
-        foreach (var observer in ToolObservers)
-        {
-            try
-            {
-                await observer.OnApprovalRequiredAsync(chatContext, run, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                WriteLog("Tool approval-required observer failed: {0}", ex.Message);
-            }
-        }
-    }
-
-    private static IChatContext? GetChatContext(IChatRequest? request) => request?["IChatContext"] as IChatContext;
-
     /// <summary>恢复待审批工具调用。按审批响应执行或拒绝，已执行的调用写入 tool 消息；仍有未审批项时返回 true</summary>
     private async Task<Boolean> ResumePendingApprovalsAsync(
         List<ChatMessage> workMessages,
@@ -1227,7 +779,9 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         ISet<String>? directToolNames,
         IChatRequest request,
         ISpan? span,
-        LoopState state,
+        ToolStepRunState state,
+        ToolRunGuard runGuard,
+        ToolResultPipeline resultPipeline,
         CancellationToken cancellationToken)
     {
         if (PendingApprovals.Count == 0) return false;
@@ -1270,7 +824,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", name));
             }
-            else if (!TryReserveToolCall(ResolveBudget(), state))
+            else if (!runGuard.TryReserveToolCall(ResolveBudget(), state))
             {
                 state.RejectedCalls++;
                 result = ToolResultHelper.Error("TOOL_BUDGET_EXHAUSTED", L.T("The run budget for tool calls or duration is exhausted; this call was not executed."));
@@ -1279,12 +833,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 // 恢复审批也走同一条回调，宿主在恢复路径依然能关联到本次工具调用
                 var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DirectToolNames = directToolNames };
-                await FireToolStartingAsync(name, args, ctx, cancellationToken, request).ConfigureAwait(false);
+                await ToolLoopEventDispatcher.FireToolStartingAsync(name, args, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                 result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: true).ConfigureAwait(false);
             }
 
-            await FireToolCompletedAsync(name, args, result, cancellationToken, request).ConfigureAwait(false);
-            CollectToolResult(workMessages, dedupCache, tc, result, toolResults, roundSummaries, sessionDedupKeys, 1, request, state);
+            await ToolLoopEventDispatcher.FireToolCompletedAsync(name, args, result, cancellationToken, request, OnToolCompleted, ToolObservers, WriteLog).ConfigureAwait(false);
+            resultPipeline.CollectToolResult(workMessages, dedupCache, tc, result, toolResults, roundSummaries, sessionDedupKeys, 1, request, state);
         }
 
         state.PendingApprovals.Clear();
@@ -1297,70 +851,15 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     }
 
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
-    private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, LoopState state, CancellationToken cancellationToken)
+    private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, ToolStepRunState state, CancellationToken cancellationToken)
     {
-        if (!DeferApprovals) return false;
-        if (ApprovalPolicy == null && ApprovalProvider is not IDeferredToolApprovalProvider) return false;
+        var requests = await ToolApprovalPlanner.CreateDeferredApprovalsAsync(toolCalls, DeferApprovals, ApprovalPolicy, ApprovalProvider, cancellationToken).ConfigureAwait(false);
+        if (requests.Count == 0) return false;
 
-        foreach (var tc in toolCalls)
-        {
-            var name = tc.Function?.Name;
-            if (name.IsNullOrEmpty()) continue;
-            var tier = ApprovalPolicy?.GetToolTier(name) ?? ApprovalProvider!.GetToolTier(name);
-            if (tier != ToolApprovalTier.Ask) continue;
-
-            var request = ApprovalPolicy != null
-                ? await ApprovalPolicy.CreateDeferredApprovalAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false)
-                : await ((IDeferredToolApprovalProvider)ApprovalProvider!).CreateApprovalRequestAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false);
-            if (request == null) continue;
-
-            request.ToolCallId = tc.Id;
-            if (request.ToolName.IsNullOrEmpty()) request.ToolName = name;
-            request.Arguments ??= tc.Function?.Arguments;
-            state.PendingApprovals.Add(request);
-        }
-
-        if (state.PendingApprovals.Count == 0) return false;
-
+        state.PendingApprovals.AddRange(requests);
         state.StopReason = ToolLoopStopReason.WaitingForApproval;
         state.BudgetExhausted = true;
         return true;
-    }
-
-    /// <summary>同轮/跨轮去重检查。命中去重时返回占位结果（ask_user 豁免），未命中返回 null 表示正常执行</summary>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="arguments">参数 JSON 字符串（模型原文）</param>
-    /// <param name="dedupKeys">同轮去重集合（同名同参只执行第一次）</param>
-    /// <param name="sessionDedupKeys">请求级跨轮去重集合（show_* 工具整请求只执行一次）</param>
-    /// <returns>去重占位结果，未命中返回 null</returns>
-    private IToolResult? TryBuildDedupResult(String toolName, String? arguments, HashSet<String> dedupKeys, HashSet<String> sessionDedupKeys)
-    {
-        var kind = DedupPolicy.CheckDuplicate(toolName, arguments, dedupKeys, sessionDedupKeys);
-        if (kind == StepDuplicateKind.PreviousRound)
-        {
-            WriteLog("Skipped duplicate tool call {0} from a previous round", toolName);
-            return ToolResultFactory.BuildDedupResult(toolName, L.T("Duplicate call from a previous round; execution skipped"));
-        }
-        if (kind == StepDuplicateKind.SameRound)
-        {
-            WriteLog("Skipped duplicate tool call {0} in the same round (same name and arguments)", toolName);
-            return ToolResultFactory.BuildDedupResult(toolName, L.T("Duplicate of an earlier call; execution skipped"));
-        }
-        return null;
-    }
-
-    /// <summary>连续失败检测与升级。整轮所有工具均失败时递增计数，任一成功则归零；达到升级阈值时向消息列表注入换思路提示；
-    /// 达到运行预算的硬上限时置 <see cref="ToolLoopStopReason.MaxConsecutiveErrors"/>，由调用方结束循环</summary>
-    /// <param name="roundSummaries">本轮工具调用摘要</param>
-    /// <param name="workMessages">工作消息列表（升级提示注入于此）</param>
-    /// <param name="state">本次请求的运行状态</param>
-    private void EvaluateFailureAndEscalate(List<ToolCallSummary> roundSummaries, List<ChatMessage> workMessages, LoopState state)
-    {
-        if (!FailurePolicy.Evaluate(roundSummaries, workMessages, state.Failure, EscalationThreshold, ResolveBudget())) return;
-
-        state.StopReason = ToolLoopStopReason.MaxConsecutiveErrors;
-        state.BudgetExhausted = true;
-        WriteLog("Tool calls failed for {0} consecutive rounds; aborting the tool loop", state.Failure.ConsecutiveErrorRounds);
     }
 
     /// <summary>发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对。宿主压缩/硬截断可能拆散配对，
@@ -1371,89 +870,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var repair = ToolMessageHelper.RepairToolPairs(workMessages);
         if (repair.Changed)
             WriteLog("Repaired invalid tool message pairs before the LLM call: {0}", repair);
-    }
-
-    /// <summary>上下文窗口预算检查（Token 守卫）。工具结果逐轮累积进消息列表，超限时优先折叠早期已消费
-    /// 工具步、再截断内容、仍超才中断循环。字节不单独守卫：主流 Agent 框架均仅按 token 治理上下文，
-    /// 网关字节上限（LiteLLM 默认 6MB）相对 token 窗口足够宽松（中文 1 token≈3B、ASCII≈4B，≤6B/token），
-    /// Token 预算（窗口×0.85）到位时请求体字节不会先超</summary>
-    /// <remarks>
-    /// <para>预算由请求级 <c>MaxInputTokens</c>（token，模型窗口×0.85）传入。</para>
-    /// <para>降级顺序：① 超折叠阈值（预算×0.6）时折叠早期已消费
-    /// 工具步为摘要，消除每轮整包重发的二次方累积，保留最近一组完整；② 内容截断（只截不删保持
-    /// assistant-tool 配对完整）；③ 全部截到最短仍超限 → 中断循环置 <see cref="ToolLoopStopReason.ContextLimit"/>。</para>
-    /// <para>未设置预算（库直接使用者）时自动禁用，不影响既有行为。</para>
-    /// </remarks>
-    /// <param name="workMessages">当前待发送的消息列表（含已累积的工具结果）</param>
-    /// <param name="toolsTokens">工具 schema 的 Token 估算（循环外一次计算）</param>
-    /// <param name="request">原始请求，读取请求级预算</param>
-    /// <param name="state">本次请求的运行状态</param>
-    /// <returns>超限且无法降级时返回 true，调用方应中断循环</returns>
-    private Boolean CheckContextLimit(List<ChatMessage> workMessages, Int32 toolsTokens, IChatRequest? request, LoopState state)
-    {
-        var maxInput = request?["MaxInputTokens"]?.ToInt() ?? 0;
-        if (maxInput <= 0) return false;
-
-        var estimated = TokenEstimator.EstimateTokens(workMessages) + toolsTokens;
-        DefaultSpan.Current?.AppendTag($"CheckContextLimit Tokens: {estimated} (budget {maxInput})");
-
-        // ① 折叠早期已消费工具步：一旦超过 预算×0.6 即触发，而非等顶到硬预算才一次性压缩，
-        //    使每轮整包重发的体积持续受控于 预算×0.6 附近，消除二次方累积（固定 0.6，平衡保留细节与受控体积）
-        if (estimated >= maxInput * 0.6
-            && ContextFoldPolicy.TryFoldConsumedToolSteps(workMessages, maxInput, toolsTokens))
-        {
-            // 折叠后重新计量；仍超硬预算则继续走下方截断（单组超大结果等场景）
-            estimated = TokenEstimator.EstimateTokens(workMessages) + toolsTokens;
-            MarkBudgetFlag(request, ChatContextKeys.Compacted);
-            WriteLog("Context is near budget (estimated {0:N0} tokens, budget {1:N0}); collapsed earlier tool steps and continuing", estimated, maxInput);
-        }
-
-        // ② 未超硬预算则无需截断/中断
-        if (estimated < maxInput) return false;
-
-        // ③ 超硬预算：先尝试截断消息内容（只截不删，保持 assistant-tool 配对完整），截到预算内则继续循环
-        if (TokenEstimator.TryTruncateToBudget(workMessages, maxInput - toolsTokens))
-        {
-            MarkBudgetFlag(request, ChatContextKeys.HardTruncated);
-            WriteLog("Context budget is near {0:N0} tokens (estimated {1:N0}); truncated tool results and continuing the tool loop", maxInput, estimated);
-            return false;
-        }
-
-        state.StopReason = ToolLoopStopReason.ContextLimit;
-        MarkBudgetFlag(request, ChatContextKeys.EarlyTruncated);
-        WriteLog("Context budget reached {0:N0} tokens (estimated {1:N0}) and cannot be reduced further; aborting the tool loop", maxInput, estimated);
-        return true;
-    }
-
-    /// <summary>记录本轮上下文预算降级标记。写在共享数据字典里，随请求快照落库</summary>
-    /// <param name="request">原始请求，从中取对话上下文</param>
-    /// <param name="key">标记键</param>
-    private static void MarkBudgetFlag(IChatRequest? request, String key)
-    {
-        if (request?["IChatContext"] is IChatContext context) context[key] = true;
-    }
-
-    /// <summary>文本头尾预览。超长时保留头部与尾部各半（结论性信息常在尾部），中略并标注省略字符数；
-    /// 避免盲截只留头部丢失尾部结论；代理对（emoji/生僻汉字）边界安全切分（对标 OpenAI ToolOutputTrimmer 预览策略）</summary>
-    /// <param name="content">原文</param>
-    /// <param name="keepChars">保留字符上限（头尾合计）</param>
-    /// <returns>预览文本；不超长或 keepChars≤0 时原样返回</returns>
-    private static String? TruncatePreview(String? content, Int32 keepChars)
-    {
-        if (String.IsNullOrWhiteSpace(content)) return content;
-        if (keepChars <= 0 || content!.Length <= keepChars) return content;
-
-        var half = Math.Max(1, keepChars / 2);
-        var headLen = half;
-        if (Char.IsHighSurrogate(content[headLen - 1])) headLen--;
-        var tailStart = content.Length - half;
-        if (Char.IsLowSurrogate(content[tailStart])) tailStart++;
-        // keepChars 过小导致头尾重叠时退化为纯头部截断
-        if (headLen >= tailStart) return content.Substring(0, keepChars) + "...";
-
-        var omitted = content.Length - headLen - (content.Length - tailStart);
-        var omittedText = L.T("\n...(Content too long; {0} characters in the middle were omitted, original length {1} characters; narrow the range or call the tool again for the full content)...\n", omitted, content.Length);
-        return content.Substring(0, headLen) + omittedText + content.Substring(tailStart);
     }
 
     /// <summary>按工具名路由到对应 Provider 执行工具调用。未找到则抛 <see cref="InvalidOperationException"/></summary>
@@ -1482,179 +898,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             Tracer = Tracer,
             Log = Log,
         }, cancellationToken);
-    /// <summary>检查指定工具的执行结果是否包含 LLM 受众内容</summary>
-    private static Boolean HasLlmAudience(Dictionary<String, IToolResult> results, String toolName)
-        => results.TryGetValue(toolName, out var result)
-            && (result is IStructuredToolResult { Output: { Json.Length: > 0 } } || result.Contents.Any(c => c.Audience.HasFlag(ToolAudience.Llm)));
-
-    /// <summary>合并流式 tool_call 增量到收集列表。OpenAI 流式协议中 tool_calls 分块到达</summary>
-    private static void MergeToolCallDelta(List<ToolCall> collector, ToolCall delta)
-    {
-        if (delta == null) return;
-
-        ToolCall? existing = null;
-        if (!String.IsNullOrEmpty(delta.Id))
-            existing = collector.FirstOrDefault(t => t.Id == delta.Id);
-        else if (delta.Index != null)
-            existing = collector.FirstOrDefault(t => t.Index == delta.Index);
-        else if (collector.Count > 0)
-            existing = collector[^1];  // 兜底取最后一个（单工具调用时常见）
-
-        if (existing == null)
-        {
-            // 首块可能无 Id（部分网关只发 index 或两者都不带），无 Id 也需创建条目，
-            // 否则该工具调用的所有后续增量块都会因收集器为空而丢失（A-73）
-            collector.Add(new ToolCall
-            {
-                Index = delta.Index,
-                Id = delta.Id ?? String.Empty,
-                Type = delta.Type,
-                Function = new FunctionCall
-                {
-                    Name = delta.Function?.Name ?? String.Empty,
-                    Arguments = delta.Function?.Arguments ?? String.Empty,
-                },
-            });
-            return;
-        }
-
-        if (existing?.Function != null && delta.Function != null)
-        {
-            if (!String.IsNullOrEmpty(delta.Function.Name))
-                existing.Function.Name += delta.Function.Name;
-            if (!String.IsNullOrEmpty(delta.Function.Arguments))
-                existing.Function.Arguments += delta.Function.Arguments;
-        }
-    }
-
-    /// <summary>判断本轮工具调用是否包含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）。含任一客户端工具时整轮透传，
-    /// 由客户端执行后在下一次请求回传；仅当全部工具均为 StarChat 工具（含 SelectedTools 过滤外的目录工具）时才由服务端执行</summary>
-    /// <param name="toolCalls">本轮工具调用列表</param>
-    /// <param name="toolMap">工具名到 Provider 的路由字典（仅当前 SelectedTools 可见工具）</param>
-    /// <param name="providerToolNames">全部 Provider 注册的工具名（不受 SelectedTools 过滤），用于区分客户端工具与目录工具</param>
-    /// <returns>true=含客户端工具，需整轮透传</returns>
-    private static Boolean HasClientToolCalls(IList<ToolCall> toolCalls, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames)
-        => toolCalls.Any(tc => tc.Function?.Name != null
-            && !toolMap.ContainsKey(tc.Function.Name)
-            && !providerToolNames.Contains(tc.Function.Name));
-
-    /// <summary>聚合所有提供者的工具定义，合并 options.Tools，同时建立工具名到 Provider 的路由字典与全部 Provider 工具名集合</summary>
-    private (List<ChatTool> tools, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames) GetMergedTools(IChatRequest? options)
-    {
-        var tools = new List<ChatTool>();
-        var toolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        // 全部 Provider 注册的工具路由（不受 SelectedTools 过滤），用于目录工具识别与同名客户端工具路由
-        var providerNames = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
-        foreach (var provider in Providers)
-        {
-            foreach (var t in provider.GetTools(null))
-            {
-                var n = t.Function?.Name;
-                if (!n.IsNullOrEmpty() && !providerNames.ContainsKey(n))
-                    providerNames[n] = provider;
-            }
-        }
-        foreach (var provider in Providers)
-        {
-            foreach (var t in provider.GetTools(SelectedTools))
-            {
-                var name = t.Function?.Name;
-                if (name == null || !seen.Add(name)) continue;
-
-                tools.Add(t);
-                toolMap[name] = provider;
-            }
-        }
-        if (options?.Tools != null)
-        {
-            // options.Tools 中的工具尝试按名字路由到已有 Provider（同名 StarChat 优先）；
-            // 路由不到且非 Provider 注册 → 客户端工具，整轮透传由客户端执行
-            foreach (var t in options.Tools)
-            {
-                var name = t.Function?.Name;
-                if (!name.IsNullOrEmpty() && !toolMap.ContainsKey(name) && providerNames.TryGetValue(name, out var owner))
-                    toolMap[name] = owner;
-                else if (!name.IsNullOrEmpty() && !providerNames.ContainsKey(name))
-                    WriteLog("Tool {0} in options.Tools has no provider route; it will be passed through to the client", name);
-                tools.Add(t);
-            }
-        }
-
-        // 埋点：记录注入给 LLM 的工具名单和 schema 总字符长度，便于评估 token 消耗
-        if (tools.Count > 0)
-        {
-            var toolNames = String.Join(",", tools.Select(t => t.Function?.Name).Where(n => !n.IsNullOrEmpty()));
-            using var schemaSpan = Tracer?.NewSpan("ai:tool:schema", null, tools.Count);
-            schemaSpan?.AppendTag(toolNames);
-        }
-
-        // 工具描述按当前界面语言本地化后再提交 LLM（英文源文 + 词表，缺译文回退源文）
-        return (ToolSchemaLocalizer.Localize(tools), toolMap, [.. providerNames.Keys]);
-    }
-
-    /// <summary>提取直接暴露给模型的工具名集合，供 <see cref="ToolCallContext.DirectToolNames"/> 判定调度器是否被滥用</summary>
-    /// <param name="tools">本轮合并后提交 LLM 的工具定义</param>
-    /// <returns>工具名集合；列表为空时返回 null</returns>
-    private static ISet<String>? GetDirectToolNames(List<ChatTool> tools)
-    {
-        if (tools.Count == 0) return null;
-
-        var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tool in tools)
-        {
-            var name = tool.Function?.Name;
-            if (!name.IsNullOrEmpty()) names.Add(name!);
-        }
-        return names;
-    }
-
-    /// <summary>克隆 ChatOptions 并注入合并后的工具列表（不修改调用方的原始选项）</summary>
-    private static ChatOptions MergeToolOptions(IChatRequest? request, List<ChatTool> mergedTools)
-        => new()
-        {
-            Model = request?.Model,
-            Temperature = request?.Temperature,
-            TopP = request?.TopP,
-            TopK = request?.TopK,
-            MaxTokens = request?.MaxTokens,
-            Stop = request?.Stop,
-            PresencePenalty = request?.PresencePenalty,
-            FrequencyPenalty = request?.FrequencyPenalty,
-            Tools = mergedTools,
-            ToolChoice = request?.ToolChoice ?? "auto",
-            User = request?.User,
-            EnableThinking = request?.EnableThinking,
-            ResponseFormat = request?.ResponseFormat,
-            ParallelToolCalls = request?.ParallelToolCalls,
-            UserId = request?.UserId,
-            ConversationId = request?.ConversationId,
-            // 直接引用共享 request.Items（故意设计）：与 ChatRequest.Create 保持一致，
-            // 工具循环内协议层写入的扩展键值同步反映到原始 request，多轮持续保留。
-            // 勿改为拷贝（A-53 曾误改，已恢复）
-            Items = request?.Items ?? new Dictionary<String, Object?>(),
-        };
-
-    /// <summary>按 <see cref="ToolSetting"/> 的 ToolResultMaxChars 截断过长结果，防止撑满 LLM Context Window。
-    /// 头尾预览策略（保留首尾各半）：避免盲截只留头部丢失位于结果尾部的结论性信息（SQL 汇总、搜索结论常在末尾）。
-    /// 配置了 <see cref="ResultStorage"/> 时，超长结果先完整写盘，上下文只保留预览与回读指针</summary>
-    /// <param name="result">工具原始返回文本</param>
-    /// <param name="toolCallId">工具调用编号，用于外部化后回读</param>
-    /// <param name="toolName">工具名称</param>
-    /// <param name="conversationId">会话编号，用于隔离外部化结果</param>
-    /// <returns>截断后的文本，不超限时原样返回</returns>
-    private String? TruncateResult(String? result, String? toolCallId, String? toolName, String? conversationId)
-    {
-        var maxResultChars = ToolSetting?.ToolResultMaxChars ?? 0;
-        if (maxResultChars <= 0 || result == null || result.Length <= maxResultChars) return result;
-
-        var preview = TruncatePreview(result, maxResultChars);
-        if (ResultStorage == null || toolCallId.IsNullOrEmpty() || conversationId.IsNullOrEmpty()) return preview;
-
-        var pointer = ResultStorage.Save(conversationId, toolCallId, toolName ?? "tool", result);
-        return pointer == null ? preview : preview + "\n\n" + pointer.ToPromptText();
-    }
-
     #endregion
 
     #region 日志
