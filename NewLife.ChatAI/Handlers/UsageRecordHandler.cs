@@ -8,12 +8,12 @@ namespace NewLife.ChatAI.Handlers;
 public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHandler, ITurnSourceScope
 {
     /// <inheritdoc/>
-    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule;
 
     ///// <inheritdoc/>
     //public Task OnBefore(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    /// <summary>轮次完成副作用：在结果保存后写入用量。仅处理 Web 与渠道来源，网关用量仍由网关出口记录。</summary>
+    /// <summary>轮次完成副作用：在结果保存后写入用量。处理 Web、渠道与定时任务来源，网关用量仍由网关出口记录。</summary>
     /// <param name="completed">本轮完成信息</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns></returns>

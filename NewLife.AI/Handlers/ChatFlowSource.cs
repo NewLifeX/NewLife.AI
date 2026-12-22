@@ -19,6 +19,9 @@ public enum ChatFlowSource
     /// <summary>IM/OA 渠道（钉钉/企微/飞书/Webhook → <c>ChannelMessageFlow</c>）</summary>
     Channel = 4,
 
-    /// <summary>所有来源（Web | Gateway | Channel）</summary>
-    All = Web | Gateway | Channel,
+    /// <summary>定时任务（<c>ChatJobSchedulerService</c> → <c>MessageFlowForSchedule</c>）</summary>
+    Schedule = 8,
+
+    /// <summary>所有来源（Web | Gateway | Channel | Schedule）</summary>
+    All = Web | Gateway | Channel | Schedule,
 }

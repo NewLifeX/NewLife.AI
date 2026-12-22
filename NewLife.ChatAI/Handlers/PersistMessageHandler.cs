@@ -17,12 +17,12 @@ namespace NewLife.ChatAI.Handlers;
 public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITurnCompletedHandler, ITurnSourceScope
 {
     /// <summary>按当前领域模式声明可持久化的入口来源，供 TurnProfile 在会话入口筛选</summary>
-    /// <remarks>Web 始终持久化；网关仅在领域模式开启时保留；StarChat 渠道同样由渠道领域模式控制</remarks>
+    /// <remarks>Web 与定时任务始终持久化；网关仅在领域模式开启时保留；StarChat 渠道同样由渠道领域模式控制</remarks>
     public ChatFlowSource SupportedSources
     {
         get
         {
-            var sources = ChatFlowSource.Web;
+            var sources = ChatFlowSource.Web | ChatFlowSource.Schedule;
             if (setting.EnableGatewayDomainMode) sources |= ChatFlowSource.Gateway;
 #if STARCHAT
             if (setting.EnableChannelDomainMode) sources |= ChatFlowSource.Channel;

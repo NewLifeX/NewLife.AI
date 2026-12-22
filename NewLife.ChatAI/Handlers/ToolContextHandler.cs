@@ -34,7 +34,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
 {
     /// <inheritdoc/>
     /// <remarks>网关透传模式下工具由客户端管理，不进入服务端工具选择</remarks>
-    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel;
+    public ChatFlowSource SupportedSources => ChatFlowSource.Web | ChatFlowSource.Channel | ChatFlowSource.Schedule;
 
     /// <inheritdoc/>
     public async ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
