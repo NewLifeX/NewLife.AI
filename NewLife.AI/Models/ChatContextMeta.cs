@@ -152,4 +152,7 @@ public static class ChatContextKeys
 
     /// <summary>当前步骤序号。步骤循环在每次模型调用前写入，供步骤请求策略判断首轮或后续工具轮次</summary>
     public const String StepIndex = "ChatContext.StepIndex";
+
+    /// <summary>步骤循环本步的工具集投影结果（<see cref="NewLife.AI.Tools.ToolSetUpdate"/>）。工具集发生变化时写入，供请求观察者记录 toolset.change</summary>
+    public const String ToolSetUpdate = "ChatContext.ToolSetUpdate";
 }

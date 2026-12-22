@@ -2,9 +2,11 @@ namespace NewLife.AI.Models;
 
 /// <summary>模型路由声明的请求增量能力。所有能力默认关闭，未知路由必须按保守策略处理</summary>
 /// <remarks>
-/// <para>能力只表示“允许”增量投递，不表示请求装配层已经产生增量。当前系统更新在声明
-/// <see cref="SystemInHistory"/> 时改为历史末尾追加 system 消息；工具仍发送当前全量工具表，
-/// 等待工具更新事件投影接入后再按 <see cref="ToolMode"/> 投递。</para>
+/// <para>能力只表示“允许”增量投递。声明 <see cref="SystemInHistory"/> 时系统更新改为追加到历史末尾的 system 消息；
+/// 工具声明 <see cref="ToolAdditionOnly"/> 时，步骤循环会逐步重新扫描可见工具，只有旧前缀定义与顺序不变才把新增工具追加到末尾，
+/// 删除、重排或同名定义变化立即回退为当前完整工具表。</para>
+/// <para>当前协议适配器没有供应商原生的历史内工具声明块，<see cref="ToolsInHistory"/> 暂降级为仅追加；
+/// 实际模式与降级原因记录在 toolset.change 事件中，不在历史消息里伪造工具声明。</para>
 /// <para>声明来自模型设置的显式配置，不按厂商或模型名称猜测；Qwen 等未声明路由一律回退。</para>
 /// </remarks>
 public sealed record ChatRequestCapabilities
@@ -52,9 +54,9 @@ public enum ChatToolUpdateMode
     /// <summary>发送当前完整工具表，未知路由的安全回退</summary>
     FullList = 0,
 
-    /// <summary>保持已有工具前缀不变，仅追加新增工具声明</summary>
+    /// <summary>顶层的完整累计工具表保持旧前缀不变，仅把新增工具追加到末尾；其他变化回退全量</summary>
     AdditionOnly = 1,
 
-    /// <summary>在历史中追加工具新增记录</summary>
+    /// <summary>模型声明希望把工具新增记录追加在历史中；当前适配器无原生支持，实际降级为仅追加并记录原因</summary>
     InHistory = 2,
 }

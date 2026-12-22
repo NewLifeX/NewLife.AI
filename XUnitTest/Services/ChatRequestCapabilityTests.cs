@@ -189,7 +189,7 @@ public class ChatRequestCapabilityTests
     [InlineData(null, ChatToolUpdateMode.FullList)]
     [InlineData("{\"ToolUpdateMode\":\"addition-only\"}", ChatToolUpdateMode.AdditionOnly)]
     [InlineData("{\"ToolUpdateMode\":\"in-history\"}", ChatToolUpdateMode.InHistory)]
-    [DisplayName("工具装配_声明能力只影响策略_当前始终发送完整工具表")]
+    [DisplayName("工具装配_声明能力_首个请求始终发送完整初始工具表")]
     public async Task ToolAssembly_DeclaredCapability_StillSendsFullToolList(String? settings, ChatToolUpdateMode expectedMode)
     {
         var client = new CapturingChatClient();

@@ -175,8 +175,28 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
         if (maxIterations <= 0) maxIterations = 10;
-        // 工具 schema Token 估算在循环外计算一次：工具列表在循环中不变，避免每轮重复序列化
         var toolsTokens = plan.ToolsTokens;
+
+        // 工具更新投影：以首步工具表为基线，步骤间重新扫描提供者。仅声明追加且旧前缀定义/顺序不变时追加到末尾，
+        // 删除、重排、同名定义变化或全量模式统一回退当前完整工具表并重建基线
+        var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
+        var toolBaseline = new List<ChatTool>(plan.MergedTools);
+        void ApplyToolSetUpdate()
+        {
+            request[ChatContextKeys.ToolSetUpdate] = null;
+            var currentPlan = requestComposer.CreatePlan(request);
+            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode);
+            if (update.Change is ToolSetChange.Unchanged or ToolSetChange.Initial) return;
+
+            toolBaseline = [.. update.Tools];
+            plan = currentPlan;
+            workOptions.Tools = toolBaseline;
+            toolMap = currentPlan.ToolMap;
+            directToolNames = currentPlan.DirectToolNames;
+            toolsTokens = TokenEstimator.EstimateTokens(toolBaseline);
+            request[ChatContextKeys.SendToolsTokens] = toolsTokens;
+            request[ChatContextKeys.ToolSetUpdate] = update;
+        }
 
         IChatResponse response = null!;
         var iterations = 0;
@@ -231,6 +251,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            ApplyToolSetUpdate();
             workOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
             state.ModelCalls++;
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
@@ -254,6 +275,17 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 state.StopReason = ToolLoopStopReason.Passthrough;
                 WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
                 break;
+            }
+
+            // 模型调用了尚未直接暴露但已注册的工具时，后续步骤重新扫描并把它追加进工具表
+            if (SelectedTools != null)
+            {
+                foreach (var tc in toolCalls)
+                {
+                    var name = tc.Function?.Name;
+                    if (!name.IsNullOrEmpty() && !SelectedTools.Contains(name))
+                        SelectedTools.Add(name);
+                }
             }
 
             // 追加 assistant 消息（含工具调用，ToolCalls 浅拷贝隔离后续修改）
@@ -441,8 +473,27 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
         if (maxIterations <= 0) maxIterations = 10;
-        // 工具 schema Token 估算在循环外计算一次：工具列表在循环中不变，避免每轮重复序列化
         var toolsTokens = plan.ToolsTokens;
+
+        // 工具更新投影：步骤间重新扫描提供者；仅声明追加且旧前缀不变时把新增工具放到末尾，其余变化回退完整工具表
+        var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
+        var toolBaseline = new List<ChatTool>(plan.MergedTools);
+        void ApplyToolSetUpdate()
+        {
+            request[ChatContextKeys.ToolSetUpdate] = null;
+            var currentPlan = requestComposer.CreatePlan(request);
+            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode);
+            if (update.Change is ToolSetChange.Unchanged or ToolSetChange.Initial) return;
+
+            toolBaseline = [.. update.Tools];
+            plan = currentPlan;
+            workOptions.Tools = toolBaseline;
+            toolMap = currentPlan.ToolMap;
+            directToolNames = currentPlan.DirectToolNames;
+            toolsTokens = TokenEstimator.EstimateTokens(toolBaseline);
+            request[ChatContextKeys.SendToolsTokens] = toolsTokens;
+            request[ChatContextKeys.ToolSetUpdate] = update;
+        }
 
         UsageDetails? accumulatedUsage = null;
 
@@ -510,6 +561,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            ApplyToolSetUpdate();
             workOptions.Items[ChatContextKeys.StepIndex] = iteration;
             state.ModelCalls++;
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(ChatRequest.Create(workMessages, workOptions, stream: true), cancellationToken).ConfigureAwait(false))
