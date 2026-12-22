@@ -49,6 +49,9 @@ public class CodingAgent
     /// <summary>编译修复最大重试次数。默认 3</summary>
     public Int32 MaxFixRetries { get; set; } = 3;
 
+    /// <summary>编译验证委托。为空时调用 <see cref="CodingTools.GetErrorsAsync"/>；返回值以“编译成功”开头表示通过，其余内容作为修复反馈</summary>
+    public Func<CancellationToken, Task<String>>? CompileVerifier { get; set; }
+
     /// <summary>审查修复最大重试次数。默认 3</summary>
     public Int32 MaxReviewRetries { get; set; } = 3;
 
@@ -161,6 +164,10 @@ public class CodingAgent
 
             EmitPhase("Done", "自主编码管道执行完成");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             Log?.Error("Pipeline execution error: {0}", ex.Message);
@@ -208,6 +215,10 @@ public class CodingAgent
             // 工具规划未产出任务，尝试无工具纯文本降级
             WriteLog("Tool mode produced no tasks; falling back to plain-text planning...");
             return await PlanFallbackAsync(requirement, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -259,6 +270,10 @@ public class CodingAgent
             var response = await BaseClient.GetResponseAsync(messages, options, cancellationToken);
             return ParsePlanFromResponse(response?.Text);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return new CodingPlan { Requirement = requirement, Summary = $"降级规划也失败: {ex.Message}" };
@@ -270,6 +285,12 @@ public class CodingAgent
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>编码结果摘要</returns>
     public async Task<String> ImplementAsync(CodingTask task, CancellationToken cancellationToken = default)
+    {
+        var result = await ImplementCoreAsync(task, cancellationToken).ConfigureAwait(false);
+        return result.Text;
+    }
+
+    private async Task<(String Text, String? Error)> ImplementCoreAsync(CodingTask task, CancellationToken cancellationToken)
     {
         var prompt = GetEffectiveImplementPrompt(task);
 
@@ -287,8 +308,10 @@ public class CodingAgent
         };
 
         // 编译-修复闭环
+        String? lastError = null;
         for (var attempt = 0; attempt <= MaxFixRetries; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 if (attempt > 0)
@@ -297,27 +320,55 @@ public class CodingAgent
                     messages.Add(new ChatMessage
                     {
                         Role = "user",
-                        Content = "上一步编译失败，请分析错误并修复代码，然后重新编译验证。",
+                        Content = $"上一步未成功，请分析以下错误并修复代码，然后重新验证：\n\n{lastError}",
                     });
                 }
 
                 var response = toolClient.StreamChatAsync(messages, cancellationToken: cancellationToken);
-                var text = await ReadStreamResponseAsync(response);
-                return text ?? "实现完成（无详细输出）";
+                var text = await ReadStreamResponseAsync(response).ConfigureAwait(false);
+                var output = text ?? "实现完成（无详细输出）";
+                if (task.TaskType == CodingTaskType.Analysis)
+                    return (output, null);
+
+                messages.Add(new ChatMessage { Role = "assistant", Content = output });
+                cancellationToken.ThrowIfCancellationRequested();
+                var compileResult = CompileVerifier != null
+                    ? await CompileVerifier(cancellationToken).ConfigureAwait(false)
+                    : await Tools.GetErrorsAsync().ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (IsCompileSuccess(compileResult))
+                    return (output, null);
+
+                lastError = compileResult.IsNullOrWhiteSpace() ? "编译失败，未返回错误信息" : compileResult;
+                if (attempt >= MaxFixRetries)
+                {
+                    WriteLog("Implementation failed compilation after {0} attempts: {1}", MaxFixRetries, lastError);
+                    return ($"实现失败: 编译未通过\n{lastError}", lastError);
+                }
+                WriteLog("Compilation failed; fixing (attempt {0}/{1}): {2}", attempt + 1, MaxFixRetries, lastError);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
+                lastError = ex.Message;
                 if (attempt >= MaxFixRetries)
                 {
                     WriteLog("Implementation failed after {0} attempts: {1}", MaxFixRetries, ex.Message);
-                    return $"实现失败: {ex.Message}";
+                    return ($"实现失败: {ex.Message}", ex.Message);
                 }
                 WriteLog("Implementation error; retrying: {0}", ex.Message);
             }
         }
 
-        return "实现完成";
+        return ("实现失败", lastError ?? "未知错误");
     }
+
+    private static Boolean IsCompileSuccess(String? result)
+        => !result.IsNullOrWhiteSpace() && result!.TrimStart().StartsWith("编译成功", StringComparison.Ordinal);
 
     /// <summary>审查阶段：按检查清单审查代码</summary>
     /// <param name="code">代码变更摘要</param>
@@ -343,11 +394,31 @@ public class CodingAgent
                 ResponseFormat = new { type = "json_object" },
             };
             var response = await toolClient.GetResponseAsync(messages, options, cancellationToken);
-            return ParseReviewFromResponse(response?.Text) ?? new ReviewResult
+            var raw = response?.Text;
+            var review = ParseReviewFromResponse(raw);
+            if (review != null) return review;
+
+            // 解析失败不能视为通过；把原始输出截短交给修复阶段，同时让本轮明确失败
+            var detail = raw.IsNullOrWhiteSpace() ? "审查模型未返回内容" : raw!;
+            if (detail.Length > 1000) detail = detail[..1000] + "…";
+            return new ReviewResult
             {
-                Passed = true,
-                Summary = "审查完成（无法解析 JSON，默认通过）",
+                Passed = false,
+                Summary = "审查结果无法解析为约定 JSON，按未通过处理",
+                Issues =
+                [
+                    new ReviewIssue
+                    {
+                        Severity = "error",
+                        Description = "审查模型未返回可解析的 JSON 审查结果，无法确认通过。",
+                        Suggestion = detail,
+                    },
+                ],
             };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -386,6 +457,10 @@ public class CodingAgent
         {
             var response = await toolClient.GetResponseAsync((IList<ChatMessage>)messages, null, cancellationToken);
             return response?.Text ?? "修复完成";
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -439,8 +514,16 @@ public class CodingAgent
             EmitPhase("实现", $"执行任务: [{task.Id}] {task.Description}{(isAnalysis ? " (分析)" : "")}");
 
             // Implement
-            var code = await ImplementAsync(task, cancellationToken);
+            var implementation = await ImplementCoreAsync(task, cancellationToken).ConfigureAwait(false);
+            var code = implementation.Text;
             taskResult.Code = code;
+            if (implementation.Error != null)
+            {
+                task.Status = CodingTaskStatus.Failed;
+                taskResult.Error = implementation.Error;
+                WriteLog("Task [{0}] implementation failed: {1}", task.Id, implementation.Error);
+                return taskResult;
+            }
 
             // Analysis 任务：跳过编译修复和审查修复闭环，直接标记完成
             if (isAnalysis)
@@ -475,6 +558,10 @@ public class CodingAgent
             task.Status = review.Passed ? CodingTaskStatus.Completed : CodingTaskStatus.Failed;
 
             WriteLog(review.Passed ? "Task [{0}] passed review" : "Task [{0}] failed review", task.Id);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

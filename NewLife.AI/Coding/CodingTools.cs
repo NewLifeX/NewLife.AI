@@ -201,7 +201,13 @@ public class CodingTools(String? workspacePath = null)
                 var childIndent = isLast ? "    " : "│   ";
                 var name = Path.GetFileName(entry);
 
-                if ((File.GetAttributes(entry) & FileAttributes.Directory) != 0)
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    // 链接可能指向工作区外，只显示链接自身，不递归跟随
+                    sb.AppendLine($"{indent}{prefix}{name}");
+                }
+                else if ((attributes & FileAttributes.Directory) != 0)
                 {
                     sb.AppendLine($"{indent}{prefix}{name}/");
                     ListDirRecursive(entry, indent + childIndent, remainingDepth - 1, sb);
@@ -234,26 +240,54 @@ public class CodingTools(String? workspacePath = null)
         [Description("glob pattern, e.g. **/*.cs")] String pattern,
         [Description("Directory to start searching from; defaults to the workspace root")] String? path = null)
     {
-        var searchRoot = String.IsNullOrEmpty(path) ? WorkspacePath : ResolvePath(path);
-        if (searchRoot == null) return Task.FromResult("Error: 搜索路径超出工作区范围");
-        if (!Directory.Exists(searchRoot))
+        var baseRoot = String.IsNullOrEmpty(path) ? WorkspacePath : ResolvePath(path);
+        if (baseRoot == null) return Task.FromResult("Error: 搜索路径超出工作区范围");
+        if (!Directory.Exists(baseRoot))
             return Task.FromResult($"Error: 目录不存在 - {path ?? WorkspacePath}");
 
         try
         {
-            var results = GlobSearch(searchRoot, pattern, 200);
+            var normalizedPattern = pattern?.Replace('\\', '/').Trim() ?? String.Empty;
+            if (normalizedPattern.Length == 0)
+                return Task.FromResult("Error: 文件搜索模式不能为空");
+            if (Path.IsPathRooted(normalizedPattern) || normalizedPattern.StartsWith("/", StringComparison.Ordinal))
+                return Task.FromResult("Error: 文件搜索模式不能使用绝对路径");
+
+            var parts = normalizedPattern.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0)
+                return Task.FromResult("Error: 文件搜索模式不能为空");
+            if (parts.Any(e => e == ".."))
+                return Task.FromResult("Error: 文件搜索模式不能包含上级目录");
+
+            var starIndex = Array.IndexOf(parts, "**");
+            var recursive = starIndex >= 0;
+            if (recursive && starIndex != parts.Length - 2)
+                return Task.FromResult("Error: 仅支持“**/文件名”形式的递归匹配");
+
+            var prefixCount = recursive ? starIndex : parts.Length - 1;
+            var prefixParts = parts.Take(prefixCount).ToArray();
+            if (prefixParts.Any(e => e.IndexOfAny(['*', '?']) >= 0))
+                return Task.FromResult("Error: 目录部分不支持通配符，仅文件名部分支持 * 和 ?");
+
+            var fileNamePattern = parts[^1];
+            var searchRoot = baseRoot;
+            if (prefixParts.Length > 0)
+            {
+                searchRoot = ResolvePath(Path.Combine(baseRoot, String.Join(Path.DirectorySeparatorChar.ToString(), prefixParts)));
+                if (searchRoot == null)
+                    return Task.FromResult("Error: 搜索路径超出工作区范围");
+            }
+            if (!Directory.Exists(searchRoot))
+                return Task.FromResult($"Error: 目录不存在 - {path ?? WorkspacePath}");
+
+            var results = GlobSearch(searchRoot, fileNamePattern, recursive, 200);
             if (results.Count == 0)
                 return Task.FromResult($"未找到匹配 '{pattern}' 的文件");
 
             var sb = Pool.StringBuilder.Get();
             sb.AppendLine($"找到 {results.Count} 个匹配 '{pattern}' 的文件:");
             foreach (var file in results)
-            {
-                var relativePath = WorkspacePath != null && file.StartsWith(WorkspacePath, StringComparison.OrdinalIgnoreCase)
-                    ? file[(WorkspacePath.Length + 1)..]
-                    : file;
-                sb.AppendLine($"  {relativePath}");
-            }
+                sb.AppendLine($"  {GetRelativeDisplayPath(file)}");
 
             return Task.FromResult(sb.Return(true));
         }
@@ -263,33 +297,25 @@ public class CodingTools(String? workspacePath = null)
         }
     }
 
-    private static List<String> GlobSearch(String root, String pattern, Int32 maxResults)
+    private static List<String> GlobSearch(String root, String pattern, Boolean recursive, Int32 maxResults)
     {
         var results = new List<String>();
-
-        // 简单 glob 解析：将 ** 替换为递归搜索，* 替换为任意文件名
-        var parts = pattern.Replace('\\', '/').Split('/');
-        var searchOption = pattern.Contains("**") ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
-
-        var fileNamePattern = parts[^1];
-        var searchDir = parts.Length > 1 && parts[0] != "**"
-            ? Path.Combine(root, String.Join(Path.DirectorySeparatorChar.ToString(), parts.Take(parts.Length - 1)))
-            : root;
-
-        if (!Directory.Exists(searchDir)) return results;
-
-        try
+        if (recursive)
         {
-            var files = Directory.GetFiles(searchDir, fileNamePattern, searchOption);
-            foreach (var file in files)
+            foreach (var file in EnumerateFilesSafe(root, pattern))
             {
                 results.Add(file);
                 if (results.Count >= maxResults) break;
             }
         }
-        catch
+        else
         {
-            // 权限不足跳过
+            foreach (var file in Directory.GetFiles(root, pattern, SearchOption.TopDirectoryOnly))
+            {
+                if (IsReparsePoint(file)) continue;
+                results.Add(file);
+                if (results.Count >= maxResults) break;
+            }
         }
 
         return results;
@@ -345,10 +371,7 @@ public class CodingTools(String? workspacePath = null)
                         if (results.Count >= max) { cancelled = true; break; }
                         if (regex.IsMatch(line))
                         {
-                            var relativePath = WorkspacePath != null && file.StartsWith(WorkspacePath, StringComparison.OrdinalIgnoreCase)
-                                ? file[(WorkspacePath.Length + 1)..]
-                                : file;
-                            results.Add($"{relativePath}:{lineNo}: {line.Trim()}");
+                            results.Add($"{GetRelativeDisplayPath(file)}:{lineNo}: {line.Trim()}");
                         }
                     }
                 }
@@ -626,12 +649,98 @@ public class CodingTools(String? workspacePath = null)
                 continue;
             }
 
-            foreach (var f in files) yield return f;
+            foreach (var f in files)
+            {
+                if (!IsReparsePoint(f)) yield return f;
+            }
 
             // 按字典序压栈，保证遍历顺序可预期
             foreach (var d in dirs.OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase))
-                stack.Push(d);
+            {
+                if (!IsReparsePoint(d)) stack.Push(d);
+            }
         }
+    }
+
+    private static Boolean IsReparsePoint(String path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private Boolean ContainsReparsePoint(String workspaceRoot, String fullPath)
+    {
+        if (fullPath.Length <= workspaceRoot.Length) return false;
+
+        var relative = fullPath.Substring(workspaceRoot.Length)
+            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (relative.Length == 0) return false;
+
+        var current = workspaceRoot;
+        foreach (var segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(current);
+            }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return false;
+            }
+            catch
+            {
+                return true;
+            }
+
+            if ((attributes & FileAttributes.ReparsePoint) != 0) return true;
+        }
+
+        return false;
+    }
+
+    private static StringComparison PathComparison
+        => Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static String TrimTrailingSeparators(String path)
+    {
+        var root = Path.GetPathRoot(path) ?? String.Empty;
+        return path.Length > root.Length ? path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) : path;
+    }
+
+    private static Boolean IsWithinDirectory(String path, String directory, StringComparison comparison)
+    {
+        if (String.Equals(path, directory, comparison)) return true;
+        if (directory.Length == 0) return false;
+        if (directory[directory.Length - 1] == Path.DirectorySeparatorChar || directory[directory.Length - 1] == Path.AltDirectorySeparatorChar)
+            return path.StartsWith(directory, comparison);
+
+        return path.StartsWith(directory + Path.DirectorySeparatorChar, comparison)
+            || (Path.AltDirectorySeparatorChar != Path.DirectorySeparatorChar && path.StartsWith(directory + Path.AltDirectorySeparatorChar, comparison));
+    }
+
+    private String GetRelativeDisplayPath(String file)
+    {
+        if (WorkspacePath.IsNullOrEmpty()) return file;
+
+        var normalizedWorkspace = TrimTrailingSeparators(Path.GetFullPath(WorkspacePath));
+        var normalizedFile = TrimTrailingSeparators(Path.GetFullPath(file));
+        if (!IsWithinDirectory(normalizedFile, normalizedWorkspace, PathComparison)) return file;
+        if (normalizedFile.Length == normalizedWorkspace.Length) return normalizedFile;
+
+        return normalizedFile.Substring(normalizedWorkspace.Length)
+            .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
     /// <summary>判断文件是否位于构建产物或依赖目录。路径统一为 / 分隔后按忽略大小写匹配，兼容 Windows 与 Linux/macOS</summary>
@@ -664,13 +773,12 @@ public class CodingTools(String? workspacePath = null)
             // 未设置工作区时不限制
             if (String.IsNullOrEmpty(WorkspacePath)) return fullPath;
 
-            var normalizedWorkspace = Path.GetFullPath(WorkspacePath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            var normalizedPath = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var normalizedWorkspace = TrimTrailingSeparators(Path.GetFullPath(WorkspacePath));
+            var normalizedPath = TrimTrailingSeparators(fullPath);
 
-            // 前缀匹配必须校验目录分隔符边界，防止 C:\X\StarChat2 等前缀相同的兄弟目录绕过沙箱
-            return normalizedPath.Equals(normalizedWorkspace, StringComparison.OrdinalIgnoreCase)
-                || normalizedPath.StartsWith(normalizedWorkspace + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                || normalizedPath.StartsWith(normalizedWorkspace + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            // 前缀匹配必须校验目录分隔符边界，并拒绝路径中任一已存在的符号链接/联接点，避免工作区内链接逃逸
+            return IsWithinDirectory(normalizedPath, normalizedWorkspace, PathComparison)
+                && !ContainsReparsePoint(normalizedWorkspace, normalizedPath)
                 ? fullPath
                 : null;
         }
@@ -693,7 +801,15 @@ public class CodingTools(String? workspacePath = null)
             if (!Path.IsPathRooted(path) && !String.IsNullOrEmpty(WorkspacePath))
                 path = Path.Combine(WorkspacePath, path);
 
-            return Path.GetFullPath(path);
+            var fullPath = Path.GetFullPath(path);
+            if (!WorkspacePath.IsNullOrEmpty())
+            {
+                var normalizedWorkspace = TrimTrailingSeparators(Path.GetFullPath(WorkspacePath));
+                var normalizedPath = TrimTrailingSeparators(fullPath);
+                // 词法上仍在工作区内的路径却未通过 ResolvePath，通常是符号链接/联接点；不能把审批提示伪装成外部普通路径
+                if (IsWithinDirectory(normalizedPath, normalizedWorkspace, PathComparison)) return null;
+            }
+            return fullPath;
         }
         catch
         {

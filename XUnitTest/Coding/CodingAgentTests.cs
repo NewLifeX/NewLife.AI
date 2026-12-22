@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Clients;
@@ -34,19 +36,38 @@ public class CodingAgentTests : IDisposable
     private sealed class ScriptedChatClient : IChatClient
     {
         private readonly Queue<String> _responses;
+        private Int32 _calls;
 
         public ScriptedChatClient(params String[] responses) => _responses = new Queue<String>(responses);
 
+        public Int32 Calls => _calls;
+
+        public List<String?> UserMarks { get; } = [];
+
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            _calls++;
+            UserMarks.Add(request.Messages?.LastOrDefault(m => String.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content?.ToString());
             var text = _responses.Count > 0 ? _responses.Dequeue() : "";
             var resp = new ChatResponse();
             resp.Add(text);
             return Task.FromResult<IChatResponse>(resp);
         }
 
-        public IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(
+            IChatRequest request,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _calls++;
+            UserMarks.Add(request.Messages?.LastOrDefault(m => String.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))?.Content?.ToString());
+            var text = _responses.Count > 0 ? _responses.Dequeue() : "";
+            await Task.Yield();
+            var resp = new ChatResponse();
+            resp.AddDelta(text, finishReason: FinishReason.Stop);
+            yield return resp;
+        }
 
         public void Dispose() { }
     }
@@ -133,6 +154,129 @@ public class CodingAgentTests : IDisposable
         Assert.NotNull(report.Plan);
         Assert.Contains("降级规划也失败", report.Plan!.Summary ?? "");
     }
+
+    [Fact]
+    [DisplayName("ImplementAsync—编译失败带着错误反馈重试，第二次通过")]
+    public async Task ImplementAsync_CompileFailure_RetriesWithFeedback()
+    {
+        var client = new ScriptedChatClient("第一版实现", "第二版实现");
+        var agent = CreateAgent(client);
+        agent.MaxFixRetries = 1;
+        var compileCalls = 0;
+        agent.CompileVerifier = _ => Task.FromResult(++compileCalls == 1
+            ? "编译失败 (exit code: 1)\nProgram.cs(1,1): error CS1002: ; expected"
+            : "编译成功，无错误");
+
+        var output = await agent.ImplementAsync(NewModificationTask(), CancellationToken.None);
+
+        Assert.Contains("第二版实现", output);
+        Assert.Equal(2, compileCalls);
+        Assert.Equal(2, client.Calls);
+        Assert.Equal(2, client.UserMarks.Count);
+        Assert.Contains("编译失败", client.UserMarks[1] ?? "");
+    }
+
+    [Fact]
+    [DisplayName("RunAsync—编译仍失败时任务标 Failed，不进入审查也不标记完成")]
+    public async Task RunAsync_CompileFailure_FailsTaskWithoutReview()
+    {
+        var plan = """{"summary":"登录功能","tasks":[{"id":"F001","description":"实现登录接口","dependencies":[],"acceptanceCriteria":["可编译"]}]}""";
+        var client = new ScriptedChatClient(plan, "写入了无法编译的代码");
+        var agent = CreateAgent(client);
+        agent.MaxFixRetries = 0;
+        agent.CompileVerifier = _ => Task.FromResult("编译失败 (exit code: 1)\nProgram.cs(1,1): error CS1002: ; expected");
+
+        var report = await agent.RunAsync("实现登录");
+
+        var result = Assert.Single(report.TaskResults);
+        Assert.Equal(CodingTaskStatus.Failed, result.Task.Status);
+        Assert.False(result.Passed);
+        Assert.Null(result.Review);
+        Assert.Contains("编译", result.Error ?? "");
+        Assert.Equal(2, client.Calls);
+        Assert.False(report.AllPassed);
+    }
+
+    [Fact]
+    [DisplayName("ReviewAsync—审查输出无法解析为 JSON 时默认不通过，并给出修复问题")]
+    public async Task ReviewAsync_InvalidJson_FailsClosed()
+    {
+        var agent = CreateAgent(new ScriptedChatClient("这不是 JSON"));
+
+        var review = await agent.ReviewAsync("修改后的代码", NewModificationTask());
+
+        Assert.False(review.Passed);
+        Assert.NotEmpty(review.Issues);
+        Assert.Contains("无法解析", review.Summary ?? "");
+    }
+
+    [Fact]
+    [DisplayName("PlanAsync—取消令牌触发时向上传播")]
+    public async Task PlanAsync_Canceled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var client = new ScriptedChatClient("计划");
+        var agent = CreateAgent(client);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => agent.PlanAsync("实现登录", cts.Token));
+        Assert.Equal(0, client.Calls);
+    }
+
+    [Fact]
+    [DisplayName("RunAsync—取消令牌触发时向上传播，不吞成报告")]
+    public async Task RunAsync_Canceled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var agent = CreateAgent(new ScriptedChatClient("计划"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => agent.RunAsync("实现登录", cts.Token));
+    }
+
+    [Fact]
+    [DisplayName("ImplementAsync—取消令牌触发时向上传播，不进入降级或重试")]
+    public async Task ImplementAsync_Canceled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var client = new ScriptedChatClient("实现");
+        var agent = CreateAgent(client);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => agent.ImplementAsync(NewModificationTask(), cts.Token));
+        Assert.Equal(0, client.Calls);
+    }
+
+    [Fact]
+    [DisplayName("ReviewAsync—取消令牌触发时向上传播")]
+    public async Task ReviewAsync_Canceled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var agent = CreateAgent(new ScriptedChatClient("审查"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => agent.ReviewAsync("代码", NewModificationTask(), cts.Token));
+    }
+
+    [Fact]
+    [DisplayName("FixAsync—取消令牌触发时向上传播")]
+    public async Task FixAsync_Canceled_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var agent = CreateAgent(new ScriptedChatClient("修复"));
+        IList<ReviewIssue> issues = [new ReviewIssue { Severity = "error", Description = "修复测试" }];
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => agent.FixAsync("代码", issues, NewModificationTask(), cts.Token));
+    }
+
+    private static CodingTask NewModificationTask() => new()
+    {
+        Id = "F001",
+        Description = "修复代码",
+        TaskType = CodingTaskType.Modification,
+        AcceptanceCriteria = ["可编译"],
+    };
 
     private sealed class ThrowingChatClient : IChatClient
     {

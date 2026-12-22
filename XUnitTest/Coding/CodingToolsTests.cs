@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -370,6 +371,160 @@ public class TestClass
 
         var result = await unboundTools.ReadFileAsync(tempFile);
         Assert.Contains("TestClass", result);
+    }
+
+    #endregion
+
+    #region 沙盒绕过
+
+    [Fact]
+    [DisplayName("glob_search—拒绝上级目录和绝对路径模式，不泄露工作区外文件名")]
+    public async Task GlobSearch_TraversalAndRootedPattern_Rejected()
+    {
+        var outsideName = $"{Path.GetFileName(_tempDir)}_glob_{Guid.NewGuid():N}";
+        var parent = Path.GetDirectoryName(_tempDir.TrimEnd(Path.DirectorySeparatorChar))!;
+        var outsideDir = Path.Combine(parent, outsideName);
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(Path.Combine(outsideDir, "secret.txt"), "GLOB-SECRET");
+        try
+        {
+            var traversal = await _tools.GlobSearchAsync($"../{outsideName}/*.txt");
+            Assert.StartsWith("Error:", traversal);
+            Assert.DoesNotContain("secret.txt", traversal);
+
+            var rooted = await _tools.GlobSearchAsync(Path.Combine(outsideDir, "*.txt"));
+            Assert.StartsWith("Error:", rooted);
+            Assert.DoesNotContain("secret.txt", rooted);
+        }
+        finally
+        {
+            try { Directory.Delete(outsideDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    [DisplayName("工作区内链接（符号链接/联接点）不能读写、列举或递归搜索工作区外")]
+    public async Task ReparsePoint_DoesNotEscapeWorkspace()
+    {
+        var outsideName = $"{Path.GetFileName(_tempDir)}_linked_{Guid.NewGuid():N}";
+        var parent = Path.GetDirectoryName(_tempDir.TrimEnd(Path.DirectorySeparatorChar))!;
+        var outsideDir = Path.Combine(parent, outsideName);
+        Directory.CreateDirectory(outsideDir);
+        var mark = "REPARSE_MARKER_" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(Path.Combine(outsideDir, "outside-secret.txt"), mark);
+        var linkPath = Path.Combine(_tempDir, "linked-outside");
+        Assert.True(TryCreateDirectoryLink(linkPath, outsideDir), "当前环境无法创建目录链接，测试无法验证链接逃逸");
+        try
+        {
+            var read = await _tools.ReadFileAsync("linked-outside/outside-secret.txt");
+            Assert.StartsWith("Error:", read);
+            Assert.DoesNotContain(mark, read);
+
+            var write = await _tools.WriteFileAsync("linked-outside/escaped.txt", "ESCAPED");
+            Assert.StartsWith("Error:", write);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "escaped.txt")));
+
+            var list = await _tools.ListDirAsync("linked-outside");
+            Assert.StartsWith("Error:", list);
+            Assert.DoesNotContain("outside-secret.txt", list);
+
+            var glob = await _tools.GlobSearchAsync("**/*.txt");
+            Assert.DoesNotContain("outside-secret.txt", glob);
+
+            var globDirect = await _tools.GlobSearchAsync("*.txt", "linked-outside");
+            Assert.StartsWith("Error:", globDirect);
+
+            var grep = await _tools.GrepSearchAsync(mark);
+            Assert.StartsWith("未找到匹配", grep);
+        }
+        finally
+        {
+            RemoveDirectoryLink(linkPath);
+            try { Directory.Delete(outsideDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    [DisplayName("路径大小写语义跟随平台：Windows 忽略大小写，类 Unix 区分大小写")]
+    public async Task PathCase_UsesPlatformSemantics()
+    {
+        var variant = Path.Combine(_tempDir.ToUpperInvariant(), "test.cs");
+        var result = await _tools.ReadFileAsync(variant);
+
+        if (Path.DirectorySeparatorChar == '\\')
+            Assert.Contains("public class TestClass", result);
+        else
+            Assert.StartsWith("Error:", result);
+    }
+
+    private static Boolean TryCreateDirectoryLink(String linkPath, String targetPath)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            if (IsReparsePointForTest(linkPath)) return true;
+        }
+        catch
+        {
+            // Windows 普通用户无符号链接权限时改试 junction
+        }
+
+        if (Path.DirectorySeparatorChar != '\\') return false;
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{targetPath}\"")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            });
+            process?.WaitForExit(5000);
+            return Directory.Exists(linkPath) && IsReparsePointForTest(linkPath);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static Boolean IsReparsePointForTest(String path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void RemoveDirectoryLink(String linkPath)
+    {
+        try
+        {
+            if (Path.DirectorySeparatorChar == '\\')
+            {
+                using var process = Process.Start(new ProcessStartInfo("cmd.exe", $"/c rmdir \"{linkPath}\"")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                });
+                process?.WaitForExit(5000);
+            }
+            else if (Directory.Exists(linkPath))
+            {
+                Directory.Delete(linkPath);
+            }
+        }
+        catch
+        {
+            // 清理失败不掩盖断言结果
+        }
     }
 
     #endregion
