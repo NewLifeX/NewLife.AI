@@ -80,7 +80,7 @@ public static class ChatAIExtensions
         services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. OnBefore 命中缓存 + Interceptor 短路 LLM
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<SuggestedCacheHandler>()); // 0. 轮次完成后回写推荐缓存
         services.AddSingleton<IChatHandler, SkillActivationHandler>();  // 2. OnBefore 技能解析与注入 / OnAfter 技能计数
-        services.AddSingleton<IChatHandler, ToolContextHandler>();      // 2.5 OnBefore 工具仓位填充与选择 / 超仓工具目录注入
+        services.AddSingleton<NewLife.AI.Turns.ITurnContributor, ToolContextHandler>();      // 2.5 工具仓位填充与选择 / 超仓工具目录注入
         services.AddSingleton<TitleGenerationHandler>();
         services.AddSingleton<IChatHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. OnBefore 选择/启动内联标题
         services.AddSingleton<NewLife.AI.Turns.ITurnCompletedHandler>(sp => sp.GetRequiredService<TitleGenerationHandler>()); // 3. 轮次完成后回退生成标题
