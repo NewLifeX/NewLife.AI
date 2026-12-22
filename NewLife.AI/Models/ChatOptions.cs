@@ -281,6 +281,10 @@ public class ChatOptions : IExtend
     /// <remarks>标题不额外计费；建议仅在会话首轮开启，拿到标题后清除该键，避免工具循环重复请求</remarks>
     public const String EnableTitleKey = "EnableTitle";
 
+    /// <summary>模型路由声明的请求增量能力。null 表示未声明，按保守策略处理</summary>
+    /// <remarks>由 ChatFlowCore 从模型设置解析，也可由步骤入口显式覆盖；工具循环每一步都会随请求保留</remarks>
+    public ChatRequestCapabilities? Capabilities { get; set; }
+
     /// <summary>扩展数据。用于在中间件管道中传递非结构化的自定义上下文</summary>
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();
 

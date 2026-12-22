@@ -136,6 +136,7 @@ internal sealed class ToolRequestComposer
             FrequencyPenalty = request?.FrequencyPenalty,
             Tools = mergedTools,
             ToolChoice = request?.ToolChoice ?? "auto",
+            Capabilities = (request as ChatOptions)?.Capabilities,
             User = request?.User,
             EnableThinking = request?.EnableThinking,
             ResponseFormat = request?.ResponseFormat,

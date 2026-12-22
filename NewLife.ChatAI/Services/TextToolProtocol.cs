@@ -11,12 +11,22 @@ namespace NewLife.ChatAI.Services;
 /// <list type="bullet">
 ///   <item><c>TextToolProtocol</c> — 文本工具协议。取值 "mindie" 表示华为 MindIE 兼容模式（该部署上 Qwen、DeepSeek 等模型都不支持原生 tool_calls，
 ///   历史带 tool_calls 会被 422 拒绝，工具调用只输出在正文里）；"qwen3" 为其别名。示例：{"TextToolProtocol":"mindie"}</item>
+///   <item><c>SystemUpdateMode</c> — 系统更新投递方式。仅 "in-history" 表示允许把新增系统段作为历史中的 system 消息追加；
+///   缺省、未知值或 "merge-at-top" 均回退为合并到首条 system。示例：{"SystemUpdateMode":"in-history"}</item>
+///   <item><c>ToolUpdateMode</c> — 工具新增投递方式。仅 "addition-only" 或 "in-history" 表示声明支持增量工具声明；
+///   缺省或未知值回退为当前全量工具表。示例：{"ToolUpdateMode":"addition-only"}</item>
 /// </list>
 /// </remarks>
 internal sealed class ChatModelSetting : IExtend
 {
     /// <summary>文本工具协议。null/"none" 表示不启用</summary>
     public String? TextToolProtocol { get; set; }
+
+    /// <summary>系统更新投递方式。"in-history" 表示允许历史内追加，其余回退顶部合并</summary>
+    public String? SystemUpdateMode { get; set; }
+
+    /// <summary>工具新增投递方式。"addition-only" 或 "in-history" 表示允许增量声明，其余回退全量工具表</summary>
+    public String? ToolUpdateMode { get; set; }
 
     /// <summary>无法识别的额外设置项，保持原样回传</summary>
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();

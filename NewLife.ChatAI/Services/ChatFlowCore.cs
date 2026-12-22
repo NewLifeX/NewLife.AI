@@ -119,6 +119,7 @@ public class ChatFlowCore(
 
         var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Chat;
+        ApplyRequestCapabilities(context);
 
         try
         {
@@ -163,6 +164,7 @@ public class ChatFlowCore(
 
         var context = Context ?? CreateContext(request);
         context.Kind = request.Kind ?? FlowKind.Stream;
+        ApplyRequestCapabilities(context);
 
         var model = request.Model?.Code ?? "";
         yield return ChatStreamEvent.MessageStart(request.AssistantMessageId, model, request.UserMessageId);
@@ -1427,7 +1429,12 @@ public class ChatFlowCore(
         return context;
     }
 
-    /// <summary>合并稳定段与动态段。稳定段并入首条 system，动态段追加到末尾 user。</summary>
+    /// <summary>解析请求增量能力：调用方显式声明优先，否则只按模型设置中的显式能力声明处理，缺省回退保守能力</summary>
+    private static void ApplyRequestCapabilities(MessageFlowContext context)
+        => context.Options.Capabilities ??= ChatModelCapabilities.Resolve(context.ModelConfig);
+
+    /// <summary>合并稳定段与动态段。未声明系统增量能力的路由将稳定段并入首条 system；
+    /// 声明 in-history 的路由保留初始 system，把稳定段追加为历史末尾的 system 消息；动态段始终追加到末尾 user。</summary>
     private static void FlushSystemSegments(MessageFlowContext context)
     {
         var messages = context.ContextMessages;
@@ -1436,11 +1443,19 @@ public class ChatFlowCore(
         if (context.SystemSegments.Count > 0)
         {
             var head = String.Join("\n\n", context.SystemSegments);
-            var system = messages.FirstOrDefault(m => m.Role == "system");
-            if (system == null)
-                messages.Insert(0, new AiChatMessage { Role = "system", Content = head });
+            var capabilities = context.Options.Capabilities ?? ChatRequestCapabilities.Conservative;
+            if (capabilities.SystemMode == ChatSystemUpdateMode.InHistory)
+            {
+                messages.Add(new AiChatMessage { Role = "system", Content = head });
+            }
             else
-                AppendContent(system, head);
+            {
+                var system = messages.FirstOrDefault(m => m.Role == "system");
+                if (system == null)
+                    messages.Insert(0, new AiChatMessage { Role = "system", Content = head });
+                else
+                    AppendContent(system, head);
+            }
         }
 
         if (context.TailSegments.Count > 0)

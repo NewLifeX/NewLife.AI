@@ -66,6 +66,7 @@ public class ChatRequest : ChatOptions, IChatRequest
         request.Prediction = options.Prediction;
         request.WebSearchOptions = options.WebSearchOptions;
         request.EnableWebSearch = options.EnableWebSearch;
+        request.Capabilities = options.Capabilities;
 
         if (options.Tools != null && options.Tools.Count > 0)
         {
