@@ -152,19 +152,20 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
-    [DisplayName("Interceptor_命中缓存时短路模型调用")]
-    public async Task Interceptor_CanShortCircuit()
+    [DisplayName("旧拦截器_不再包裹核心流_模型正常返回")]
+    public async Task LegacyInterceptor_IsNotInvokedByCore()
     {
         var client = new FakeChatClient();
-        var core = new ChatFlowCore(client, new ChatHandlerChain([new CachedInterceptor()]));
+        var core = new ChatFlowCore(client, new ChatHandlerChain([new LegacyInterceptor()]));
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
             events.Add(ev);
 
-        Assert.Equal(0, client.StreamCalls);
-        Assert.Contains(events, e => e.Type == "content_delta" && e.Content == "cached");
-        Assert.Equal("message_done", events.Last().Type);
+        Assert.Equal(1, client.StreamCalls);
+        Assert.DoesNotContain(events, e => e.Type == "error");
+        Assert.Equal("你好", String.Concat(events.Where(e => e.Type == "content_delta").Select(e => e.Content)));
+        Assert.Contains(events, e => e.Type == "message_done");
     }
 
     [Fact]
@@ -1284,7 +1285,7 @@ public class ChatFlowCoreTests
         public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
-    private sealed class CachedInterceptor : IChatHandler
+    private sealed class LegacyInterceptor : IChatHandler
     {
         public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Interceptor;
 
@@ -1292,11 +1293,8 @@ public class ChatFlowCoreTests
 
         public Task OnAfter(IChatContext context, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, [EnumeratorCancellation] CancellationToken cancellationToken)
-        {
-            yield return ChatStreamEvent.ContentDelta("cached");
-            await Task.CompletedTask;
-        }
+        public IAsyncEnumerable<ChatStreamEvent> InvokeAsync(IChatContext context, ChatNextDelegate next, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("legacy interceptor should not be called");
     }
 
     #endregion

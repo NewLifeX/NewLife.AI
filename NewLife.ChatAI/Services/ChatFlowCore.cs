@@ -838,20 +838,11 @@ public class ChatFlowCore(
         await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>流式核心。按 Interceptor 倒序包裹模型调用，并把增量写入上下文收集器。</summary>
+    /// <summary>流式核心。直接调用模型并把增量写入上下文收集器；旧 IChatHandler 的 Interceptor 洋葱不再参与。</summary>
     private async IAsyncEnumerable<ChatStreamEvent> CoreStreamAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        ChatNextDelegate next = ct => InvokeLlmAsync(context, request, ct);
-
-        var interceptors = Chain.Interceptors;
-        for (var i = interceptors.Count - 1; i >= 0; i--)
-        {
-            var handler = interceptors[i];
-            var captured = next;
-            next = ct => handler.InvokeAsync(context, captured, ct);
-        }
-
-        var source = next(cancellationToken);
+        // 旧 Interceptor 兼容机制不再参与核心流；需要短路或补充事件的插件使用 IAnswerSource / ITurnStreamObserver
+        var source = InvokeLlmAsync(context, request, cancellationToken);
         var enumerator = source.GetAsyncEnumerator(cancellationToken);
         try
         {
