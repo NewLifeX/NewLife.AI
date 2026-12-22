@@ -186,6 +186,150 @@ public class StepRequestChatClientTests
         Assert.Equal(2, seenIndex);
     }
 
+    [Fact]
+    [DisplayName("步骤生命周期—非流式按开始、策略、请求观察、完成的顺序通知")]
+    public async Task GetResponse_NotifiesStepLifecycleInOrder()
+    {
+        var inner = new CapturingChatClient();
+        var order = new List<String>();
+        var policy = new DelegatePolicy(context => order.Add("policy"));
+        var observer = new RecordingObserver((request, items) => order.Add("observe"));
+        var stepObserver = new RecordingStepObserver();
+        stepObserver.Starting = context => order.Add($"start:{context.StepIndex}");
+        stepObserver.Completed = (context, completion) => order.Add($"end:{context.StepIndex}:{completion.Status}");
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+        original[ChatContextKeys.StepIndex] = 2;
+
+        using var client = new StepRequestChatClient(inner, [policy], [observer, stepObserver]);
+        var response = await client.GetResponseAsync(original);
+
+        Assert.Equal("ok", response.Text);
+        Assert.Equal(["start:2", "policy", "observe", "end:2:completed"], order);
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("completed", completion.Status);
+        Assert.Equal("stop", completion.StopReason);
+        Assert.True(completion.ElapsedMs >= 0);
+        Assert.Null(completion.ErrorType);
+        Assert.True(stepObserver.Contexts[0].IsFirstStep == false);
+        Assert.Equal(2, stepObserver.Contexts[0].StepIndex);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—模型异常时通知失败并继续抛出原异常")]
+    public async Task GetResponse_Failure_NotifiesFailedAndRethrows()
+    {
+        var inner = new ThrowingChatClient(new InvalidOperationException("boom"));
+        var stepObserver = new RecordingStepObserver();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, null, [stepObserver]);
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetResponseAsync(original));
+
+        Assert.Equal("boom", ex.Message);
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("failed", completion.Status);
+        Assert.Equal("error", completion.StopReason);
+        Assert.Equal(nameof(InvalidOperationException), completion.ErrorType);
+        Assert.Equal("boom", completion.ErrorMessage);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—调用方取消时通知 cancelled")]
+    public async Task GetResponse_Cancelled_NotifiesCancelled()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var inner = new ThrowingChatClient(new OperationCanceledException(cts.Token));
+        var stepObserver = new RecordingStepObserver();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, null, [stepObserver]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetResponseAsync(original, cts.Token));
+
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("cancelled", completion.Status);
+        Assert.Equal("cancelled", completion.StopReason);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—流式正常读完只通知一次完成")]
+    public async Task GetStreamingResponse_NotifiesCompletedOnce()
+    {
+        var inner = new CapturingChatClient();
+        var stepObserver = new RecordingStepObserver();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, null, [stepObserver]);
+        var chunks = new List<String>();
+        await foreach (var chunk in client.GetStreamingResponseAsync(original))
+            chunks.Add(chunk.Messages?.FirstOrDefault()?.Delta?.Content as String ?? String.Empty);
+
+        Assert.Equal("ok", String.Concat(chunks));
+        Assert.Single(stepObserver.Contexts);
+        Assert.True(stepObserver.Contexts[0].IsStreaming);
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("completed", completion.Status);
+        Assert.Equal("stop", completion.StopReason);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—流式提前 break 视为取消并通知一次")]
+    public async Task GetStreamingResponse_EarlyBreak_NotifiesCancelledOnce()
+    {
+        var inner = new ManyChunksChatClient(3);
+        var stepObserver = new RecordingStepObserver();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, null, [stepObserver]);
+        await foreach (var _ in client.GetStreamingResponseAsync(original))
+            break;
+
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("cancelled", completion.Status);
+        Assert.Equal("cancelled", completion.StopReason);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—观察者抛错不影响模型调用与其他观察者")]
+    public async Task StepObserver_Throws_DoesNotBreakModelCall()
+    {
+        var inner = new CapturingChatClient();
+        var bad = new RecordingStepObserver
+        {
+            Starting = _ => throw new InvalidOperationException("start failed"),
+            Completed = (_, _) => throw new InvalidOperationException("end failed"),
+        };
+        var good = new RecordingStepObserver();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, null, [bad, good]);
+        var response = await client.GetResponseAsync(original);
+
+        Assert.Equal("ok", response.Text);
+        Assert.Single(bad.Contexts);
+        Assert.Single(good.Contexts);
+        Assert.Single(good.Completions);
+        Assert.Equal("completed", good.Completions[0].Status);
+    }
+
+    [Fact]
+    [DisplayName("步骤生命周期—请求整形策略抛错也通知失败并继续抛出")]
+    public async Task PolicyThrows_NotifiesFailed()
+    {
+        var inner = new CapturingChatClient();
+        var stepObserver = new RecordingStepObserver();
+        var policy = new ThrowingPolicy();
+        var original = new ChatRequest { Messages = [new ChatMessage { Role = "user", Content = "hi" }] };
+
+        using var client = new StepRequestChatClient(inner, [policy], [stepObserver]);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetResponseAsync(original));
+
+        Assert.Empty(inner.Requests);
+        var completion = Assert.Single(stepObserver.Completions);
+        Assert.Equal("failed", completion.Status);
+        Assert.Equal("error", completion.StopReason);
+    }
+
     #region 辅助
 
     private sealed class DelegatePolicy(Action<StepRequestContext> apply) : IStepRequestPolicy
@@ -195,6 +339,70 @@ public class StepRequestChatClientTests
             apply(context);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class ThrowingPolicy : IStepRequestPolicy
+    {
+        public Task ApplyAsync(StepRequestContext context, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("policy failed");
+    }
+
+    private sealed class RecordingStepObserver : ITurnRequestObserver, ITurnStepObserver
+    {
+        public List<StepRequestContext> Contexts { get; } = [];
+        public List<StepCompletion> Completions { get; } = [];
+        public Action<StepRequestContext>? Starting { get; set; }
+        public Action<StepRequestContext, StepCompletion>? Completed { get; set; }
+
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items) { }
+
+        public void OnStepStarting(StepRequestContext context)
+        {
+            Contexts.Add(context);
+            Starting?.Invoke(context);
+        }
+
+        public void OnStepCompleted(StepRequestContext context, StepCompletion completion)
+        {
+            Completions.Add(completion);
+            Completed?.Invoke(context, completion);
+        }
+    }
+
+    private sealed class ThrowingChatClient(Exception error) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromException<IChatResponse>(error);
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            throw error;
+#pragma warning disable CS0162
+            yield break;
+#pragma warning restore CS0162
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ManyChunksChatClient(Int32 count) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var response = new ChatResponse { Model = request.Model };
+                response.AddDelta($"c{i}", finishReason: i == count - 1 ? FinishReason.Stop : null);
+                yield return response;
+            }
+            await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
     }
 
     private sealed class RecordingObserver(Action<IChatRequest, IDictionary<String, Object?>> observe) : ITurnRequestObserver
