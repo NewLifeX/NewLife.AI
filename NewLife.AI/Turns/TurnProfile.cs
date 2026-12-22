@@ -4,7 +4,7 @@ using NewLife.AI.Handlers;
 namespace NewLife.AI.Turns;
 
 /// <summary>一轮对话使用的插件组合快照。入口选择或覆盖配置，插件本身不再判断来源。</summary>
-/// <remarks>把当前已注册的九个插件位与工具/过滤器开关装进同一对象，并支持打印核对；旧处理器仍由原链管理。</remarks>
+/// <remarks>把当前已注册的十个插件位与工具/过滤器开关装进同一对象，并支持打印核对；旧处理器仍由原链管理。</remarks>
 public sealed class TurnProfile
 {
     /// <summary>配置名称，通常取入口类型名</summary>
@@ -49,6 +49,9 @@ public sealed class TurnProfile
     /// <summary>工具循环观察者</summary>
     public IList<IToolLoopObserver> ToolObservers { get; } = [];
 
+    /// <summary>请求观察者</summary>
+    public IList<ITurnRequestObserver> RequestObservers { get; } = [];
+
     /// <summary>轮次完成处理器</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = [];
 
@@ -89,5 +92,5 @@ public sealed class TurnProfile
     /// <summary>打印配置名称、开关与各插件数量，便于启动或排障时核对</summary>
     /// <returns>可读摘要</returns>
     public override String ToString()
-        => $"{Name}(persist={Persist}, tools={EnableTools}, filters={EnableFilters}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, completed={CompletedHandlers.Count})";
+        => $"{Name}(persist={Persist}, tools={EnableTools}, filters={EnableFilters}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, requestObservers={RequestObservers.Count}, completed={CompletedHandlers.Count})";
 }

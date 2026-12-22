@@ -95,7 +95,7 @@ public static class ChatAIExtensions
         services.AddSingleton<NewLife.AI.Turns.ITurnContributor>(sp => sp.GetRequiredService<PersistMessageHandler>()); // 6. 最后快照落库
 
         // 请求快照过滤器：必须位于过滤器链最后一环，采集工具装配完成后的头/中/尾 system、历史窗口与工具定义
-        services.AddSingleton<IChatFilter, ContextSnapshotFilter>();
+        services.AddSingleton<NewLife.AI.Turns.ITurnRequestObserver, ContextSnapshotFilter>();
 
         // Web UI 主调用链：收集全部已注册的 IChatHandler，按 [ChatHandlerOrder] 特性构建有序视图
         // TryAdd 语义：上层项目已注册时不重复注册

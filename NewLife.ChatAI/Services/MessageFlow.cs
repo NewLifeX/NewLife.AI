@@ -101,6 +101,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>工具循环观察者。由 DI 解析，承接检查点、制品登记等工具回调</summary>
     protected IReadOnlyList<IToolLoopObserver> ToolObservers = services?.GetServices<IToolLoopObserver>().ToArray() ?? [];
 
+    /// <summary>请求观察者。由 DI 解析，在最终请求发送模型之前观察请求事实</summary>
+    protected IReadOnlyList<ITurnRequestObserver> RequestObservers = services?.GetServices<ITurnRequestObserver>().ToArray() ?? [];
+
     /// <summary>轮次完成处理器。由 DI 解析，在旧事后处理器跑完后执行幂等副作用</summary>
     protected IReadOnlyList<ITurnCompletedHandler> CompletedHandlers = services?.GetServices<ITurnCompletedHandler>().ToArray() ?? [];
 
@@ -150,6 +153,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         AddSupported(profile.ResultRewriters, ResultRewriters);
         AddSupported(profile.StreamObservers, StreamObservers);
         AddSupported(profile.ToolObservers, ToolObservers);
+        AddSupported(profile.RequestObservers, RequestObservers);
         AddSupported(profile.CompletedHandlers, CompletedHandlers);
         return profile;
 
@@ -184,6 +188,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             validators: profile.Validators,
             resultRewriters: profile.ResultRewriters,
             streamObservers: profile.StreamObservers,
+            requestObservers: profile.RequestObservers,
             completedHandlers: profile.CompletedHandlers)
         {
             Tracer = tracer,

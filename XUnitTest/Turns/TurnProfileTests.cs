@@ -46,7 +46,7 @@ public class TurnProfileTests
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
-    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, IToolLoopObserver, ITurnCompletedHandler
+    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, IToolLoopObserver, ITurnRequestObserver, ITurnCompletedHandler
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -61,6 +61,7 @@ public class TurnProfileTests
         public ValueTask OnToolCompletedAsync(IChatContext? chatContext, String toolName, String? arguments, IToolResult result, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask OnLoopIterationAsync(IChatContext? chatContext, ToolLoopState state, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask OnApprovalRequiredAsync(IChatContext? chatContext, ToolRunResult run, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items) => throw new NotSupportedException();
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
@@ -117,6 +118,8 @@ public class TurnProfileTests
         services.AddSingleton<ITurnStreamObserver>(all);
         services.AddSingleton<IToolLoopObserver>(web);
         services.AddSingleton<IToolLoopObserver>(all);
+        services.AddSingleton<ITurnRequestObserver>(web);
+        services.AddSingleton<ITurnRequestObserver>(all);
         services.AddSingleton<ITurnCompletedHandler>(web);
         services.AddSingleton<ITurnCompletedHandler>(all);
         using var provider = services.BuildServiceProvider();
@@ -132,6 +135,7 @@ public class TurnProfileTests
         AssertScoped(gatewayProfile.ResultRewriters, web, all, false);
         AssertScoped(gatewayProfile.StreamObservers, web, all, false);
         AssertScoped(gatewayProfile.ToolObservers, web, all, false);
+        AssertScoped(gatewayProfile.RequestObservers, web, all, false);
         AssertScoped(gatewayProfile.CompletedHandlers, web, all, false);
         AssertScoped(webProfile.Gates, web, all, true);
         AssertScoped(webProfile.Contributors, web, all, true);
@@ -141,6 +145,7 @@ public class TurnProfileTests
         AssertScoped(webProfile.ResultRewriters, web, all, true);
         AssertScoped(webProfile.StreamObservers, web, all, true);
         AssertScoped(webProfile.ToolObservers, web, all, true);
+        AssertScoped(webProfile.RequestObservers, web, all, true);
         AssertScoped(webProfile.CompletedHandlers, web, all, true);
     }
 

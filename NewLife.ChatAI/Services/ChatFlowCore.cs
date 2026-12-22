@@ -45,6 +45,7 @@ public class ChatFlowCore(
     IEnumerable<ITurnValidator>? validators = null,
     IEnumerable<ITurnResultRewriter>? resultRewriters = null,
     IEnumerable<ITurnStreamObserver>? streamObservers = null,
+    IEnumerable<ITurnRequestObserver>? requestObservers = null,
     IEnumerable<ITurnCompletedHandler>? completedHandlers = null)
 {
     #region 属性
@@ -78,6 +79,9 @@ public class ChatFlowCore(
 
     /// <summary>轮次流观察者。在 message_done 前或整轮事件流结束后补发附加事件</summary>
     public IList<ITurnStreamObserver> StreamObservers { get; } = streamObservers?.ToList() ?? [];
+
+    /// <summary>请求观察者。在过滤器处理完最终请求后、模型调用前观察请求事实</summary>
+    public IList<ITurnRequestObserver> RequestObservers { get; } = requestObservers?.ToList() ?? [];
 
     /// <summary>轮次完成处理器。在旧事后处理器跑完后执行幂等副作用</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = completedHandlers?.ToList() ?? [];
@@ -1338,6 +1342,7 @@ public class ChatFlowCore(
             SelectedTools = context.SelectedTools,
             EnableTools = request.EnableTools,
             EnableUsageByte = request.EnableUsageByte,
+            RequestObservers = request.EnableFilters ? [.. RequestObservers] : [],
         };
         if (ConfigureToolClient != null)
             options.ConfigureToolClient = tcc => ConfigureToolClient(tcc, context);

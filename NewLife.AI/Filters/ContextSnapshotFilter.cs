@@ -1,42 +1,28 @@
-﻿using NewLife.AI.Models;
+using NewLife.AI.Clients;
+using NewLife.AI.Models;
+using NewLife.AI.Turns;
 using NewLife.Serialization;
 
 namespace NewLife.AI.Filters;
 
-/// <summary>请求快照过滤器。在过滤器链最后一环采集最终请求的五大盒子事实，供持久化与重建</summary>
+/// <summary>请求快照观察者。在过滤器链处理完最终请求后采集五大盒子事实，供持久化与重建</summary>
 /// <remarks>
 /// <para>只采集首轮请求：工具循环的后续轮次会追加工具结果、可能扩展工具，不属于“本轮初始装配”。</para>
-/// <para>采集结果写入 <see cref="ChatFilterContext.Items"/>；该字典与 <see cref="ChatOptions.Items"/> 共享，
+/// <para>采集结果写入请求共享的数据字典；该字典与上下文 <c>Items</c> 共享，
 /// 因此 <c>PersistMessageHandler</c> 能在事后读取。</para>
 /// </remarks>
-public class ContextSnapshotFilter : IChatFilter
+public class ContextSnapshotFilter : ITurnRequestObserver
 {
-    // net45 没有 Task.CompletedTask，缓存一个已完成任务
-    private static readonly Task _completed = Task.FromResult(0);
-
     /// <inheritdoc/>
-    public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
+    public void Observe(IChatRequest request, IDictionary<String, Object?> items)
     {
-        Capture(context);
-
-        return next(context, cancellationToken);
-    }
-
-    /// <inheritdoc/>
-    public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => _completed;
-
-    /// <summary>采集最终请求事实</summary>
-    /// <param name="context">过滤器上下文</param>
-    private static void Capture(ChatFilterContext context)
-    {
-        var items = context.Items;
-        if (items == null) return;
+        if (request == null || items == null) return;
 
         // 只记首轮；未启用采集（如子流程）直接跳过
         if (items.TryGetValue(ChatContextKeys.Captured, out var captured) && captured is true) return;
         if (!items.TryGetValue(ChatContextKeys.Capture, out var enabled) || enabled is not true) return;
 
-        var messages = context.Request?.Messages;
+        var messages = request.Messages;
         if (messages == null || messages.Count == 0) return;
 
         items[ChatContextKeys.Captured] = true;
@@ -45,7 +31,7 @@ public class ContextSnapshotFilter : IChatFilter
         CaptureHistory(messages, items);
 
         // 工具定义：工具层合并后的最终列表
-        var tools = context.Request?.Tools;
+        var tools = request.Tools;
         if (tools != null) items[ChatContextKeys.Tools] = tools.ToJson();
     }
 

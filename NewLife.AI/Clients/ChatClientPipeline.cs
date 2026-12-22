@@ -1,6 +1,7 @@
 using NewLife.AI.Filters;
 using NewLife.AI.Services;
 using NewLife.AI.Tools;
+using NewLife.AI.Turns;
 
 namespace NewLife.AI.Clients;
 
@@ -9,6 +10,9 @@ public class ChatClientPipelineOptions
 {
     /// <summary>过滤器链。按列表顺序执行</summary>
     public IList<IChatFilter> Filters { get; set; } = [];
+
+    /// <summary>请求观察者。在过滤器链处理完最终请求后、工具循环与模型调用前调用</summary>
+    public IList<ITurnRequestObserver> RequestObservers { get; set; } = [];
 
     /// <summary>工具提供者。仅在 <see cref="EnableTools"/> 为 true 且 <see cref="ToolSetting"/> 非空时装配</summary>
     public IToolProvider[] ToolProviders { get; set; } = [];
@@ -60,6 +64,15 @@ public static class ChatClientPipeline
         foreach (var filter in options.Filters)
         {
             if (filter != null) builder = builder.UseFilters(filter);
+        }
+
+        if (options.RequestObservers.Count > 0)
+        {
+            var observers = new List<ITurnRequestObserver>();
+            foreach (var observer in options.RequestObservers)
+                if (observer != null) observers.Add(observer);
+            if (observers.Count > 0)
+                builder = builder.Use(inner => new RequestObserverChatClient(inner, observers));
         }
 
         var providers = options.ToolProviders;

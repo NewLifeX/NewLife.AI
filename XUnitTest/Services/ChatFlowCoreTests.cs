@@ -152,6 +152,35 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("请求观察者_在过滤器处理后与模型调用前观察最终请求")]
+    public async Task RequestObserver_RunsAfterFiltersBeforeModel()
+    {
+        var client = new FakeChatClient();
+        var order = new List<String>();
+        var filter = new DelegateFilter(ctx =>
+        {
+            ctx.Request!.Messages.Add(new NewLife.AI.Models.ChatMessage { Role = "user", Content = "FILTERED" });
+            order.Add("filter");
+        });
+        var observer = new RecordingRequestObserver((request, items) =>
+        {
+            order.Add("observe");
+            Assert.Contains(request.Messages, m => (m.Content as String) == "FILTERED");
+            items["observed"] = true;
+        });
+        var core = new ChatFlowCore(client, filters: [filter], requestObservers: [observer]);
+
+        var request = CreateRequest();
+        request.EnableFilters = true;
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        Assert.Equal(["filter", "observe"], order);
+        Assert.Equal(1, observer.Calls);
+        Assert.Equal(true, observer.LastItems!["observed"]);
+    }
+
+    [Fact]
     [DisplayName("旧拦截器_不再包裹核心流_模型正常返回")]
     public async Task LegacyInterceptor_IsNotInvokedByCore()
     {
@@ -1283,6 +1312,32 @@ public class ChatFlowCoreTests
         }
 
         public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class DelegateFilter(Action<ChatFilterContext> onChat) : IChatFilter
+    {
+        public Task OnChatAsync(ChatFilterContext context, Func<ChatFilterContext, CancellationToken, Task> next, CancellationToken cancellationToken = default)
+        {
+            onChat(context);
+            return next(context, cancellationToken);
+        }
+
+        public Task OnStreamCompletedAsync(ChatFilterContext context, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingRequestObserver(Action<IChatRequest, IDictionary<String, Object?>> observe) : ITurnRequestObserver
+    {
+        public Int32 Calls { get; private set; }
+        public IChatRequest? LastRequest { get; private set; }
+        public IDictionary<String, Object?>? LastItems { get; private set; }
+
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items)
+        {
+            Calls++;
+            LastRequest = request;
+            LastItems = items;
+            observe(request, items);
+        }
     }
 
     private sealed class LegacyInterceptor : IChatHandler
