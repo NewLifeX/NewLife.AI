@@ -154,6 +154,29 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
             // 供管理员面板、完整导出与 ChatRequestRebuilder 还原五大盒子
             if (context.UserMessage is DbChatMessage userMessage)
             {
+#if STARCHAT
+                // StarChat：双写期默认把五列快照落库，完成阶段再写 context.snapshot v2。
+                // 仅事件开关开启时停写五列，把“本应落库”的值暂存给完成阶段；事件写失败由完成阶段回写旧列兜底。
+                if (setting.ContextSnapshotEventsOnly)
+                {
+                    userMessage.ToolNames = context.AvailableToolNames?.Join();
+                    userMessage.Update();
+                    var (turnId, at) = ChatContextSnapshotStore.ResolveTurn(context);
+                    context[ChatContextSnapshotKeys.PendingKey] = ChatContextSnapshot.FromContext(context, userMessage, BuildContextMeta(context).ToJson(), at, turnId);
+                    context[ChatContextSnapshotKeys.PersistedKey] = true;
+                }
+                else
+                {
+                    userMessage.SystemHead = context[ChatContextKeys.SystemHead] as String;
+                    userMessage.SystemMiddle = context[ChatContextKeys.SystemMiddle] as String;
+                    userMessage.SystemTail = context[ChatContextKeys.SystemTail] as String;
+                    userMessage.Tools = context[ChatContextKeys.Tools] as String;
+                    userMessage.ContextMeta = BuildContextMeta(context).ToJson();
+                    userMessage.ToolNames = context.AvailableToolNames?.Join();
+                    userMessage.Update();
+                    context[ChatContextSnapshotKeys.PersistedKey] = true;
+                }
+#else
                 userMessage.SystemHead = context[ChatContextKeys.SystemHead] as String;
                 userMessage.SystemMiddle = context[ChatContextKeys.SystemMiddle] as String;
                 userMessage.SystemTail = context[ChatContextKeys.SystemTail] as String;
@@ -161,6 +184,7 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                 userMessage.ContextMeta = BuildContextMeta(context).ToJson();
                 userMessage.ToolNames = context.AvailableToolNames?.Join();
                 userMessage.Update();
+#endif
             }
 
             // 会话（网关会话的统计由 GatewayService.RecordGatewayConversationAsync 统一累计，
