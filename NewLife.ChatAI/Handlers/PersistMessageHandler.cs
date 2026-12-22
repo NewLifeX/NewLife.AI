@@ -15,8 +15,23 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>注意：UsageService.Record 由 <c>UsageRecordHandler</c> 负责，本处理器仅写入消息/会话字段。</para>
 /// </remarks>
 [ChatPlugin(true, Group = "Core")]
-public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITurnCompletedHandler
+public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITurnCompletedHandler, ITurnSourceScope
 {
+    /// <summary>按当前领域模式声明可持久化的入口来源，供 TurnProfile 在会话入口筛选</summary>
+    /// <remarks>Web 始终持久化；网关仅在领域模式开启时保留；StarChat 渠道同样由渠道领域模式控制</remarks>
+    public ChatFlowSource SupportedSources
+    {
+        get
+        {
+            var sources = ChatFlowSource.Web;
+            if (setting.EnableGatewayDomainMode) sources |= ChatFlowSource.Gateway;
+#if STARCHAT
+            if (setting.EnableChannelDomainMode) sources |= ChatFlowSource.Channel;
+#endif
+            return sources;
+        }
+    }
+
     ///// <inheritdoc/>
     //public ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
 
@@ -25,14 +40,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
     {
         if (draft.Context is not IChatContext context) return ValueTask.CompletedTask;
 
-        // 未开启持久化时跳过数据库写入（网关场景：领域模式开启且密钥记录开关开启才记录；渠道场景：领域模式开启才持久化）
-        if (context.Source.HasFlag(ChatFlowSource.Web) ||
-            context.Source.HasFlag(ChatFlowSource.Gateway) && setting.EnableGatewayDomainMode
-                && MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey)
-#if STARCHAT
-            || context.Source.HasFlag(ChatFlowSource.Channel) && setting.EnableChannelDomainMode
-#endif
-            )
+        // 来源范围由 TurnProfile 的 SupportedSources 筛选；网关还需按当前密钥是否开启记录能力判断
+        if (ShouldPersist(context))
         {
             // 用户消息
             if (context.UserMessage is DbChatMessage userMessage)
@@ -67,14 +76,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
     {
         if (completed.Context is not IChatContext context) return ValueTask.CompletedTask;
 
-        // 未开启持久化时跳过数据库写入（网关场景：领域模式开启且密钥记录开关开启才记录；渠道场景：领域模式开启才持久化）
-        if (context.Source.HasFlag(ChatFlowSource.Web) ||
-            context.Source.HasFlag(ChatFlowSource.Gateway) && setting.EnableGatewayDomainMode
-                && MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey)
-#if STARCHAT
-            || context.Source.HasFlag(ChatFlowSource.Channel) && setting.EnableChannelDomainMode
-#endif
-            )
+        // 来源范围由 TurnProfile 的 SupportedSources 筛选；网关还需按当前密钥是否开启记录能力判断
+        if (ShouldPersist(context))
         {
 
             // 助手消息
@@ -186,6 +189,15 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private static Boolean ShouldPersist(IChatContext context)
+    {
+        // 入口来源范围已由 TurnProfile 按 SupportedSources 筛选；仅网关的密钥记录开关还需按当前请求判断
+        if (context.Source.HasFlag(ChatFlowSource.Gateway) &&
+            !MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey))
+            return false;
+        return true;
     }
 
     /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotFilter 采集事实，这里补齐哈希、模型参数与分段来源</summary>

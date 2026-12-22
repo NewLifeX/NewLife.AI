@@ -44,6 +44,21 @@ public class PersistMessageHandlerTests
         await handler.HandleAsync(new TurnCompleted { Context = context, Status = status }, cancellationToken);
     }
 
+    [Fact]
+    [DisplayName("来源范围—网关领域模式决定是否声明网关来源")]
+    public void SupportedSources_FollowsGatewayDomainMode()
+    {
+        var setting = new ChatSetting();
+        var handler = new PersistMessageHandler(setting);
+        var scope = Assert.IsAssignableFrom<ITurnSourceScope>(handler);
+
+        Assert.Equal(ChatFlowSource.Web, scope.SupportedSources);
+
+        setting.EnableGatewayDomainMode = true;
+
+        Assert.Equal(ChatFlowSource.Web | ChatFlowSource.Gateway, scope.SupportedSources);
+    }
+
     #region OnBefore — 总是返回 CompletedTask
 
     [Fact]
