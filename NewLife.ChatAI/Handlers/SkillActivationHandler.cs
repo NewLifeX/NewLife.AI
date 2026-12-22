@@ -1,4 +1,5 @@
-﻿using NewLife.Collections;
+using NewLife.Collections;
+using NewLife.AI.Turns;
 using NewLife.Log;
 
 namespace NewLife.ChatAI.Handlers;
@@ -11,8 +12,7 @@ namespace NewLife.ChatAI.Handlers;
 /// <para>事后：当 <c>SkillId &gt; 0</c> 且未短路时调用 <see cref="SkillService.RecordUsage"/> 累加技能使用计数。</para>
 /// </remarks>
 /// <param name="skillService">技能服务（可为 null）</param>
-[ChatHandlerOrder(20)]
-public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBase
+public class SkillActivationHandler(SkillService? skillService) : ITurnContributor, ITurnCompletedHandler
 {
     ///// <inheritdoc/>
     //public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before | ChatHandlerCapabilities.After;
@@ -21,12 +21,14 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
     protected SkillService? SkillServiceInstance => skillService;
 
     /// <inheritdoc/>
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
-        // 网关密钥关闭技能注入时整体跳过：不匹配、不注入、不写会话技能绑定
-        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return Task.CompletedTask;
+        if (draft.Context is not IChatContext context) return ValueTask.CompletedTask;
 
-        if (skillService == null) return Task.CompletedTask;
+        // 网关密钥关闭技能注入时整体跳过：不匹配、不注入、不写会话技能绑定
+        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return ValueTask.CompletedTask;
+
+        if (skillService == null) return ValueTask.CompletedTask;
         //using var span = tracer?.NewSpan("handler:SkillActivation");
 
         // 1. 处理请求中显式指定的技能切换（"none" 清除；其它编码切换；未指定则不变）
@@ -166,7 +168,7 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         var stablePrompt = skillService.BuildStableSkillPrompt(context.SkillId, historyUserText, skillToolNames, skillNames, injectedSkillIds, sessionSkillIds);
         if (!stablePrompt.IsNullOrWhiteSpace())
         {
-            context.SystemSegments.Add(stablePrompt.Trim());
+            draft.SystemSegments.Add(stablePrompt.Trim());
 #if STARCHAT
             NewLife.StarChat.Services.Evolution.PromptAssemblyLog.Record(context, "skill", "skill-pack", true, "injected", stablePrompt.Length, "head");
 #endif
@@ -190,21 +192,22 @@ public class SkillActivationHandler(SkillService? skillService) : ChatHandlerBas
         // 技能目录：将所有技能以 code/name + 描述形式注入，供模型参考
         var catalog = BuildSkillCatalog(skillService);
         if (!catalog.IsNullOrWhiteSpace())
-            context.SystemSegments.Add(catalog);
+            draft.SystemSegments.Add(catalog);
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <inheritdoc/>
-    public override Task OnAfter(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
     {
-        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return Task.CompletedTask;
-        if (skillService == null || context.SkillId <= 0 || context.UserId <= 0) return Task.CompletedTask;
-        if (context.HasError) return Task.CompletedTask;
+        if (completed.Context is not IChatContext context) return ValueTask.CompletedTask;
+        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return ValueTask.CompletedTask;
+        if (skillService == null || context.SkillId <= 0 || context.UserId <= 0) return ValueTask.CompletedTask;
+        if (context.HasError) return ValueTask.CompletedTask;
 
         skillService.RecordUsage(context.UserId, context.SkillId);
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>拼接上下文中的用户消息，用于系统技能触发词判定。只用最后一条会让刚命中的系统技能下一轮掉出头部</summary>

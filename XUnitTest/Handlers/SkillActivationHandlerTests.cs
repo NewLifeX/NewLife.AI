@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NewLife.AI.Handlers;
 using NewLife.AI.Tools;
+using NewLife.AI.Turns;
 using NewLife.ChatAI.Entity;
 using NewLife.ChatAI.Handlers;
 using NewLife.ChatAI.Services;
@@ -18,6 +19,25 @@ namespace XUnitTest.Handlers;
 [DisplayName("SkillActivationHandler 测试")]
 public class SkillActivationHandlerTests
 {
+    private static async Task RunContributeAsync(SkillActivationHandler handler, IChatContext context)
+    {
+        var draft = new TurnDraft { Context = context };
+        foreach (var segment in context.SystemSegments)
+            draft.SystemSegments.Add(segment);
+        foreach (var segment in context.TailSegments)
+            draft.TailSegments.Add(segment);
+        draft.SelectedTools.UnionWith(context.SelectedTools);
+        await handler.ContributeAsync(draft, default);
+        context.SystemSegments.Clear();
+        foreach (var segment in draft.SystemSegments)
+            context.SystemSegments.Add(segment);
+        context.TailSegments.Clear();
+        foreach (var segment in draft.TailSegments)
+            context.TailSegments.Add(segment);
+        context.SelectedTools.Clear();
+        context.SelectedTools.UnionWith(draft.SelectedTools);
+    }
+
     #region OnBefore — skillService 为 null 时立即返回
 
     [Fact]
@@ -27,7 +47,7 @@ public class SkillActivationHandlerTests
         var handler = new SkillActivationHandler(null);
         var ctx = BuildContext();
 
-        await handler.OnBefore(ctx, CancellationToken.None);
+        await RunContributeAsync(handler, ctx);
 
         // 未注入任何消息
         Assert.Empty(ctx.ContextMessages);
@@ -39,7 +59,7 @@ public class SkillActivationHandlerTests
     {
         var handler = new SkillActivationHandler(null);
         // SkillActivationHandler 先检查 skillService == null，再检查 MessageFlowContext
-        await handler.OnBefore(new FakeContext(), CancellationToken.None);
+        await RunContributeAsync(handler, new FakeContext());
     }
 
     [Fact]
@@ -50,7 +70,7 @@ public class SkillActivationHandlerTests
         var ctx = BuildContext();
         ctx[MessageFlowForGateway.EnableSkillItemKey] = false;
 
-        await handler.OnBefore(ctx, CancellationToken.None);
+        await RunContributeAsync(handler, ctx);
 
         // 直接返回：不注入任何系统段，也不写会话技能绑定
         Assert.Empty(ctx.SystemSegments);
@@ -70,7 +90,7 @@ public class SkillActivationHandlerTests
         ctx.SkillId = 1;
         ctx.UserId = 100;
 
-        await handler.OnAfter(ctx, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = ctx });
     }
 
     [Fact]
@@ -82,7 +102,7 @@ public class SkillActivationHandlerTests
         ctx.SkillId = 0;
         ctx.UserId = 100;
 
-        await handler.OnAfter(ctx, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = ctx });
     }
 
     [Fact]
@@ -94,7 +114,7 @@ public class SkillActivationHandlerTests
         ctx.SkillId = 5;
         ctx.UserId = 0;
 
-        await handler.OnAfter(ctx, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = ctx });
     }
 
     [Fact]
@@ -107,7 +127,7 @@ public class SkillActivationHandlerTests
         ctx.UserId = 100;
         ctx.HasError = true;
 
-        await handler.OnAfter(ctx, CancellationToken.None);
+        await handler.HandleAsync(new TurnCompleted { Context = ctx });
     }
 
     #endregion
