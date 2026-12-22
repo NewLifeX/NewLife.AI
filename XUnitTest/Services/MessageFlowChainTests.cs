@@ -98,6 +98,15 @@ public class MessageFlowChainTests
         Assert.False(new UsageRecordHandler(null) is IChatHandler);
     }
 
+    [Fact]
+    [DisplayName("完整 ChatAI DI 注册不再包含旧 IChatHandler")]
+    public void FullDI_RegistersNoLegacyChatHandlers()
+    {
+        using var factory = new XUnitTest.Gateway.ChatAIWebAppFactory();
+
+        Assert.Empty(factory.Services.GetServices<IChatHandler>());
+    }
+
     private sealed class TestFlow(IServiceProvider services, ChatSetting setting) : MessageFlow(null!, null, setting, null, null, services)
     {
         public IReadOnlyList<IChatHandler> Handlers => Chain.Handlers;

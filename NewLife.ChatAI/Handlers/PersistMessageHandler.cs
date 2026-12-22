@@ -193,11 +193,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
 
     private static Boolean ShouldPersist(IChatContext context)
     {
-        // 入口来源范围已由 TurnProfile 按 SupportedSources 筛选；仅网关的密钥记录开关还需按当前请求判断
-        if (context.Source.HasFlag(ChatFlowSource.Gateway) &&
-            !MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey))
-            return false;
-        return true;
+        // 入口来源范围已由 TurnProfile 按 SupportedSources 筛选；此处只判断网关密钥是否开启记录（非网关请求缺省为 true）
+        return MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableRecordingItemKey);
     }
 
     /// <summary>构建本轮请求上下文元数据。装配阶段由 ContextSnapshotFilter 采集事实，这里补齐哈希、模型参数与分段来源</summary>
