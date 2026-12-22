@@ -120,7 +120,7 @@ public class OpenAIResponsesRequest
         {
             if (msg.Role.EqualIgnoreCase("system"))
             {
-                var text = msg.Content is String s ? s : msg.Content?.ToString();
+                var text = AIContentHelper.GetText(msg);
                 if (!text.IsNullOrEmpty()) instructions.Add(text!);
                 continue;
             }

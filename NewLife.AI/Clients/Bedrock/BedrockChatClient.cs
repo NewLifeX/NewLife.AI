@@ -63,9 +63,6 @@ public class BedrockChatClient : AiClientBase
         IgnoreNullValues = true,
     };
 
-    /// <summary>流式工具调用块累积状态。key=内容块索引（Converse contentBlock index），值=工具 Id 与名称；
-    /// 供 contentBlockStart(toolUse) → contentBlockDelta(toolUse.input 分片) 跨事件产出 OpenAI 兼容 tool_call 增量块</summary>
-    private readonly Dictionary<Int32, (String Id, String Name)> _toolBlocks = [];
     #endregion
 
     #region 构造
@@ -85,18 +82,17 @@ public class BedrockChatClient : AiClientBase
     /// <summary>流式对话</summary>
     protected override async IAsyncEnumerable<IChatResponse> ChatStreamAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        // 每次流式调用独立：清理上一轮的流式工具块累积状态（同客户端多次流式调用复用）
-        _toolBlocks.Clear();
-
         var url = BuildUrl(request);
         var body = BuildRequest(request);
 
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
+        // 每次流式调用独立持有工具块状态，避免共享客户端上的并发流互相清空/覆盖
+        var toolBlocks = new Dictionary<Int32, (String Id, String Name)>();
 
         var lastEvent = "";
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -123,7 +119,7 @@ public class BedrockChatClient : AiClientBase
                 throw new HttpRequestException(L.T("[{0}] Streaming error {1}", Name, message));
             }
 
-            var chunk = ParseChunk(data, request, lastEvent);
+            var chunk = ParseStreamChunk(data, request, lastEvent, toolBlocks);
             if (chunk != null)
                 yield return chunk;
         }
@@ -175,6 +171,9 @@ public class BedrockChatClient : AiClientBase
     /// 供消费端 <c>MergeToolCallDelta</c> 按 Id 合并——否则 Bedrock 流式工具调用整链丢失。
     /// </remarks>
     protected override IChatResponse? ParseChunk(String data, IChatRequest request, String? lastEvent)
+        => ParseStreamChunk(data, request, lastEvent, []);
+
+    private IChatResponse? ParseStreamChunk(String data, IChatRequest request, String? lastEvent, Dictionary<Int32, (String Id, String Name)> toolBlocks)
     {
         var ev = data.ToJsonEntity<BedrockStreamEvent>(JsonOptions);
         if (ev == null) return null;
@@ -188,22 +187,22 @@ public class BedrockChatClient : AiClientBase
             var id = tu.ToolUseId ?? "";
             var name = tu.Name ?? "";
             if (name.IsNullOrEmpty()) return null;
-            _toolBlocks[index] = (id, name);
+            toolBlocks[index] = (id, name);
             return BuildToolCallDelta(request.Model, id, name, "");
         }
 
         var delta = ev.ContentBlockDelta?.Delta;
         if (delta?.ToolUse != null)
         {
-            // 参数分片增量：带 Id/Name 产出，消费端按 Id 合并追加
+            // 参数分片增量：只带工具 Id，Name 仅在首个块发送，避免按 Id 合并时名称被重复拼接
             var index = ev.ContentBlockDelta?.ContentBlockIndex ?? 0;
-            if (_toolBlocks.TryGetValue(index, out var tb) && !delta.ToolUse.Input.IsNullOrEmpty())
-                return BuildToolCallDelta(request.Model, tb.Id, tb.Name, delta.ToolUse.Input);
+            if (toolBlocks.TryGetValue(index, out var tb) && !delta.ToolUse.Input.IsNullOrEmpty())
+                return BuildToolCallDelta(request.Model, tb.Id, null, delta.ToolUse.Input);
             return null;
         }
 
         if (ev.ContentBlockStop != null)
-            _toolBlocks.Remove(ev.ContentBlockStop.ContentBlockIndex ?? 0);
+            toolBlocks.Remove(ev.ContentBlockStop.ContentBlockIndex ?? 0);
 
         return ev.ToChunkResponse(request.Model);
     }
@@ -214,10 +213,10 @@ public class BedrockChatClient : AiClientBase
     /// <param name="name">工具名称</param>
     /// <param name="arguments">当前参数分片</param>
     /// <returns>工具增量块</returns>
-    private static IChatResponse BuildToolCallDelta(String? model, String id, String name, String arguments)
+    private static IChatResponse BuildToolCallDelta(String? model, String id, String? name, String arguments)
     {
         var response = new ChatResponse { Model = model, Object = "chat.completion.chunk" };
-        response.AddToolCallDelta(id, name, arguments);
+        response.AddToolCallDelta(id, name ?? "", arguments);
         return response;
     }
 
@@ -235,10 +234,11 @@ public class BedrockChatClient : AiClientBase
             payload = request.Content.ReadAsStringAsync().ConfigureAwait(false).GetAwaiter().GetResult();
 
         var uri = request.RequestUri!;
+        var contentType = request.Content?.Headers.ContentType?.ToString() ?? "application/json";
         var headers = new Dictionary<String, String>
         {
             ["host"] = uri.Host + (uri.IsDefaultPort ? "" : ":" + uri.Port),
-            ["content-type"] = "application/json",
+            ["content-type"] = contentType,
         };
 
         var result = AwsSigV4Signer.Sign(

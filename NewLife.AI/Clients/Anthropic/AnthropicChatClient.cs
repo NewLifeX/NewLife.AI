@@ -53,9 +53,6 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
         IgnoreNullValues = true,
     };
 
-    /// <summary>流式工具调用块累积状态。key=内容块索引（Anthropic content_block index），值=工具 Id 与名称；
-    /// 供 content_block_start(tool_use) → input_json_delta 跨事件产出 OpenAI 兼容 tool_call 增量块</summary>
-    private readonly Dictionary<Int32, (String Id, String Name)> _toolBlocks = [];
     #endregion
 
     #region 构造
@@ -74,14 +71,13 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
     /// <summary>流式对话</summary>
     protected override async IAsyncEnumerable<IChatResponse> ChatStreamAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // 每次流式调用独立：清理上一轮的流式工具块累积状态（同客户端多次流式调用复用）
-        _toolBlocks.Clear();
-
         var url = BuildUrl(request);
         var body = BuildRequest(request);
 
         using var httpResponse = await PostStreamAsync(url, body, request, _options, cancellationToken).ConfigureAwait(false);
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        // 每次流式调用独立持有工具块状态，避免共享客户端上的并发流互相清空/覆盖
+        var toolBlocks = new Dictionary<Int32, (String Id, String Name)>();
 
         await foreach (var sse in SseReader.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
         {
@@ -97,7 +93,7 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
                 throw new HttpRequestException(L.T("[{0}] Streaming error {1}", Name, message));
             }
 
-            var chunk = ParseChunk(data, request, sse.Event);
+            var chunk = ParseStreamChunk(data, request, sse.Event, toolBlocks);
             if (chunk != null)
                 yield return chunk;
         }
@@ -230,6 +226,9 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
     /// 增量块追加），供消费端 <c>MergeToolCallDelta</c> 按 Id 合并——否则 Anthropic 流式工具调用整链丢失。
     /// </remarks>
     protected override IChatResponse? ParseChunk(String data, IChatRequest request, String? lastEvent)
+        => ParseStreamChunk(data, request, lastEvent, []);
+
+    private IChatResponse? ParseStreamChunk(String data, IChatRequest request, String? lastEvent, Dictionary<Int32, (String Id, String Name)> toolBlocks)
     {
         var ev = data.ToJsonEntity<AnthropicStreamEvent>(JsonOptions);
         if (ev == null) return null;
@@ -241,18 +240,18 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
             var id = ev.ContentBlock.Id ?? "";
             var name = ev.ContentBlock.Name ?? "";
             if (name.IsNullOrEmpty()) return null;
-            _toolBlocks[index] = (id, name);
+            toolBlocks[index] = (id, name);
             return BuildToolCallDelta(request.Model, id, name, "");
         }
         if (ev.Type == "content_block_delta" && ev.Delta?.Type == "input_json_delta")
         {
-            // 参数分片增量：带 Id/Name 产出，消费端按 Id 合并追加
-            if (_toolBlocks.TryGetValue(index, out var tb) && !ev.Delta.PartialJson.IsNullOrEmpty())
-                return BuildToolCallDelta(request.Model, tb.Id, tb.Name, ev.Delta.PartialJson);
+            // 参数分片增量：只带工具 Id，Name 仅在首个块发送，避免按 Id 合并时名称被重复拼接
+            if (toolBlocks.TryGetValue(index, out var tb) && !ev.Delta.PartialJson.IsNullOrEmpty())
+                return BuildToolCallDelta(request.Model, tb.Id, null, ev.Delta.PartialJson);
             return null;
         }
         if (ev.Type == "content_block_stop")
-            _toolBlocks.Remove(index);
+            toolBlocks.Remove(index);
 
         return ev.ToChunkResponse(request.Model);
     }
@@ -263,10 +262,10 @@ public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHi
     /// <param name="name">工具名称</param>
     /// <param name="arguments">当前参数分片</param>
     /// <returns>工具增量块</returns>
-    private static IChatResponse BuildToolCallDelta(String? model, String id, String name, String arguments)
+    private static IChatResponse BuildToolCallDelta(String? model, String id, String? name, String arguments)
     {
         var response = new ChatResponse { Model = model, Object = "chat.completion.chunk" };
-        response.AddToolCallDelta(id, name, arguments);
+        response.AddToolCallDelta(id, name ?? "", arguments);
         return response;
     }
 

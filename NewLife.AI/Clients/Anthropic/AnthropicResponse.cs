@@ -608,7 +608,8 @@ public class AnthropicStreamEvent
                 if (Delta?.Type == "input_json_delta" && !Delta.PartialJson.IsNullOrEmpty()
                     && toolBlocks != null && toolBlocks.TryGetValue(Index ?? 0, out var toolCall))
                 {
-                    response.AddToolCallDelta(toolCall.Id, toolCall.Function?.Name, Delta.PartialJson, null, Index ?? 0);
+                    // Name 只在 tool_use 首块发送；参数分片省略名称，避免按 Id 合并时重复拼接
+                    response.AddToolCallDelta(toolCall.Id, String.Empty, Delta.PartialJson, null, Index ?? 0);
                     return response;
                 }
                 return null;

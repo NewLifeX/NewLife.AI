@@ -74,12 +74,13 @@ public class OllamaChatClient : AiClientBase, IModelListClient
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var line = await StreamLineReader.ReadLineAsync(reader, stream, cancellationToken).ConfigureAwait(false);
-            if (String.IsNullOrEmpty(line)) continue;
+            if (line == null) break;
+            if (line.Length == 0) continue;
 
             // 流式错误：Ollama NDJSON 错误为 {"error":"..."}
             if (line.Contains("\"error\"", StringComparison.OrdinalIgnoreCase))

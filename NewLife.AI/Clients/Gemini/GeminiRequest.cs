@@ -252,7 +252,7 @@ public class GeminiRequest : IChatRequest
             if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
             {
                 // 多条 system 消息合并（调用方可能分段注入），避免静默覆盖
-                var text = msg.Content?.ToString();
+                var text = AIContentHelper.GetText(msg);
                 if (!String.IsNullOrEmpty(text))
                     systemText = String.IsNullOrEmpty(systemText) ? text : systemText + "\n\n" + text;
                 continue;
@@ -563,9 +563,9 @@ public class GeminiRequest : IChatRequest
             return new GeminiPart { InlineData = new GeminiInlineData { MimeType = mediaType, Data = Convert.ToBase64String(data) } };
 
         // data URI：data:image/jpeg;base64,xxxx → inlineData
-        var b64 = AIContentHelper.ParseDataUri(uri);
+        var b64 = AIContentHelper.ParseDataUri(uri, out var uriMediaType);
         if (b64 != null)
-            return new GeminiPart { InlineData = new GeminiInlineData { MimeType = mediaType, Data = b64 } };
+            return new GeminiPart { InlineData = new GeminiInlineData { MimeType = uriMediaType ?? mediaType, Data = b64 } };
 
         // 外部 URL：fileData 尽力转换（GCS 等可访问地址，不支持时服务商显式报错而非静默丢弃）
         return new GeminiPart { FileData = new GeminiFileData { FileUri = uri } };

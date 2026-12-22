@@ -459,7 +459,8 @@ public class AnthropicRequest : IChatRequest
             else if (item is ImageContent img)
             {
                 var data = img.Data;
-                var b64 = data is { Length: > 0 } ? Convert.ToBase64String(data) : AIContentHelper.ParseDataUri(img.Uri);
+                String? dataUriMediaType = null;
+                var b64 = data is { Length: > 0 } ? Convert.ToBase64String(data) : AIContentHelper.ParseDataUri(img.Uri, out dataUriMediaType);
                 if (b64 != null)
                 {
                     blocks.Add(new Dictionary<String, Object>
@@ -468,7 +469,7 @@ public class AnthropicRequest : IChatRequest
                         ["source"] = new Dictionary<String, Object>
                         {
                             ["type"] = "base64",
-                            ["media_type"] = img.MediaType ?? "image/jpeg",
+                            ["media_type"] = img.MediaType ?? dataUriMediaType ?? "image/jpeg",
                             ["data"] = b64,
                         }
                     });

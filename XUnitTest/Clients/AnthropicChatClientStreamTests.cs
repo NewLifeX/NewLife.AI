@@ -9,6 +9,7 @@ using NewLife;
 using NewLife.AI.Clients;
 using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using Xunit;
 using XUnitTest.Helpers;
 
@@ -339,36 +340,21 @@ public class AnthropicChatClientStreamTests
         var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
         using var client = CreateClient(handler);
 
-        // 收集工具调用增量（模拟消费端 MergeToolCallDelta：按 Id 匹配并追加 arguments）
-        List<ToolCall>? toolCalls = null;
+        // 走真实流式工具累积器，验证工具名只在首块发送且最终名称/参数完整
+        var accumulator = new ToolStreamRoundAccumulator(client.MergeChunkUsage);
+        var deltas = new List<ToolCall>();
         await foreach (var chunk in client.GetStreamingResponseAsync(CreateRequest()))
         {
             var delta = chunk.Messages?.FirstOrDefault()?.Delta;
-            if (delta?.ToolCalls is { } tcs)
-            {
-                toolCalls ??= [];
-                foreach (var tc in tcs)
-                {
-                    var existing = toolCalls.FirstOrDefault(t => t.Id == tc.Id);
-                    if (existing == null)
-                    {
-                        toolCalls.Add(new ToolCall
-                        {
-                            Id = tc.Id,
-                            Type = tc.Type,
-                            Function = new FunctionCall { Name = tc.Function?.Name, Arguments = tc.Function?.Arguments ?? "" },
-                        });
-                    }
-                    else if (!String.IsNullOrEmpty(tc.Function?.Arguments))
-                    {
-                        existing.Function!.Arguments += tc.Function!.Arguments;
-                    }
-                }
-            }
+            if (delta?.ToolCalls is { } tcs) deltas.AddRange(tcs);
+            accumulator.Observe(chunk);
         }
 
-        Assert.NotNull(toolCalls);
-        var call = Assert.Single(toolCalls!);
+        Assert.True(deltas.Count >= 2, "工具调用应至少包含首块和参数增量块");
+        Assert.Equal("get_weather", deltas[0].Function?.Name);
+        Assert.All(deltas.Skip(1), d => Assert.True(String.IsNullOrEmpty(d.Function?.Name), "后续参数分片不得重复发送工具名"));
+
+        var call = Assert.Single(accumulator.ToolCalls);
         Assert.Equal("toolu_01", call.Id);
         Assert.Equal("get_weather", call.Function!.Name);
         Assert.Equal("""{"location":"北京"}""", call.Function.Arguments);

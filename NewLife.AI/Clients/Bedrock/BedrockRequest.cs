@@ -190,7 +190,7 @@ public class BedrockRequest : IChatRequest
             {
                 if (msg.Role == "system")
                 {
-                    var content = msg.Content?.ToString();
+                    var content = AIContentHelper.GetText(msg);
                     if (!String.IsNullOrEmpty(content))
                         systemContents.Add(new BedrockSystemContent { Text = content });
                     continue;
@@ -261,14 +261,15 @@ public class BedrockRequest : IChatRequest
                             else if (item is ImageContent img)
                             {
                                 var data = img.Data;
-                                var bytes = data is { Length: > 0 } ? Convert.ToBase64String(data) : AIContentHelper.ParseDataUri(img.Uri);
+                                String? dataUriMediaType = null;
+                                var bytes = data is { Length: > 0 } ? Convert.ToBase64String(data) : AIContentHelper.ParseDataUri(img.Uri, out dataUriMediaType);
                                 if (bytes != null)
                                 {
                                     blocks.Add(new BedrockContentBlock
                                     {
                                         Image = new BedrockImage
                                         {
-                                            Format = AIContentHelper.GetFormat(img.MediaType),
+                                            Format = AIContentHelper.GetFormat(img.MediaType ?? dataUriMediaType),
                                             Source = new BedrockImageSource { Bytes = bytes },
                                         }
                                     });
@@ -332,8 +333,9 @@ public class BedrockRequest : IChatRequest
             result.AdditionalModelRequestFields = new Dictionary<String, Object> { ["thinking"] = thinking };
         }
 
-        // 工具配置
-        if (request.Tools != null && request.Tools.Count > 0)
+        // 工具配置：显式 none 时不发送工具表，避免模型仍调用；其余策略映射到 Converse toolChoice
+        var disableTools = request.ToolChoice is String toolChoiceMode && toolChoiceMode.EqualIgnoreCase("none");
+        if (!disableTools && request.Tools != null && request.Tools.Count > 0)
         {
             var toolList = new List<BedrockToolSpec>();
             foreach (var tool in request.Tools)
@@ -353,10 +355,41 @@ public class BedrockRequest : IChatRequest
             }
 
             if (toolList.Count > 0)
-                result.ToolConfig = new BedrockToolConfig { Tools = toolList };
+                result.ToolConfig = new BedrockToolConfig { Tools = toolList, ToolChoice = BuildToolChoice(request.ToolChoice) };
         }
 
         return result;
+    }
+
+    /// <summary>构建 Bedrock Converse toolChoice。支持 auto / required / 指定函数；none 由调用方省略工具表</summary>
+    /// <param name="toolChoice">OpenAI 风格工具选择策略</param>
+    /// <returns>Converse toolChoice 对象；未指定或无法识别时返回 null</returns>
+    private static Object? BuildToolChoice(Object? toolChoice)
+    {
+        if (toolChoice == null) return null;
+
+        if (toolChoice is String mode)
+        {
+            if (mode.EqualIgnoreCase("auto")) return new Dictionary<String, Object> { ["auto"] = new Dictionary<String, Object>() };
+            if (mode.EqualIgnoreCase("required") || mode.EqualIgnoreCase("any")) return new Dictionary<String, Object> { ["any"] = new Dictionary<String, Object>() };
+            return null;
+        }
+
+        var dic = toolChoice is IDictionary<String, Object?> d ? d : toolChoice.ToDictionary();
+        var type = dic.TryGetValue("type", out var tv) ? tv as String : null;
+        if (type.EqualIgnoreCase("function"))
+        {
+            IDictionary<String, Object?>? fn = null;
+            if (dic.TryGetValue("function", out var f) && f != null)
+                fn = f as IDictionary<String, Object?> ?? f.ToDictionary();
+            if (fn != null && fn.TryGetValue("name", out var name) && name is String fnName && fnName.Length > 0)
+                return new Dictionary<String, Object>
+                {
+                    ["tool"] = new Dictionary<String, Object> { ["name"] = fnName },
+                };
+        }
+
+        return null;
     }
 
     /// <summary>转换为内部统一的 ChatRequest。从类型化内容块恢复 text/toolUse/toolResult（与 FromChatRequest 对称）</summary>
@@ -545,6 +578,9 @@ public class BedrockToolConfig
 {
     /// <summary>工具列表</summary>
     public IList<BedrockToolSpec>? Tools { get; set; }
+
+    /// <summary>工具选择策略。auto/any/tool</summary>
+    public Object? ToolChoice { get; set; }
 }
 
 /// <summary>Bedrock 单个工具规范</summary>

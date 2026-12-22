@@ -2,12 +2,14 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Threading.Tasks;
 using NewLife.AI.Clients;
 using NewLife.AI.Clients.Bedrock;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using Xunit;
 using XUnitTest.Helpers;
 
@@ -38,6 +40,36 @@ public class BedrockChatClientStreamTests
             Model = "anthropic.claude-sonnet-4-20250514-v1:0",
             Messages = [new ChatMessage { Role = "user", Content = "你好" }],
         };
+
+    /// <summary>用捕获到的真实请求头/请求体重新计算 SigV4，确认签名内容与实际发送一致</summary>
+    private static void AssertSignatureMatchesActualRequest(StubHttpMessageHandler handler)
+    {
+        var timestamp = DateTime.ParseExact(
+            handler.LastRequestHeaders["X-Amz-Date"],
+            "yyyyMMddTHHmmssZ",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
+        var uri = new Uri(handler.LastRequestUrl!);
+        var headers = new Dictionary<String, String>
+        {
+            ["host"] = uri.Host + (uri.IsDefaultPort ? "" : ":" + uri.Port),
+            ["content-type"] = handler.LastRequestHeaders["Content-Type"],
+        };
+        var expected = AwsSigV4Signer.Sign(
+            "POST",
+            uri,
+            headers,
+            handler.LastRequestBody!,
+            "AKIDEXAMPLE",
+            "SECRETKEY",
+            "us-east-1",
+            "bedrock",
+            timestamp);
+
+        Assert.Equal(expected.Authorization, handler.LastRequestHeaders["Authorization"]);
+        Assert.Equal(expected.Timestamp, handler.LastRequestHeaders["X-Amz-Date"]);
+        Assert.Equal(expected.ContentHash, handler.LastRequestHeaders["X-Amz-Content-Sha256"]);
+    }
 
     #region 非流式
 
@@ -75,6 +107,25 @@ public class BedrockChatClientStreamTests
         Assert.True(handler.LastRequestHeaders.ContainsKey("X-Amz-Content-Sha256"), "缺少 X-Amz-Content-Sha256 头");
         Assert.StartsWith("AWS4-HMAC-SHA256", handler.LastRequestHeaders["Authorization"]);
         Assert.Contains("/model/anthropic.claude-sonnet-4-20250514-v1%3A0/converse", handler.LastRequestUrl!);
+        AssertSignatureMatchesActualRequest(handler);
+    }
+
+    [Fact]
+    [DisplayName("认证_流式请求_SigV4按实际Content-Type签名")]
+    public async Task Auth_StreamSigV4Signature_MatchesActualRequestHeaders()
+    {
+        var sse = String.Join("\n",
+        [
+            "event: messageStop",
+            """data: {"messageStop":{"stopReason":"end_turn"}}""",
+            "",
+        ]);
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
+        using var client = CreateClient(handler);
+
+        await foreach (var _ in client.GetStreamingResponseAsync(CreateRequest())) { }
+
+        AssertSignatureMatchesActualRequest(handler);
     }
 
     #endregion
@@ -174,36 +225,21 @@ public class BedrockChatClientStreamTests
         var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
         using var client = CreateClient(handler);
 
-        // 收集工具调用增量（模拟消费端 MergeToolCallDelta：按 Id 匹配并追加 arguments）
-        List<ToolCall>? toolCalls = null;
+        // 走真实流式工具累积器，验证工具名只在首块发送且最终名称/参数完整
+        var accumulator = new ToolStreamRoundAccumulator(client.MergeChunkUsage);
+        var deltas = new List<ToolCall>();
         await foreach (var chunk in client.GetStreamingResponseAsync(CreateRequest()))
         {
             var delta = chunk.Messages?.FirstOrDefault()?.Delta;
-            if (delta?.ToolCalls is { } tcs)
-            {
-                toolCalls ??= [];
-                foreach (var tc in tcs)
-                {
-                    var existing = toolCalls.FirstOrDefault(t => t.Id == tc.Id);
-                    if (existing == null)
-                    {
-                        toolCalls.Add(new ToolCall
-                        {
-                            Id = tc.Id,
-                            Type = tc.Type,
-                            Function = new FunctionCall { Name = tc.Function?.Name, Arguments = tc.Function?.Arguments ?? "" },
-                        });
-                    }
-                    else if (!String.IsNullOrEmpty(tc.Function?.Arguments))
-                    {
-                        existing.Function!.Arguments += tc.Function!.Arguments;
-                    }
-                }
-            }
+            if (delta?.ToolCalls is { } tcs) deltas.AddRange(tcs);
+            accumulator.Observe(chunk);
         }
 
-        Assert.NotNull(toolCalls);
-        var call = Assert.Single(toolCalls!);
+        Assert.True(deltas.Count >= 2, "工具调用应至少包含首块和参数增量块");
+        Assert.Equal("get_weather", deltas[0].Function?.Name);
+        Assert.All(deltas.Skip(1), d => Assert.True(String.IsNullOrEmpty(d.Function?.Name), "后续参数分片不得重复发送工具名"));
+
+        var call = Assert.Single(accumulator.ToolCalls);
         Assert.Equal("tooluse_01", call.Id);
         Assert.Equal("get_weather", call.Function!.Name);
         Assert.Equal("""{"location":"北京"}""", call.Function.Arguments);

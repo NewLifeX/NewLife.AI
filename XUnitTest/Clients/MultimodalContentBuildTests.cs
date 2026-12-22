@@ -4,7 +4,10 @@ using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using NewLife.AI.Clients.Anthropic;
+using NewLife.AI.Clients.Bedrock;
 using NewLife.AI.Clients.DashScope;
+using NewLife.AI.Clients.Gemini;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Models;
 using Xunit;
@@ -126,6 +129,85 @@ public class MultimodalContentBuildTests
         var first = node!.AsArray()[0]!;
         Assert.Equal("text", first["type"]?.GetValue<String>());
         Assert.Equal("ephemeral", first["cache_control"]?["type"]?.GetValue<String>());
+    }
+    #endregion
+
+    #region Data URI MIME
+    [Fact]
+    [DisplayName("Anthropic—PNG data URI 保留声明的媒体类型")]
+    public void Anthropic_ImageDataUri_PreservesDeclaredMimeType()
+    {
+        var b64 = Convert.ToBase64String([1, 2, 3]);
+        var chat = new ChatRequest
+        {
+            Model = "claude-sonnet-4-6",
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "user",
+                    Contents = [new ImageContent { Uri = $"data:image/png;base64,{b64}" }],
+                },
+            ],
+        };
+
+        var request = AnthropicRequest.FromChatRequest(chat);
+
+        var blocks = Assert.IsAssignableFrom<IList<Object>>(request.Messages[0].Content);
+        var block = Assert.IsType<Dictionary<String, Object>>(blocks[0]);
+        var source = Assert.IsType<Dictionary<String, Object>>(block["source"]);
+        Assert.Equal("image/png", source["media_type"]);
+        Assert.Equal(b64, source["data"]);
+    }
+
+    [Fact]
+    [DisplayName("Gemini—PNG data URI 保留声明的 MIME 类型")]
+    public void Gemini_ImageDataUri_PreservesDeclaredMimeType()
+    {
+        var b64 = Convert.ToBase64String([1, 2, 3]);
+        var chat = new ChatRequest
+        {
+            Model = "gemini-4-argon",
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "user",
+                    Contents = [new ImageContent { Uri = $"data:image/png;base64,{b64}" }],
+                },
+            ],
+        };
+
+        var request = GeminiRequest.FromChatRequest(chat);
+
+        var inline = Assert.Single(Assert.Single(request.Contents!).Parts!).InlineData!;
+        Assert.Equal("image/png", inline.MimeType);
+        Assert.Equal(b64, inline.Data);
+    }
+
+    [Fact]
+    [DisplayName("Bedrock—JPEG data URI 保留声明的图片格式")]
+    public void Bedrock_ImageDataUri_PreservesDeclaredFormat()
+    {
+        var b64 = Convert.ToBase64String([4, 5, 6]);
+        var chat = new ChatRequest
+        {
+            Model = "anthropic.claude-sonnet-4-20250514-v1:0",
+            Messages =
+            [
+                new ChatMessage
+                {
+                    Role = "user",
+                    Contents = [new ImageContent { Uri = $"data:image/jpeg;base64,{b64}" }],
+                },
+            ],
+        };
+
+        var request = BedrockRequest.FromChatRequest(chat);
+
+        var image = Assert.Single(request.Messages[0].Content!).Image!;
+        Assert.Equal("jpeg", image.Format);
+        Assert.Equal(b64, image.Source!.Bytes);
     }
     #endregion
 }

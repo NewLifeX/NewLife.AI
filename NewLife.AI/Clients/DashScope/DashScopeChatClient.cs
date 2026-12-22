@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Models;
+using NewLife.AI.Tools;
 using NewLife.Collections;
 using NewLife.Serialization;
 
@@ -273,8 +274,11 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         dic["stream"] = true;
         dic["stream_options"] = new Dictionary<String, Object> { ["include_usage"] = true };
 
-        // modalities：默认纯文本输出；调用方通过 request["OmniModalities"] 传入 string[] 可启用音频输出
-        var modalities = request["OmniModalities"] as String[] ?? request["Modalities"] as String[];
+        // modalities：优先旧版 OmniModalities 兼容键，其次标准 ChatOptions/ChatCompletionRequest.Modalities，最后兼容 Items["Modalities"]
+        var modalities = request["OmniModalities"] as IList<String>
+            ?? (request as ChatOptions)?.Modalities
+            ?? (request as ChatCompletionRequest)?.Modalities
+            ?? request["Modalities"] as IList<String>;
         if (modalities == null)
         {
             var omniVoice = request["OmniVoice"] as String;
@@ -283,11 +287,26 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         dic["modalities"] = modalities;
 
         // audio output config（voice + format）：当 modalities 含 "audio" 时生效
-        if (Array.IndexOf(modalities, "audio") >= 0)
+        var hasAudio = false;
+        foreach (var modality in modalities)
         {
-            var voice = request["OmniVoice"] as String ?? "Tina";
-            var format = request["OmniAudioFormat"] as String ?? "wav";
-            dic["audio"] = new Dictionary<String, Object> { ["voice"] = voice, ["format"] = format };
+            if (String.Equals(modality, "audio", StringComparison.OrdinalIgnoreCase))
+            {
+                hasAudio = true;
+                break;
+            }
+        }
+        if (hasAudio)
+        {
+            var omniVoice = request["OmniVoice"] as String;
+            var omniFormat = request["OmniAudioFormat"] as String;
+            // 标准 ChatOptions.Audio 已由 BuildBody 写入时保留调用方配置；旧版 OmniVoice/OmniAudioFormat 仍可覆盖
+            if (omniVoice != null || omniFormat != null || !dic.TryGetValue("audio", out var existingAudio) || existingAudio == null)
+            {
+                var voice = omniVoice ?? "Tina";
+                var format = omniFormat ?? "wav";
+                dic["audio"] = new Dictionary<String, Object> { ["voice"] = voice, ["format"] = format };
+            }
         }
 
         return dic;
@@ -303,7 +322,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -342,7 +361,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         using var stream = await httpResponse.Content.ReadAsStreamAsync().ConfigureAwait(false);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -372,24 +391,19 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
     /// <summary>Omni 模型非流式对话。内部通过 <see cref="ChatOmniStreamAsync"/> 流式收集后聚合返回</summary>
     private async Task<IChatResponse> ChatOmniAggregateAsync(IChatRequest request, CancellationToken cancellationToken)
     {
-        var sb = Pool.StringBuilder.Get();
-        var reasoningSb = Pool.StringBuilder.Get();
+        var accumulator = new ToolStreamRoundAccumulator(MergeChunkUsage);
         IChatResponse? last = null;
 
         await foreach (var chunk in ChatOmniStreamAsync(request, cancellationToken).ConfigureAwait(false))
         {
             last = chunk;
-            foreach (var choice in chunk.Messages ?? [])
-            {
-                if (choice.Delta?.Content is String text && text.Length > 0)
-                    sb.Append(text);
-                if (choice.Delta?.ReasoningContent is String reasoning && reasoning.Length > 0)
-                    reasoningSb.Append(reasoning);
-            }
+            accumulator.Observe(chunk);
         }
 
-        var content = sb.Return(true);
-        var reasoningContent = reasoningSb.Return(true);
+        var content = accumulator.TakeContent();
+        var reasoningContent = accumulator.TakeReasoning();
+        var toolCalls = accumulator.ToolCalls;
+        var finishReason = accumulator.FinishReason ?? (toolCalls.Count > 0 ? "tool_calls" : "stop");
 
         return new ChatCompletionResponse
         {
@@ -402,11 +416,17 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
                 new CompletionChoice
                 {
                     Index = 0,
-                    FinishReason = "stop",
-                    Message = new ChatMessage { Role = "assistant", Content = content, ReasoningContent = reasoningContent.Length > 0 ? reasoningContent : null },
+                    FinishReason = finishReason,
+                    Message = new ChatMessage
+                    {
+                        Role = "assistant",
+                        Content = content,
+                        ReasoningContent = reasoningContent.IsNullOrEmpty() ? null : reasoningContent,
+                        ToolCalls = toolCalls.Count > 0 ? toolCalls : null,
+                    },
                 }
             ],
-            Usage = last?.Usage is { } u ? new CompletionUsage { PromptTokens = u.InputTokens, CompletionTokens = u.OutputTokens, TotalTokens = u.TotalTokens } : null,
+            Usage = accumulator.Usage is { } usage ? CompletionUsage.From(usage) : null,
         };
     }
 
@@ -482,7 +502,7 @@ public partial class DashScopeChatClient : OpenAIChatClient, IRerankClient
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         var lastEvent = "";
-        while (!reader.EndOfStream)
+        while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
 

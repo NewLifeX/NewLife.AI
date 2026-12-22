@@ -210,6 +210,7 @@ public class AnthropicProtocolDetailTests
         var second = deltaChunk.Messages![0].Delta!.ToolCalls![0];
         Assert.Equal("call_1", second.Id);
         Assert.Equal("""{"q":1}""", second.Function!.Arguments);
+        Assert.True(String.IsNullOrEmpty(second.Function.Name), "参数分片不应重复发送工具名");
         Assert.Equal(0, second.Index);
     }
 
