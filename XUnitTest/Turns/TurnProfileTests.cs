@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Agents;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
+using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.AI.Turns;
 using NewLife.ChatAI;
@@ -45,7 +46,7 @@ public class TurnProfileTests
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
-    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnCompletedHandler
+    private sealed class ScopedPlugin(ChatFlowSource sources) : ITurnSourceScope, ITurnGate, ITurnContributor, IAnswerSource, IOutputGuard, ITurnValidator, ITurnResultRewriter, ITurnStreamObserver, ITurnCompletedHandler
     {
         public ChatFlowSource SupportedSources { get; } = sources;
         public ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
@@ -54,6 +55,8 @@ public class TurnProfileTests
         public ValueTask<OutputGuardResult> CheckAsync(OutputChunk chunk, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask ValidateAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask RewriteAsync(TurnOutcome outcome, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<ChatStreamEvent> BeforeDoneAsync(IChatContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<ChatStreamEvent> AfterStreamAsync(IChatContext context, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
@@ -106,6 +109,8 @@ public class TurnProfileTests
         services.AddSingleton<ITurnValidator>(all);
         services.AddSingleton<ITurnResultRewriter>(web);
         services.AddSingleton<ITurnResultRewriter>(all);
+        services.AddSingleton<ITurnStreamObserver>(web);
+        services.AddSingleton<ITurnStreamObserver>(all);
         services.AddSingleton<ITurnCompletedHandler>(web);
         services.AddSingleton<ITurnCompletedHandler>(all);
         using var provider = services.BuildServiceProvider();
@@ -119,6 +124,7 @@ public class TurnProfileTests
         AssertScoped(gatewayProfile.OutputGuards, web, all, false);
         AssertScoped(gatewayProfile.Validators, web, all, false);
         AssertScoped(gatewayProfile.ResultRewriters, web, all, false);
+        AssertScoped(gatewayProfile.StreamObservers, web, all, false);
         AssertScoped(gatewayProfile.CompletedHandlers, web, all, false);
         AssertScoped(webProfile.Gates, web, all, true);
         AssertScoped(webProfile.Contributors, web, all, true);
@@ -126,6 +132,7 @@ public class TurnProfileTests
         AssertScoped(webProfile.OutputGuards, web, all, true);
         AssertScoped(webProfile.Validators, web, all, true);
         AssertScoped(webProfile.ResultRewriters, web, all, true);
+        AssertScoped(webProfile.StreamObservers, web, all, true);
         AssertScoped(webProfile.CompletedHandlers, web, all, true);
     }
 

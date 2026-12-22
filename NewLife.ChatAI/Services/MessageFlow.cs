@@ -95,6 +95,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>轮次结果改写器。由 DI 解析，在内容生成后、持久化前按规则改写最终结果</summary>
     protected IReadOnlyList<ITurnResultRewriter> ResultRewriters = services?.GetServices<ITurnResultRewriter>().ToArray() ?? [];
 
+    /// <summary>轮次流观察者。由 DI 解析，在模型核心完成时或整轮事件流结束后补发附加事件</summary>
+    protected IReadOnlyList<ITurnStreamObserver> StreamObservers = services?.GetServices<ITurnStreamObserver>().ToArray() ?? [];
+
     /// <summary>轮次完成处理器。由 DI 解析，在旧事后处理器跑完后执行幂等副作用</summary>
     protected IReadOnlyList<ITurnCompletedHandler> CompletedHandlers = services?.GetServices<ITurnCompletedHandler>().ToArray() ?? [];
 
@@ -142,6 +145,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         AddSupported(profile.OutputGuards, OutputGuards);
         AddSupported(profile.Validators, Validators);
         AddSupported(profile.ResultRewriters, ResultRewriters);
+        AddSupported(profile.StreamObservers, StreamObservers);
         AddSupported(profile.CompletedHandlers, CompletedHandlers);
         return profile;
 
@@ -175,6 +179,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             answerSources: profile.AnswerSources,
             validators: profile.Validators,
             resultRewriters: profile.ResultRewriters,
+            streamObservers: profile.StreamObservers,
             completedHandlers: profile.CompletedHandlers)
         {
             Tracer = tracer,

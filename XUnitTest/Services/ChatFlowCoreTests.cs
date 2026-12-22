@@ -207,14 +207,13 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
-    [DisplayName("Stream 通道_流后处理钩子按核心后与链后顺序执行")]
+    [DisplayName("Stream 通道_流观察者按 message_done 前与整轮结束后顺序执行")]
     public async Task StreamAsync_HooksRunBeforeAndAfterDone()
     {
-        var core = new ChatFlowCore(new FakeChatClient())
-        {
-            AfterCoreStream = (_, _) => CoreHookEvents("core-hook"),
-            AfterChainStream = (_, _) => CoreHookEvents("chain-hook"),
-        };
+        var observer = new DelegateStreamObserver(
+            _ => CoreHookEvents("core-hook"),
+            _ => CoreHookEvents("chain-hook"));
+        var core = new ChatFlowCore(new FakeChatClient(), streamObservers: [observer]);
 
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in core.StreamAsync(CreateRequest()))
@@ -842,6 +841,12 @@ public class ChatFlowCoreTests
     {
         yield return ChatStreamEvent.ContentDelta(content);
         await Task.CompletedTask;
+    }
+
+    private sealed class DelegateStreamObserver(Func<IChatContext, IAsyncEnumerable<ChatStreamEvent>> beforeDone, Func<IChatContext, IAsyncEnumerable<ChatStreamEvent>> afterStream) : ITurnStreamObserver
+    {
+        public IAsyncEnumerable<ChatStreamEvent> BeforeDoneAsync(IChatContext context, CancellationToken cancellationToken = default) => beforeDone(context);
+        public IAsyncEnumerable<ChatStreamEvent> AfterStreamAsync(IChatContext context, CancellationToken cancellationToken = default) => afterStream(context);
     }
 
     private static ChatFlowRequest CreateRequest(String content = "hello") => new()

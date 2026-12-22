@@ -29,6 +29,7 @@ namespace NewLife.ChatAI.Services;
 /// <param name="contributors">轮次贡献者；在原有处理器准备完上下文后、合并系统片段之前补充草稿</param>
 /// <param name="answerSources">回答来源；在调用模型前尝试直接给出完整答案</param>
 /// <param name="validators">轮次校验器；在内容生成后、事后持久化前补充告警或元数据</param>
+/// <param name="streamObservers">轮次流观察者；在 message_done 前或整轮事件流结束后补发附加事件</param>
 /// <param name="completedHandlers">轮次完成处理器；在旧事后处理器跑完后执行幂等副作用</param>
 public class ChatFlowCore(
     IChatClient client,
@@ -43,6 +44,7 @@ public class ChatFlowCore(
     IEnumerable<IAnswerSource>? answerSources = null,
     IEnumerable<ITurnValidator>? validators = null,
     IEnumerable<ITurnResultRewriter>? resultRewriters = null,
+    IEnumerable<ITurnStreamObserver>? streamObservers = null,
     IEnumerable<ITurnCompletedHandler>? completedHandlers = null)
 {
     #region 属性
@@ -74,6 +76,9 @@ public class ChatFlowCore(
     /// <summary>轮次结果改写器。在最终正文生成后、持久化前按规则改写最终结果</summary>
     public IList<ITurnResultRewriter> ResultRewriters { get; } = resultRewriters?.ToList() ?? [];
 
+    /// <summary>轮次流观察者。在 message_done 前或整轮事件流结束后补发附加事件</summary>
+    public IList<ITurnStreamObserver> StreamObservers { get; } = streamObservers?.ToList() ?? [];
+
     /// <summary>轮次完成处理器。在旧事后处理器跑完后执行幂等副作用</summary>
     public IList<ITurnCompletedHandler> CompletedHandlers { get; } = completedHandlers?.ToList() ?? [];
 
@@ -103,12 +108,6 @@ public class ChatFlowCore(
 
     /// <summary>Token 预算解析器。非空时按预算整形上下文：滑动窗口裁剪 + 输入预算自适应</summary>
     public Func<IChatContext, ModelConfig, TokenBudget>? BudgetResolver { get; set; }
-
-    /// <summary>核心阶段结束、message_done 之前的流后处理。用于知识引用、证据等事件</summary>
-    public Func<MessageFlowContext, CancellationToken, IAsyncEnumerable<ChatStreamEvent>>? AfterCoreStream { get; set; }
-
-    /// <summary>整条 Handler 链结束后的流后处理。用于引用校验等晚到事件</summary>
-    public Func<MessageFlowContext, CancellationToken, IAsyncEnumerable<ChatStreamEvent>>? AfterChainStream { get; set; }
 
     #endregion
 
@@ -183,10 +182,13 @@ public class ChatFlowCore(
             yield return ChatStreamEvent.MessageDone(context.Usage, finishReason: context.FinishReason);
 
         // 引用校验等晚到事件在 message_done 之后下发
-        if (!context.HasError && AfterChainStream != null)
+        if (!context.HasError && StreamObservers.Count > 0)
         {
-            await foreach (var ev in AfterChainStream(context, cancellationToken).ConfigureAwait(false))
-                yield return ev;
+            foreach (var observer in StreamObservers)
+            {
+                await foreach (var ev in observer.AfterStreamAsync(context, cancellationToken).ConfigureAwait(false))
+                    yield return ev;
+            }
         }
     }
 
@@ -693,19 +695,25 @@ public class ChatFlowCore(
                 await foreach (var ev in CoreStreamAsync(context, request, cancellationToken).ConfigureAwait(false))
                 {
                     // 知识引用等事件必须在 message_done 之前下发
-                    if (ev.Type == "message_done" && !coreHookRun && !context.HasError && AfterCoreStream != null)
+                    if (ev.Type == "message_done" && !coreHookRun && !context.HasError && StreamObservers.Count > 0)
                     {
                         coreHookRun = true;
-                        await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
-                            yield return post;
+                        foreach (var observer in StreamObservers)
+                        {
+                            await foreach (var post in observer.BeforeDoneAsync(context, cancellationToken).ConfigureAwait(false))
+                                yield return post;
+                        }
                     }
                     yield return ev;
                 }
 
-                if (!coreHookRun && !context.HasError && AfterCoreStream != null)
+                if (!coreHookRun && !context.HasError && StreamObservers.Count > 0)
                 {
-                    await foreach (var post in AfterCoreStream(context, cancellationToken).ConfigureAwait(false))
-                        yield return post;
+                    foreach (var observer in StreamObservers)
+                    {
+                        await foreach (var post in observer.BeforeDoneAsync(context, cancellationToken).ConfigureAwait(false))
+                            yield return post;
+                    }
                 }
             }
         }
