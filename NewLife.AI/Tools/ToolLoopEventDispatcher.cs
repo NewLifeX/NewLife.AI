@@ -1,3 +1,4 @@
+using System.Linq;
 using NewLife.AI.Clients;
 using NewLife.AI.Handlers;
 using NewLife.AI.Models;
@@ -12,7 +13,7 @@ internal static class ToolLoopEventDispatcher
         Int32 iteration,
         Int32 maxIterations,
         UsageDetails? accumulatedUsage,
-        List<ToolCallSummary> roundSummaries,
+        IReadOnlyList<ToolCallSummary> toolCallHistory,
         CancellationToken cancellationToken,
         ToolStepRunState state,
         IChatRequest? request,
@@ -23,7 +24,7 @@ internal static class ToolLoopEventDispatcher
         if (onLoopIteration == null && observers.Count == 0) return;
 
         var totalTokens = accumulatedUsage?.TotalTokens ?? state.FallbackEstimatedTokens;
-        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, roundSummaries, state.Failure.ConsecutiveFailureRounds);
+        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, toolCallHistory.ToList(), state.Failure.ConsecutiveErrorRounds);
         if (onLoopIteration != null)
         {
             try

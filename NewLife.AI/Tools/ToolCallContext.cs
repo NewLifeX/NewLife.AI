@@ -29,6 +29,12 @@ public class ToolCallContext : IExtend
     /// <remarks>可视化工具（show_xxx）直接返回 ToolResult 时，框架通过此属性将受众分离结果透传给 ToolChatClient</remarks>
     public IToolResult? ToolResult { get; set; }
 
+    /// <summary>当前调用的执行器；call_tool 转发目标时复用同一实例的熔断状态</summary>
+    internal ToolExecutor? ForwardingExecutor { get; set; }
+
+    /// <summary>当前调用的执行请求；call_tool 转发目标时继承阈值、埋点与日志</summary>
+    internal ToolExecutionRequest? ForwardingRequest { get; set; }
+
     /// <summary>扩展元数据。与 IExtend 接口共享同一字典，宿主可在开始回调写入，工具在执行时读取</summary>
     public IDictionary<String, Object?> Items { get; } = new Dictionary<String, Object?>();
 

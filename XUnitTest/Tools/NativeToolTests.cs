@@ -438,13 +438,33 @@ public class NativeToolTests
         var capturingClient = new CapturingChatClient(opts => captured = opts, "done");
 
         var registry = new ToolRegistry();
+        registry.AddTool("keep_options", static (_, _, _) => Task.FromResult("ok"), "探测工具");
+        var audio = new { voice = "alloy" };
+        var prediction = new { type = "content", content = "..." };
+        var webSearchOptions = new { search_context_size = "low" };
         var nativeClient = new ToolChatClient(capturingClient, (IToolProvider)registry);
 
         var inputOptions = new ChatOptions
         {
             Model = "gpt-4",
+            Seed = 42,
+            ReasoningEffort = "high",
+            EnableWebSearch = true,
             EnableThinking = true,
             ParallelToolCalls = false,
+            N = 2,
+            LogitBias = new Dictionary<String, Int32> { ["123"] = 5 },
+            ServiceTier = "priority",
+            Store = true,
+            Metadata = new Dictionary<String, String> { ["trace"] = "m1" },
+            PromptCacheKey = "pc-key",
+            SafetyIdentifier = "safety-1",
+            Modalities = ["text"],
+            Audio = audio,
+            Verbosity = "low",
+            Prediction = prediction,
+            WebSearchOptions = webSearchOptions,
+            Capabilities = new ChatRequestCapabilities { ToolAdditionOnly = true },
             UserId = 99 + "",
             ConversationId = 888L + "",
         };
@@ -466,6 +486,25 @@ public class NativeToolTests
         Assert.False(captured.ParallelToolCalls);
         Assert.Equal(99, captured.UserId.ToInt());
         Assert.Equal(888L, captured.ConversationId.ToLong());
+
+        var options = Assert.IsAssignableFrom<ChatOptions>(captured);
+        Assert.Equal(42, options.Seed);
+        Assert.Equal("high", options.ReasoningEffort);
+        Assert.True(options.EnableWebSearch);
+        Assert.Equal(2, options.N);
+        Assert.Equal(5, options.LogitBias!["123"]);
+        Assert.Equal("priority", options.ServiceTier);
+        Assert.True(options.Store);
+        Assert.Equal("m1", options.Metadata!["trace"]);
+        Assert.Equal("pc-key", options.PromptCacheKey);
+        Assert.Equal("safety-1", options.SafetyIdentifier);
+        Assert.Equal(["text"], options.Modalities);
+        Assert.Same(audio, options.Audio);
+        Assert.Equal("low", options.Verbosity);
+        Assert.Same(prediction, options.Prediction);
+        Assert.Same(webSearchOptions, options.WebSearchOptions);
+        Assert.True(options.Capabilities!.ToolAdditionOnly);
+        Assert.Contains(options.Tools!, t => t.Function?.Name == "keep_options");
     }
 
     // ── ToolChatClient 去重复用测试 ────────────────────────────────────────

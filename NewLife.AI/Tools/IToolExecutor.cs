@@ -37,6 +37,9 @@ public sealed class ToolExecutionRequest
     /// <summary>是否已经通过审批（恢复待审批调用时使用）</summary>
     public Boolean Approved { get; init; }
 
+    /// <summary>提供者声称可用但实际未找到工具时是否重新抛出，供 call_tool 按顺序尝试下一个提供者</summary>
+    internal Boolean RethrowNotFound { get; init; }
+
     /// <summary>步骤审批策略；非空时优先于审批提供者</summary>
     public IStepToolApprovalPolicy? ApprovalPolicy { get; init; }
 

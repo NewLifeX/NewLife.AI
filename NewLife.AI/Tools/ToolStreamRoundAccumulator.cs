@@ -174,9 +174,11 @@ internal sealed class ToolStreamRoundAccumulator
         ToolCall? existing = null;
         if (!String.IsNullOrEmpty(delta.Id))
             existing = collector.FirstOrDefault(t => t.Id == delta.Id);
-        else if (delta.Index != null)
+        if (existing == null && delta.Index != null)
             existing = collector.FirstOrDefault(t => t.Index == delta.Index);
-        else if (collector.Count > 0)
+        if (existing == null && !String.IsNullOrEmpty(delta.Id))
+            existing = collector.LastOrDefault(t => t.Id.IsNullOrEmpty()); // 首块无 Id、后续才补 Id 的网关
+        if (existing == null && String.IsNullOrEmpty(delta.Id) && delta.Index == null && collector.Count > 0)
             existing = collector[^1];  // 兜底取最后一个（单工具调用时常见）
 
         if (existing == null)
@@ -197,10 +199,21 @@ internal sealed class ToolStreamRoundAccumulator
             return;
         }
 
+        if (existing.Id.IsNullOrEmpty() && !String.IsNullOrEmpty(delta.Id))
+            existing.Id = delta.Id;
         if (existing?.Function != null && delta.Function != null)
         {
             if (!String.IsNullOrEmpty(delta.Function.Name))
-                existing.Function.Name += delta.Function.Name;
+            {
+                // 有些协议（Anthropic/Bedrock 流式）每个参数分片都重复完整工具名，不能直接追加；
+                // 同时兼容少数网关首块给前缀、后续给完整名或短分片的形态。
+                var name = existing.Function.Name;
+                var deltaName = delta.Function.Name;
+                if (String.IsNullOrEmpty(name) || deltaName.StartsWith(name, StringComparison.Ordinal))
+                    existing.Function.Name = deltaName;
+                else if (!name.EndsWith(deltaName, StringComparison.Ordinal) && !name.Contains(deltaName, StringComparison.Ordinal))
+                    existing.Function.Name = name + deltaName;
+            }
             if (!String.IsNullOrEmpty(delta.Function.Arguments))
                 existing.Function.Arguments += delta.Function.Arguments;
         }

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using NewLife.Log;
 using NewLife.Serialization;
 
 namespace NewLife.AI.Tools;
@@ -17,6 +18,8 @@ namespace NewLife.AI.Tools;
 /// <param name="serviceProvider">服务提供者，用于延迟解析 <see cref="ToolRegistry"/> 与工具提供者</param>
 public class ToolDispatchToolService(IServiceProvider serviceProvider)
 {
+    private readonly ToolExecutor _fallbackExecutor = new();
+
     private ToolRegistry? Registry => serviceProvider.GetService(typeof(ToolRegistry)) as ToolRegistry;
 
     /// <summary>调用一个已注册的工具</summary>
@@ -75,24 +78,44 @@ public class ToolDispatchToolService(IServiceProvider serviceProvider)
             _ => arguments.ToJson(),
         };
 
+        var parentRequest = context?.ForwardingRequest;
+        var executor = context?.ForwardingExecutor ?? _fallbackExecutor;
+        var targetContext = context ?? new ToolCallContext();
         foreach (var provider in providers)
         {
+            // 目标仍走统一执行器：熔断按目标工具累计，Output schema 与 ToolException 受众分离继续生效。
+            // 外层 call_tool 已完成目标审批（或为直接 registry 调用、本就无审批策略），转发阶段不重复审批。
+            var forwardedRequest = new ToolExecutionRequest
+            {
+                ToolName = target,
+                ArgumentsJson = json,
+                Context = targetContext,
+                ToolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase) { [target] = provider },
+                Providers = providers,
+                ParentSpan = parentRequest?.ParentSpan,
+                Approved = true,
+                RethrowNotFound = true,
+                FailureThreshold = parentRequest?.FailureThreshold ?? 5,
+                CooldownSeconds = parentRequest?.CooldownSeconds ?? 60,
+                Tracer = parentRequest?.Tracer,
+                Log = parentRequest?.Log ?? Logger.Null,
+            };
+
+            IToolResult result;
             try
             {
-                var result = await provider.CallToolAsync(target, json, context, cancellationToken).ConfigureAwait(false);
-                var payload = new { tool = target, result = ToolResultProjection.ProjectLlm(result, target), isError = result.IsError }.ToJson();
-                // 通过上下文把目标工具的 IsError 透传给外层工具循环，避免被包装成普通成功结果
-                if (context != null) context.ToolResult = new ToolResult(payload) { IsError = result.IsError };
-                return payload;
+                result = await executor.ExecuteAsync(forwardedRequest, cancellationToken).ConfigureAwait(false);
             }
             catch (KeyNotFoundException)
             {
-                // 当前提供者没有此工具，继续尝试下一个
+                continue;
             }
-            catch (Exception ex)
-            {
-                return Fail(ex.Message);
-            }
+
+            var payload = new { tool = target, result = ToolResultProjection.ProjectLlm(result, target), isError = result.IsError }.ToJson();
+            // 通过上下文把目标工具的结果与多受众内容透传给外层工具循环。
+            // 目标没有 User 受众时回退到外层载荷，保持此前“调用方至少能看到错误/状态”的行为。
+            targetContext.ToolResult = ToolResult.ForAudiences(ToolResultProjection.ProjectUser(result) ?? payload, payload, result.IsError);
+            return payload;
         }
 
         return Fail($"tool '{target}' is not registered or unavailable");

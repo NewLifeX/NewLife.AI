@@ -346,6 +346,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             var assistantMessage = response.Messages?.FirstOrDefault()?.Message;
             var toolCalls = assistantMessage?.ToolCalls;
             if (toolCalls == null || toolCalls.Count == 0) break;
+            EnsureToolCallIds(toolCalls);
 
             var toolNames = String.Join(",", toolCalls.Where(t => t.Function?.Name != null).Select(t => t.Function!.Name));
             span?.AppendTag($"toolCalls: {toolNames}");
@@ -366,8 +367,10 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 foreach (var tc in toolCalls)
                 {
                     var name = tc.Function?.Name;
-                    if (!name.IsNullOrEmpty() && !SelectedTools.Contains(name))
-                        SelectedTools.Add(name);
+                    if (name.IsNullOrEmpty()) continue;
+                    var canonical = ToolNameHelper.Resolve(name!, Providers);
+                    if (!SelectedTools.Contains(canonical))
+                        SelectedTools.Add(canonical);
                 }
             }
 
@@ -445,7 +448,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 触发循环迭代回调（检查点持久化等），回调异常不中断循环
-            ToolLoopEventDispatcher.FireLoopIteration(iterations, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
+            ToolLoopEventDispatcher.FireLoopIteration(iterations, maxIterations, accumulatedUsage, state.Steps, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
 
             // 轮次结束回调：允许宿主注入工作便签/完成验证，影响下一次模型请求
             await ToolLoopEventDispatcher.FireTurnEndAsync(new ToolLoopTurnContext
@@ -485,7 +488,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             && state.StopReason != ToolLoopStopReason.WaitingForApproval
             && state.StopReason != ToolLoopStopReason.Cancelled
             && state.StopReason != ToolLoopStopReason.ToolNotFound
-            && executedAnyTool && response.Text.IsNullOrEmpty()
+            && executedAnyTool && (response.Text.IsNullOrEmpty() || state.StopReason == ToolLoopStopReason.MaxIterations)
             // 兜底前再做一次预算守卫：最后一批工具结果追加后可能已逼近预算，追加提示前先折叠/截断；
             // 若仍无法降到预算内则放弃兜底（CheckContextLimit 已置 ContextLimit 终止原因）
             && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state)
@@ -775,6 +778,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
             }
+            EnsureToolCallIds(toolCalls);
 
             var toolNames = String.Join(",", toolCalls.Where(t => t.Function?.Name != null).Select(t => t.Function!.Name));
             span?.AppendTag($"toolCalls: {toolNames}");
@@ -805,8 +809,10 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 foreach (var tc in toolCalls)
                 {
                     var name = tc.Function?.Name;
-                    if (!name.IsNullOrEmpty() && !SelectedTools.Contains(name))
-                        SelectedTools.Add(name);
+                    if (name.IsNullOrEmpty()) continue;
+                    var canonical = ToolNameHelper.Resolve(name!, Providers);
+                    if (!SelectedTools.Contains(canonical))
+                        SelectedTools.Add(canonical);
                 }
             }
 
@@ -918,7 +924,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             }
 
             // 触发循环迭代回调（检查点持久化等），回调异常不中断循环
-            ToolLoopEventDispatcher.FireLoopIteration(iteration, maxIterations, accumulatedUsage, roundSummaries, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
+            ToolLoopEventDispatcher.FireLoopIteration(iteration, maxIterations, accumulatedUsage, state.Steps, cancellationToken, state, request, OnLoopIteration, ToolObservers, WriteLog);
 
             // 轮次结束回调：允许宿主注入工作便签/完成验证，影响下一次模型请求
             await ToolLoopEventDispatcher.FireTurnEndAsync(new ToolLoopTurnContext
@@ -994,6 +1000,28 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         return cr;
     }
 
+    /// <summary>为空工具调用编号补齐请求内唯一编号，保证 assistant 声明、结果回填和审批单能稳定配对</summary>
+    private static void EnsureToolCallIds(IList<ToolCall> toolCalls)
+    {
+        var used = new HashSet<String>(StringComparer.Ordinal);
+        foreach (var tc in toolCalls)
+        {
+            if (tc != null && !tc.Id.IsNullOrEmpty())
+                used.Add(tc.Id);
+        }
+        foreach (var tc in toolCalls)
+        {
+            if (tc == null || !tc.Id.IsNullOrEmpty()) continue;
+
+            String id;
+            do
+            {
+                id = "call_" + Guid.NewGuid().ToString("N");
+            } while (!used.Add(id));
+            tc.Id = id;
+        }
+    }
+
     /// <summary>恢复待审批工具调用。按审批响应执行或拒绝，已执行的调用写入 tool 消息；仍有未审批项时返回 true</summary>
     private async Task<Boolean> ResumePendingApprovalsAsync(
         List<ChatMessage> workMessages,
@@ -1035,6 +1063,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var roundSummaries = new List<ToolCallSummary>();
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
         var sessionDedupKeys = new HashSet<String>(StringComparer.Ordinal);
+        var dedupKeys = new HashSet<String>(StringComparer.Ordinal);
+        var usedLegacyPending = new HashSet<ToolApprovalRequest>();
 
         // 按 assistant.tool_calls 原顺序补齐整轮结果：待审批调用按批复执行，同轮无需审批的调用也要执行并回填
         foreach (var tc in assistant.ToolCalls)
@@ -1043,13 +1073,20 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             var name = tc.Function.Name;
             var args = tc.Function.Arguments;
+            var resolvedName = ToolNameHelper.Resolve(ToolApprovalTargetResolver.Resolve(name ?? "", args).ToolName, Providers);
             var pending = state.PendingApprovals.FirstOrDefault(p => p.ToolCallId == tc.Id);
             // 旧检查点可能没有 ToolCallId：只在恰好匹配到一个调用时按名称回找，避免同轮多个同目标调用配错参数
-            if (pending == null && tc.Id.IsNullOrEmpty())
+            if (pending == null)
             {
                 var matches = state.PendingApprovals.Where(p => p.ToolCallId.IsNullOrEmpty()
-                    && (p.ToolName == name || ToolApprovalTargetResolver.Resolve(name ?? "", args).ToolName == p.ToolName)).ToList();
-                if (matches.Count == 1) pending = matches[0];
+                    && !usedLegacyPending.Contains(p)
+                    && (p.ToolName == name || p.ToolName == resolvedName
+                        || ToolNameHelper.Resolve(p.ToolName, Providers) == resolvedName)).ToList();
+                if (matches.Count == 1)
+                {
+                    pending = matches[0];
+                    usedLegacyPending.Add(pending);
+                }
             }
 
             var approval = pending == null ? null : ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
@@ -1064,15 +1101,29 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 审批单必须与实际调用一致：恢复时重新解析调度目标，避免批准的与执行的不是同一个工具
             if (approval is { Approved: true } && pending != null)
             {
-                var resolvedName = ToolApprovalTargetResolver.Resolve(name!, args).ToolName;
-                if (!pending.ToolName.IsNullOrEmpty() && !pending.ToolName.EqualIgnoreCase(name!) && !pending.ToolName.EqualIgnoreCase(resolvedName))
+                var pendingTarget = ToolNameHelper.Resolve(pending.ToolName, Providers);
+                if (!pending.ToolName.IsNullOrEmpty()
+                    && !pending.ToolName.EqualIgnoreCase(name!)
+                    && !pending.ToolName.EqualIgnoreCase(resolvedName)
+                    && !pendingTarget.EqualIgnoreCase(resolvedName))
                     approval = new ToolApprovalResponse { RequestId = approval.RequestId, Approved = false, Reason = "Approval target does not match the tool call" };
             }
 
+            // 恢复不是绕过既有治理的旁路：同轮重复/失败拦截、重复调用上限与普通执行路径一致。
+            var skip = resultPipeline.TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
             IToolResult result;
-            if (approval is { Approved: false })
+            if (skip != null)
+            {
+                result = skip;
+            }
+            else if (approval is { Approved: false })
             {
                 result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", pending!.ToolName.IsNullOrEmpty() ? name : pending.ToolName));
+            }
+            else if (pending != null && approval is { Approved: true } && GetCurrentTier(resolvedName) == ToolApprovalTier.Deny)
+            {
+                // 审批挂起期间策略可能收紧为 Deny；批准只覆盖 Ask 档，不能越过当前的高风险硬阻断。
+                result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", resolvedName));
             }
             else if (!runGuard.TryReserveToolCall(ResolveBudget(), state))
             {
@@ -1095,10 +1146,14 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         return false;
     }
 
+    /// <summary>读取当前审批档位；未配置审批策略/提供者时按 Ask 处理</summary>
+    private ToolApprovalTier GetCurrentTier(String toolName)
+        => ApprovalPolicy?.GetToolTier(toolName) ?? ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
+
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
     private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, ToolStepRunState state, IChatRequest request, CancellationToken cancellationToken)
     {
-        var requests = await ToolApprovalPlanner.CreateDeferredApprovalsAsync(toolCalls, DeferApprovals, ApprovalPolicy, ApprovalProvider, ToolApprovalContext.FromRequest(request), cancellationToken).ConfigureAwait(false);
+        var requests = await ToolApprovalPlanner.CreateDeferredApprovalsAsync(toolCalls, DeferApprovals, ApprovalPolicy, ApprovalProvider, ToolApprovalContext.FromRequest(request), Providers, cancellationToken).ConfigureAwait(false);
         if (requests.Count == 0) return false;
 
         state.PendingApprovals.AddRange(requests);
@@ -1258,7 +1313,7 @@ public class ToolLoopTurnContext
 /// <param name="MaxIterations">最大迭代轮次</param>
 /// <param name="AccumulatedTokens">累计 Token 用量（API 返回值优先，回退字符估算）</param>
 /// <param name="ToolCallHistory">本轮及之前轮次的工具调用摘要列表</param>
-/// <param name="ConsecutiveFailureRounds">连续失败轮数</param>
+/// <param name="ConsecutiveFailureRounds">当前连续整轮失败轮数；出现成功轮次时归零</param>
 public record ToolLoopState(
     Int32 Iteration,
     Int32 MaxIterations,

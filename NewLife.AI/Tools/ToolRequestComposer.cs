@@ -74,6 +74,15 @@ internal sealed class ToolRequestComposer
                 if (!n.IsNullOrEmpty() && !providerNames.ContainsKey(n))
                     providerNames[n] = provider;
             }
+            // 服务端别名虽不进 tools Schema，仍是可路由的服务端工具；不能让模型在历史/旧名称中调用时被误判为客户端工具。
+            if (provider is ToolRegistry registry)
+            {
+                foreach (var alias in registry.Aliases.Keys)
+                {
+                    if (!alias.IsNullOrEmpty() && !providerNames.ContainsKey(alias))
+                        providerNames[alias] = provider;
+                }
+            }
         }
         foreach (var provider in _providers)
         {
@@ -129,7 +138,8 @@ internal sealed class ToolRequestComposer
 
     /// <summary>克隆 ChatOptions 并注入合并后的工具列表（不修改调用方的原始选项）</summary>
     private static ChatOptions MergeToolOptions(IChatRequest? request, List<ChatTool> mergedTools)
-        => new()
+    {
+        var options = new ChatOptions
         {
             Model = request?.Model,
             Temperature = request?.Temperature,
@@ -139,18 +149,39 @@ internal sealed class ToolRequestComposer
             Stop = request?.Stop,
             PresencePenalty = request?.PresencePenalty,
             FrequencyPenalty = request?.FrequencyPenalty,
-            Tools = mergedTools,
-            ToolChoice = request?.ToolChoice ?? "auto",
+            Seed = request?.Seed,
             Capabilities = (request as ChatOptions)?.Capabilities,
             User = request?.User,
+            ReasoningEffort = request?.ReasoningEffort,
             EnableThinking = request?.EnableThinking,
             ResponseFormat = request?.ResponseFormat,
             ParallelToolCalls = request?.ParallelToolCalls,
             UserId = request?.UserId,
             ConversationId = request?.ConversationId,
-            // 直接引用共享 request.Items（故意设计）：与 ChatRequest.Create 保持一致，
-            // 工具循环内协议层写入的扩展键值同步反映到原始 request，多轮持续保留。
-            // 勿改为拷贝（A-53 曾误改，已恢复）
-            Items = request?.Items ?? new Dictionary<String, Object?>(),
         };
+        // IChatRequest 只暴露公共字段；ChatRequest/ChatOptions 专有的采样、元数据与联网搜索等参数也须原样带到每一步。
+        if (request is ChatOptions source)
+        {
+            options.N = source.N;
+            options.LogitBias = source.LogitBias;
+            options.ServiceTier = source.ServiceTier;
+            options.Store = source.Store;
+            options.Metadata = source.Metadata;
+            options.PromptCacheKey = source.PromptCacheKey;
+            options.SafetyIdentifier = source.SafetyIdentifier;
+            options.Modalities = source.Modalities;
+            options.Audio = source.Audio;
+            options.Verbosity = source.Verbosity;
+            options.Prediction = source.Prediction;
+            options.WebSearchOptions = source.WebSearchOptions;
+            options.EnableWebSearch = source.EnableWebSearch;
+        }
+        options.Tools = mergedTools;
+        options.ToolChoice = request?.ToolChoice ?? "auto";
+        // 直接引用共享 request.Items（故意设计）：与 ChatRequest.Create 保持一致，
+        // 工具循环内协议层写入的扩展键值同步反映到原始 request，多轮持续保留。
+        // 勿改为拷贝（A-53 曾误改，已恢复）
+        options.Items = request?.Items ?? new Dictionary<String, Object?>();
+        return options;
+    }
 }

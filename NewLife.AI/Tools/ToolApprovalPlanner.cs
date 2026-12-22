@@ -12,6 +12,7 @@ internal static class ToolApprovalPlanner
     /// <param name="approvalPolicy">当前审批策略；非空时优先于旧提供者</param>
     /// <param name="approvalProvider">旧审批提供者</param>
     /// <param name="approvalContext">请求级审批上下文；支持上下文感知的提供者据此写入用户、项目、会话归属</param>
+    /// <param name="providers">当前工具提供者，用于把工具别名归一为真实目标</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>已创建并补齐调用信息的审批单列表；无待审批项时为空</returns>
     public static async Task<IReadOnlyList<ToolApprovalRequest>> CreateDeferredApprovalsAsync(
@@ -20,6 +21,7 @@ internal static class ToolApprovalPlanner
         IStepToolApprovalPolicy? approvalPolicy,
         IToolApprovalProvider? approvalProvider,
         ToolApprovalContext? approvalContext,
+        IEnumerable<IToolProvider>? providers,
         CancellationToken cancellationToken)
     {
         var requests = new List<ToolApprovalRequest>();
@@ -32,6 +34,7 @@ internal static class ToolApprovalPlanner
             if (name.IsNullOrEmpty()) continue;
             // call_tool 按真实目标工具与目标参数评估档位并生成审批单，审批单上记录目标而不是调度器入口
             var (targetName, targetArgs) = ToolApprovalTargetResolver.Resolve(name!, tc.Function?.Arguments);
+            targetName = ToolNameHelper.Resolve(targetName, providers);
             var tier = approvalPolicy?.GetToolTier(targetName) ?? approvalProvider!.GetToolTier(targetName);
             if (tier != ToolApprovalTier.Ask) continue;
 
@@ -52,6 +55,7 @@ internal static class ToolApprovalPlanner
 
             request.ToolCallId = tc.Id;
             if (request.ToolName.IsNullOrEmpty()) request.ToolName = targetName;
+            else request.ToolName = ToolNameHelper.Resolve(request.ToolName, providers);
             request.Arguments ??= targetArgs;
             requests.Add(request);
         }

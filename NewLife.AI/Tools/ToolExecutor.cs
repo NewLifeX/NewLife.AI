@@ -17,7 +17,7 @@ public sealed class ToolExecutor : IToolExecutor
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
 
-        var toolName = request.ToolName;
+        var toolName = ToolNameHelper.Resolve(request.ToolName, request.Providers);
         var argumentsJson = request.ArgumentsJson;
 
         // async iterator 跨 yield 不保留 AsyncLocal：工具调用发生在多次 yield 之后，当前上下文已不是 ai:tool:loop。
@@ -74,6 +74,7 @@ public sealed class ToolExecutor : IToolExecutor
                 var approvalProvider = request.ApprovalProvider;
                 // call_tool 只是转发入口：按真实目标工具与目标参数评估三档，并按目标内容请求审批
                 var (approvalName, approvalArgs) = ToolApprovalTargetResolver.Resolve(toolName, argumentsJson);
+                approvalName = ToolNameHelper.Resolve(approvalName, request.Providers);
                 var tier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
                 if (tier == ToolApprovalTier.Deny)
                 {
@@ -122,7 +123,26 @@ public sealed class ToolExecutor : IToolExecutor
             IToolResult callResult;
             try
             {
-                callResult = await provider!.CallToolAsync(toolName, argumentsJson, request.Context, cancellationToken).ConfigureAwait(false);
+                var ctx = request.Context;
+                var previousExecutor = ctx?.ForwardingExecutor;
+                var previousRequest = ctx?.ForwardingRequest;
+                if (ctx != null)
+                {
+                    ctx.ForwardingExecutor = this;
+                    ctx.ForwardingRequest = request;
+                }
+                try
+                {
+                    callResult = await provider!.CallToolAsync(toolName, argumentsJson, ctx, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (ctx != null)
+                    {
+                        ctx.ForwardingExecutor = previousExecutor;
+                        ctx.ForwardingRequest = previousRequest;
+                    }
+                }
                 breaker.RecordSuccess();
 
                 // 记录工具返回结果的总字符长度，替代原始大对象序列化，避免大结果在埋点中二次膨胀
@@ -133,6 +153,12 @@ public sealed class ToolExecutor : IToolExecutor
             }
             catch (ToolParameterException)
             {
+                breaker.ReleaseProbe();
+                throw;
+            }
+            catch (KeyNotFoundException) when (request.RethrowNotFound)
+            {
+                // 目录分发会按提供者顺序尝试；当前提供者实际没有该工具时交给上层继续查找
                 breaker.ReleaseProbe();
                 throw;
             }
@@ -185,16 +211,17 @@ public sealed class ToolExecutor : IToolExecutor
             // 1. 拼接 ForUser 错误描述（若 ForLlm 未以 ForUser 开头，避免重复）
             // 2. 拼接工具名前缀 [xxx 调用失败]（若工具未自带）
             var toolPrefix = L.T("[{0} call failed] ", toolName);
+            var userContent = toolEx.ForUser ?? String.Empty;
             var llmContent = toolEx.ForLlm ?? String.Empty;
             if (!llmContent.IsNullOrEmpty() &&
-                !llmContent.StartsWith(toolEx.ForUser ?? String.Empty, StringComparison.Ordinal))
+                !llmContent.StartsWith(userContent, StringComparison.Ordinal))
             {
-                llmContent = $"{toolEx.ForUser}。{llmContent}";
+                llmContent = $"{userContent}。{llmContent}";
             }
             if (!llmContent.StartsWith(toolPrefix))
                 llmContent = $"{toolPrefix}{llmContent}";
 
-            var result = ToolResult.ForAudiences(toolEx.ForUser, llmContent, true);
+            var result = ToolResult.ForAudiences(userContent, llmContent, true);
             await FireCallbackAsync(result).ConfigureAwait(false);
             return Tag(result);
         }
@@ -204,6 +231,7 @@ public sealed class ToolExecutor : IToolExecutor
             // 记录完整异常（含堆栈），否则 EXECUTION_ERROR 仅回传 ex.Message，生产事故无法定位根因
             WriteLog(request.Log, "Tool {0} execution error: {1}", toolName, ex);
             if (ex is OperationCanceledException) throw;
+            if (ex is KeyNotFoundException && request.RethrowNotFound) throw;
 
             // 目录调用（AI 未拿到 schema 就猜参数）：返回 INVALID_ARGUMENTS + schema hint，引导模型修正
             if (isCatalogCall && provider != null)
