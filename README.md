@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-42%2F42-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -22,7 +22,9 @@
 
 ## Introduction
 
-**NewLife.AI** is an open-source AI foundation library for the .NET ecosystem, providing a unified `IChatClient` interface that wraps **46 mainstream LLM providers**. It features built-in function calling, MCP protocol, streaming output, multimodal support, multi-agent capabilities, and can be embedded as a NuGet package in any .NET project (`net45 → net11.0`, NativeAOT ready).
+**NewLife.AI** is an open-source AI foundation library for the .NET ecosystem, providing a unified `IChatClient` interface that wraps **47 built-in LLM providers** (48 default descriptors including the factory-registered LiteLLM). It features built-in function calling, MCP protocol, streaming output, multimodal support, multi-agent capabilities, and can be embedded as a NuGet package in any .NET project (`net45 → net11.0`, NativeAOT ready).
+
+Within the NewLife ecosystem, NewLife.AI is the open-source foundation under StarChat's evolvable domain agents and their Harness; it keeps only general capabilities that make that foundation reliable, controllable, and evolvable.
 
 The library ships **31 runtime languages** (English source with automatic fallback) and targets Windows, Linux, macOS, Android and iOS across x64 / x86 / arm64 / arm / loongarch64 / riscv64 / s390x.
 
@@ -32,33 +34,32 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 ## Core Features
 
-- **NativeAOT Ready**: `IsAotCompatible` on net8.0/net10.0/net11.0, 41-scenario NativeAOT smoke matrix across Windows / Linux / macOS and x64 / arm64 / loongarch64
+- **NativeAOT Ready**: `IsAotCompatible` on net8.0/net10.0/net11.0, 42-scenario NativeAOT smoke matrix across Windows / Linux / macOS and x64 / arm64 / loongarch64
 - **31 Runtime Languages**: English source messages with compiled locale tables; missing translations fall back to English, no code changes needed for new languages
-- **46 AI Providers, 6 Protocols**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — switch with a single line of code
+- **47 Built-in AI Providers, 6 Protocols**: OpenAI / Anthropic / Gemini / Tongyi DashScope / Ollama / AWS Bedrock — switch with a single line of code
 - **Unified `IChatClient` Interface**: Aligned with MEAI specification — single-turn, streaming, function calling, multimodal all via a single API
 - **Function Calling (Tools)**: `[ToolDescription]` attribute auto-generates JSON Schema; `ToolStepLoop` step loop (`ToolChatClient` compatibility subclass); built-in search / weather / translation / web scraping / IP geolocation tools
-- **Bidirectional MCP Support**: Client connects to external MCP Servers (stdio / HTTP SSE); Server exposes local tools as standard MCP services
+- **MCP Server and Client Contracts**: the SDK provides stdio / HTTP MCP server hosts and shared protocol models; `NewLife.AI.Extensions` adds ASP.NET Core Streamable HTTP and optional legacy SSE. ChatAI's `McpClientService` currently supports Streamable HTTP (`Http`) only and rejects stdio / legacy SSE configurations
 - **Turn & Step Runtime**: `TurnRun` / `ITurnHost` for turn events and continuation, `TurnProfile` with ten narrow plugin slots, and `ToolStepLoop` with per-step `IStepRequestPolicy` shaping; legacy `IChatHandler` / `IChatFilter` APIs are removed
 - **User Memory Evolution**: Automatically extracts 10 categories of structured memories from conversations — the more you chat, the better it understands you
 - **Unified AI Gateway**: Compatible with OpenAI / Anthropic / Gemini protocols; snake_case/camelCase auto-adaptation; AppKey multi-tenancy; upstream 429 exponential backoff retry
 - **Skill System**: Markdown prompt reuse, `@` recursive references, trigger-word auto-activation
 - **Multi-Agent**: `ConversableAgent` / `GroupChat` / `ParallelGroupChat` / `FunctionCallingPlanner`
-- **React 19 Web Frontend**: SSE streaming + chat presets + Artifact real-time preview (HTML/SVG/Mermaid) + conversation branching + tool call visualization + reasoning timing + multimodal
-- **Knowledge Evolution Layer**: Automatically distills knowledge from conversations, builds a searchable knowledge base with TOC browsing and vector semantic search
+- **React 19 Web Frontend**: SSE streaming + chat presets + tool call visualization + reasoning display + multimodal input (images/documents)
+- **Coding Agent**: `CodingAgent` + `CodingTools` provide a plan → implement → review loop with workspace-scoped file tools
 - **TTS Speech Synthesis**: DashScope TTS and CosyVoice V3.5 support; streaming speech synthesis; dedicated frontend TTS API
-- **Embedding / Vector Retrieval**: Built-in HashTextEmbedder v2 and vector storage; knowledge base document vectorization and semantic search
-- **Multi-Agent Enhancement**: New ReflectionAgent and ReviewAgent; complex task decomposition with parallel sub-agent aggregation
-- **Human-in-the-Loop Checkpoints**: Real-time human selection among AI multi-path options; multi-question group decision checkpoints
+- **Embedding / Vector Retrieval**: Built-in HashTextEmbedder v2 and in-memory vector store (`IVectorStore`); suitable for semantic retrieval and small-scale RAG
+- **Multi-Agent Enhancement**: `ReflectionAgent` + `CriticAgent` review loop and `ParallelGroupChat` result aggregation
+- **Human-in-the-Loop Primitives**: tool approval tiers and deferred-approval/checkpoint models in the SDK; the full multi-question web workflow ships in StarChat
 - **Tool Call Enhancement**: ToolCallContext context propagation; tool Provider circuit breaker; session-level tool visibility filtering; structured error returns with three-tier permission system
-- **Memory Evolution**: Memory consolidation service with dedup/merge/expiry; learning memory auto-extracts structured knowledge from conversations
 
 ---
 
 ## Supported AI Providers
 
-46 providers: **9 independent protocol clients + 37 OpenAI-compatible adapters**.
+47 built-in providers: **10 dedicated client implementations + 37 OpenAI-compatible adapters**. `AiClientRegistry.Default` also registers LiteLLM via a factory, for 48 descriptors in total.
 
-### Independent Protocol Implementations (9)
+### Dedicated Client Implementations (10)
 
 | Provider | Protocol | Features |
 |----------|----------|----------|
@@ -71,13 +72,13 @@ The library ships **31 runtime languages** (English source with automatic fallba
 | Ollama | Ollama API | Local llama / deepseek / qwen |
 | AWS Bedrock | SigV4 Signature | Claude / Llama / Titan / Mistral |
 | NewLifeAI | Cascade Proxy | Multi-provider aggregation |
-| (Others) | OpenAI Compatible | 37 compatible platforms |
+| TEI | OpenAI embeddings / TEI rerank | Local embedding and rerank models |
 
 ### OpenAI-Compatible Family (37)
 
 Doubao (Volcano Engine), Zhipu Qingyan (GLM), Wenxin Yiyan, Moonshot (Kimi), MiniMax, StepFun, Baichuan, iFlytek Spark, 01.AI, Mistral, Perplexity, Cohere, Together AI, Fireworks, OpenRouter, SiliconCloud, DeepInfra, Groq, Cerebras, Hyperbolic, Nebius, Novita, Lepton, 302.AI, xAI (Grok)… and other OpenAI-compatible platforms.
 
-All providers are declared via the `[AiClient]` attribute; `AiClientRegistry` auto-scans and registers at startup — zero configuration for new providers.
+All built-in providers except the factory-registered LiteLLM are declared via the `[AiClient]` attribute; `AiClientRegistry` auto-scans and registers at startup — zero configuration for new providers.
 
 ---
 
@@ -220,7 +221,7 @@ app.Run();
 
 ## API Gateway
 
-NewLife.ChatAI includes a built-in multi-protocol AI gateway. Third-party systems can integrate without modification — all paths go through memory injection and skill enhancement.
+NewLife.ChatAI includes a built-in multi-protocol AI gateway. By default it runs as a pure forwarding gateway (authentication, rate limits, quotas and usage; no memory injection and no conversation recording). Memory injection and skill enhancement run only when `EnableGatewayDomainMode` is enabled.
 
 | Protocol | Route | Description |
 |----------|-------|-------------|
@@ -384,7 +385,7 @@ NewLife is a layered ecosystem of independently versioned open-source projects. 
 | [Stardust](https://github.com/NewLifeX/Stardust) | Distributed service platform: node management, APM, configuration center, registry and release center. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.Stardust?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.Stardust) |
 | [AntJob](https://github.com/NewLifeX/AntJob) | Distributed task and real-time data scheduling platform with sharding, retries and backfill. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AntJob?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AntJob) |
 | **AI & Vision** | | |
-| [NewLife.AI](https://github.com/NewLifeX/NewLife.AI) | Unified client for 46 LLM providers plus ChatAI, a ready-to-run web chat application. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AI?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AI) |
+| [NewLife.AI](https://github.com/NewLifeX/NewLife.AI) | Unified client for 47 built-in LLM providers plus ChatAI, a ready-to-run web chat application. | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AI?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AI) |
 | [NewLife AI Provider](https://marketplace.visualstudio.com/items?itemName=NewLife.newlife-ai-provider) | VS Code extension: multi-provider models in Copilot Chat plus a local usage/cost dashboard. | [![Marketplace](https://img.shields.io/visual-studio-marketplace/v/NewLife.newlife-ai-provider?style=flat-square&logo=visualstudiocode&label=marketplace)](https://marketplace.visualstudio.com/items?itemName=NewLife.newlife-ai-provider) |
 | [NewLife.Imaging](https://github.com/NewLifeX/NewLife.Imaging) | Pure managed imaging foundation: pixel model, codec contracts, drawing and metadata with zero native dependencies. | — |
 | [NewLife.Vision](https://github.com/NewLifeX/NewLife.Vision) | Vision algorithms: OCR, barcodes, object detection and face recognition on top of NewLife.Imaging. | — |

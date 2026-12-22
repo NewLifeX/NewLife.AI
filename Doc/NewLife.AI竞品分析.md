@@ -1,6 +1,6 @@
 # NewLife.AI 竞品分析报告
 
-> **历史参考分析（2026-09-04）。** 文中“NewLife.AI 实现”及过滤器/中间件评估对应旧实现；`IChatFilter` / `FilteredChatClient` 已于 2026-12-22 删除，当前请见新版 [架构设计](架构设计.md) 与 StarChat 的 `Doc/新架构-核心数据流说明.md`。
+> **历史参考分析（2026-09-04）。** 除特别注明外，正文各节均为当时的快照，不代表当前实现；其中 `IChatFilter` / `FilteredChatClient` 已于 2026-12-22 删除。当前能力与状态请以 [架构设计](架构设计.md)、[功能清单](功能清单.md) 和 StarChat 的 `Doc/新架构-核心数据流说明.md` 为准，旧 API 示例不可照抄。
 
 > 版本：v2.1 | 日期：2026-09-04 | 基于联网搜索 GitHub 2026-09-04 数据 + 官方文档比对
 
@@ -44,9 +44,9 @@
 **NewLife.AI 实现**：
 - `IChatClient`（`NewLife.AI.Clients`）**设计对齐 MEAI**：`GetResponseAsync(IChatRequest)` / `GetStreamingResponseAsync(IChatRequest)`，MEAI 开发者可无缝迁移；配套 `ChatClientExtensions` 提供 `ChatAsync`/`StreamChatAsync` 消息列表、单文本、元组等多种便捷重载，并内置"快速模式"（未指定时自动关闭思考，适合标题/摘要）
 - **服务商工厂式注册**：`[AiClient]` 特性声明 → `AiClientRegistry.Default.CreateClient("OpenAI", opts)` 返回已绑定 Endpoint/ApiKey 的客户端；`AiClientDescriptor` 为无状态描述 + `Factory`
-- **6 类原生协议**：OpenAI 兼容、Anthropic Messages、Google Gemini、阿里 DashScope、Ollama（v1.6 新增原生）、AWS Bedrock SigV4；其余大量厂商经 OpenAI 兼容通道由 `BuiltinChatClient` 统一实现，**合计 46 家**
+- **6 类原生协议**：OpenAI 兼容、Anthropic Messages、Google Gemini、阿里 DashScope、Ollama（v1.6 新增原生）、AWS Bedrock SigV4；其余大量厂商经 OpenAI 兼容通道由 `BuiltinChatClient` 统一实现。报告采集时为 **46 家**；当前为 47 个内置服务商（10 个专用客户端 + 37 个 OpenAI 兼容适配），含手工注册的 LiteLLM 共 48 个默认描述符
 - 协议层 v5.0 增强：Anthropic 多轮思考回传（签名/redacted_thinking/adaptive/effort/采样剥离/budget clamp）、容错重试、参数映射与 finish_reason 透传
-- `HttpClientPool` 连接池复用
+- 每客户端私有 `HttpMessageHandler`，连接随客户端创建与释放（低频场景不共享连接池；当时所称 `HttpClientPool` 已不存在）
 
 **竞品对照**：
 
@@ -109,9 +109,9 @@
 
 ---
 
-### 3.4 过滤器 / 中间件管道
+### 3.4 过滤器 / 中间件管道（历史实现，已删除）
 
-**NewLife.AI 实现**（`NewLife.AI.Filters`）：
+**历史实现（2026-09，已删除；当前替代见架构设计 §4.5）**：
 - `IChatFilter.OnChatAsync(ctx, next, ct)` **洋葱圈**调用链（先加先执行，与 MEAI 一致）；`FilteredChatClient` 串起管道
 - `IChatFilter.OnStreamCompletedAsync(ctx, ct)`：流式结束后**异步"火焰即忘"回调**，可做不阻塞的自学习/审计后处理（独特）
 - `IFunctionInvocationFilter`：**函数调用级**过滤器（工具执行前后横切，对标 SK 的 AutoFunctionInvocationFilter）
@@ -128,6 +128,8 @@
 | 构建器链式装配 | ✅ | ✅ | ❌（Kernel 组装） | ⚠️ |
 
 **结论**：三者管道思想同源（洋葱圈），NewLife.AI 独有**流结束异步回调**（为知识进化/审计等反哺场景埋点），且具备函数级过滤器。MEAI 的中间件生态与 DI 集成最规范，值得借鉴输出适配层（见 §7）。
+
+> 以上过滤器链已于 2026-12-22 删除。当前模型调用前的请求整形使用 `IStepRequestPolicy` / `StepRequestChatClient`，流式后处理与完成副作用由 `ITurnStreamObserver` / `ITurnCompletedHandler` 等轮次插件位承接。
 
 ---
 
@@ -184,7 +186,7 @@
 
 ### 3.7 多模态能力接口族
 
-**NewLife.AI 实现**（`Clients/Capabilities`，8 个统一接口，各协议客户端选择性实现）：
+**NewLife.AI 实现**（`Clients/Capabilities` 下 7 个接口 + `Embedding/IEmbeddingClient`，共 8 个统一接口，各协议客户端选择性实现）：
 - `IVideoClient`：异步任务模式（提交→轮询），已实现 OpenAI Sora 预览、DashScope Wan、NewLifeAI、Gemini Veo2、Bedrock Nova Reel（注释实测）
 - `IImageClient`（图像生成/编辑）、`ISpeechClient`（TTS）、`ITranscriptionClient`（STT）、`IRerankClient`（重排）、`IEmbeddingClient`（向量）、`IBalanceClient`（余额查询）、`IModelListClient`（模型列表枚举）
 
@@ -197,9 +199,9 @@
 | TTS/STT | ✅ 统一接口 | ✅ TextToSpeech/SpeechToText 中间件 | ⚠️ | ❌ |
 | 重排序 | ✅ | ❌ | ❌ | ❌ |
 | 余额/模型列表查询 | ✅ | ❌ | ❌ | ❌ |
-| 实时对话（Realtime） | ❌ | ✅ Realtime 中间件 | ⚠️ | ⚠️ |
+| 实时对话（Realtime） | ⚠️ 部分：DashScope Realtime 全双工、OpenAI Realtime TTS；未统一抽象 | ✅ Realtime 中间件 | ⚠️ | ⚠️ |
 
-**结论**：NewLife.AI 是**唯一以统一接口族覆盖视频/语音/图片/重排/余额/模型列表**的库；MEAI 通过能力域中间件在实时对话（Realtime）与语音方向布局（⚠️ 其未提供视频/重排），值得关注 Realtime 方向是否跟进。
+**结论**：NewLife.AI 是**唯一以统一接口族覆盖视频/语音/图片/重排/余额/模型列表**的库；MEAI 通过能力域中间件在实时对话（Realtime）与语音方向布局（⚠️ 其未提供视频/重排）。NewLife.AI 已提供 DashScope Realtime 全双工客户端与 OpenAI Realtime 语音合成，尚待评估是否抽成统一 Realtime 接口。
 
 ---
 
@@ -242,13 +244,13 @@ var agent = new OpenAIClient(...).GetResponsesClient()
 Console.WriteLine(await agent.RunAsync("你好"));
 ```
 
-**同任务二：给对话接上工具 + 过滤器管道**：
+**同任务二：给对话接上工具 + 步骤请求整形**（旧 `UseFilter` 示例已删除，以下为当前接口）：
 
 ```csharp
-// NewLife.AI —— 一个 Builder 串起全部
+// NewLife.AI —— 工具循环 + 步骤请求策略；MyStepRequestPolicy 实现 IStepRequestPolicy
 var client = new ChatClientBuilder(AiClientRegistry.Default.CreateClient("OpenAI", opts))
     .UseTools(toolRegistry)      // 工具循环
-    .UseFilter(new MyFilter())   // 自定义过滤器（洋葱圈）
+    .Use(inner => new StepRequestChatClient(inner, [new MyStepRequestPolicy()], []))
     .Build();
 ```
 
@@ -331,7 +333,7 @@ var client = new ChatClientBuilder(AiClientRegistry.Default.CreateClient("OpenAI
 
 ### 7.3 核心结论
 
-1. **NewLife.AI 与微软阵营是"差异化共存"而非同质竞争**：微软的 MEAI=抽象规范、MAF=企业 Agent 运行时、SK=存量；NewLife.AI=**独立全栈接入层**——46 家服务商 + 完整工具/过滤/Agent/多模态 + 低框架，尤其对"不绑 Azure、要接中文模型、要跑存量 .NET"的用户是唯一解
+1. **NewLife.AI 与微软阵营是"差异化共存"而非同质竞争**：微软的 MEAI=抽象规范、MAF=企业 Agent 运行时、SK=存量；NewLife.AI=**独立全栈接入层**——47 个内置服务商（含 LiteLLM 共 48 个默认描述符）+ 工具 / 轮次插件 / Agent / 多模态 + 低框架，尤其对"不绑 Azure、要接中文模型、要跑存量 .NET"的用户是唯一解
 2. **库层 vs 应用层要严格分层**：10 类记忆提取、MCP 客户端等强应用能力需下沉或明确标注，避免"库能力"宣称失真；本报告已按此口径重述
 3. **MCP 双向 + OTel + 生产向量后端**是库层最该补的三件事：MCP 客户端下沉（P0）后即可对标 MAF 宣称"库级 MCP"；OTel 与向量连接器补齐企业落地门槛
 4. **低框架 + 中文生态 + 工具管控**是可持续护城河，应作为对外叙事主线

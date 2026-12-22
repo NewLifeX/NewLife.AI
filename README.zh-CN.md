@@ -7,7 +7,7 @@
 [![test](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/test.yml)
 [![NativeAOT](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml/badge.svg?branch=master)](https://github.com/NewLifeX/NewLife.AI/actions/workflows/aot.yml)
 <!-- metrics:start -->
-[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-41%2F41-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
+[![AOT smoke](https://img.shields.io/badge/AOT%20smoke-42%2F42-brightgreen?logo=dotnet)](Doc/AOT兼容性分析.md)
 [![TFM](https://img.shields.io/badge/TFM-6%20%28net45%20%E2%86%92%20net11.0%29-512BD4?logo=dotnet)](https://www.nuget.org/packages/NewLife.AI)
 [![locales](https://img.shields.io/badge/locales-31-2ea44f?logo=dotnet)](Doc/多语言本地化.md)
 <!-- metrics:end -->
@@ -23,7 +23,9 @@
 
 ## 项目介绍
 
-**NewLife.AI** 是面向 .NET 生态的**开源 AI 基础库**，通过统一的 `IChatClient` 接口封装 **46 个主流大模型服务商**，内置函数调用、MCP 协议、流式输出、多模态、多智能体等能力，可作为 NuGet 包嵌入任意 .NET 项目（`net45 → net11.0`，原生 AOT 就绪）。
+**NewLife.AI** 是面向 .NET 生态的**开源 AI 基础库**，通过统一的 `IChatClient` 接口封装 **47 个内置大模型服务商**（含手工注册的 LiteLLM 共 48 个默认描述符），内置函数调用、MCP 协议、流式输出、多模态、多智能体等能力，可作为 NuGet 包嵌入任意 .NET 项目（`net45 → net11.0`，原生 AOT 就绪）。
+
+在 NewLife 生态中，NewLife.AI 是 StarChat 领域智能体与 Harness 的开源底层，只保留支撑其可靠、可控、可进化的通用能力。
 
 库内置 **31 种运行时语言**（英文为源文与兜底），覆盖 Windows / Linux / macOS / Android / iOS 与 x64 / x86 / arm64 / arm / loongarch64 / riscv64 / s390x。
 
@@ -38,12 +40,12 @@
 
 ## 核心特性
 
-- **原生 AOT 就绪**：net8.0/net10.0/net11.0 启用 `IsAotCompatible`，41 场景 NativeAOT 冒烟矩阵覆盖 Windows / Linux / macOS 与 x64 / arm64 / loongarch64
+- **原生 AOT 就绪**：net8.0/net10.0/net11.0 启用 `IsAotCompatible`，42 场景 NativeAOT 冒烟矩阵覆盖 Windows / Linux / macOS 与 x64 / arm64 / loongarch64
 - **31 种运行时语言**：英文源文 + 编译期语言表，缺失译文自动回退英文，新增语言无需改代码
-- **46 家 AI 服务商，6 种协议**：OpenAI / Anthropic / Gemini / 通义 DashScope / Ollama / AWS Bedrock，一行代码任意切换
+- **47 家内置 AI 服务商，6 种协议**：OpenAI / Anthropic / Gemini / 通义 DashScope / Ollama / AWS Bedrock，一行代码任意切换
 - **统一 `IChatClient` 接口**：对齐 MEAI 规范，单轮、流式、函数调用、多模态全部统一 API
 - **函数调用（工具）**：`[ToolDescription]` 特性自动生成 JSON Schema，`ToolStepLoop` 步骤循环（`ToolChatClient` 兼容子类），内置搜索 / 天气 / 翻译 / 网页抓取 / IP 定位等工具
-- **MCP 双向支持**：客户端对接外部 MCP Server（stdio / HTTP SSE），服务端将本系统工具暴露为标准 MCP 服务
+- **MCP 服务端与契约**：SDK 提供 stdio / HTTP 服务端及共享协议模型，`NewLife.AI.Extensions` 提供 ASP.NET Core Streamable HTTP 与可选 legacy SSE；ChatAI 客户端当前只支持 Streamable HTTP（`Http`），stdio / legacy SSE 配置明确报错
 - **轮次与步骤内核**：`TurnRun` / `ITurnHost` 管理轮次事件和续看，`TurnProfile` 装配十类窄插件位，`ToolStepLoop` 配合 `IStepRequestPolicy` 做每步请求整形；旧 `IChatHandler` / `IChatFilter` 已删除
 - **用户记忆进化**：自动从对话中提取 10 类结构化记忆，越用越懂用户
 - **统一 AI 网关**：兼容 OpenAI / Anthropic / Gemini / Ollama 协议，snake_case/camelCase 自动适配，AppKey 多租户，上游 429 指数退避重试
@@ -54,17 +56,17 @@
 - **全局系统指令**：全局系统指令统一注入所有对话行为约束
 - **工具调用增强**：ToolCallContext 上下文透传、结构化错误返回、工具渐进式发现
 - **编程智能体 CodingAgent**：支持分析/只读与代码修改任务分流执行，自动选择最优工具链
-- **人机决策检查点**：人类可在 AI 多路径中实时选择，支持多问题组模式的决策检查与人工干预
-- **IM 多渠道接入**：内置 11 个 IM 渠道（企业微信/公众号/微信客服/QQ/Discord/钉钉/飞书/Telegram/Slack 等），支持多渠道对话接入
+- **人机决策原语**：SDK 提供工具审批三档、延迟审批与检查点模型；完整的多问题组交互与多路径选择界面在 StarChat
+- **IM 渠道出站适配**：内置 11 个 `IMessageChannel` 出站适配器（企业微信/公众号/微信客服/QQ/Discord/钉钉/飞书/Telegram/Slack 等）；回调接收、验签与长连接由 StarChat 渠道运行时提供
 - **Docker 部署**：支持 ChatAI 一键 Docker 部署
 
 ---
 
 ## 支持的 AI 服务商
 
-46 家服务商，**9 个独立协议客户端 + 37 个 OpenAI 兼容适配**。
+47 个内置服务商，**10 个专用客户端 + 37 个 OpenAI 兼容适配**；`AiClientRegistry.Default` 另手工注册 LiteLLM，共 48 个默认描述符。
 
-### 独立协议实现（9 个）
+### 专用客户端实现（10 个）
 
 | 服务商 | 协议 | 特性 |
 |--------|------|------|
@@ -77,13 +79,13 @@
 | Ollama | Ollama API | 本地 llama / deepseek / qwen |
 | AWS Bedrock | SigV4 签名 | Claude / Llama / Titan / Mistral |
 | NewLifeAI | 级联代理 | 聚合多服务商 |
-| （其他） | OpenAI 兼容 | 37 个兼容平台 |
+| TEI | OpenAI 嵌入 / TEI 重排 | 本地部署嵌入与重排模型 |
 
 ### OpenAI 兼容家族（37 个）
 
 豆包（火山引擎）、智谱清言（GLM）、文心一言、月之暗面（Kimi）、MiniMax、阶跃星辰（StepFun）、百川、讯飞星火、零一万物、Moonshot、Mistral、Perplexity、Cohere、Together AI、Fireworks、OpenRouter、SiliconCloud、DeepInfra、Groq、Cerebras、Hyperbolic、Nebius、Novita、Lepton、302.AI、xAI（Grok）……以及其他 OpenAI 兼容平台。
 
-所有服务商通过 `[AiClient]` 特性声明，`AiClientRegistry` 启动时自动扫描注册，新增服务商零配置。
+除手工注册的 LiteLLM 外，所有内置服务商通过 `[AiClient]` 特性声明，`AiClientRegistry` 启动时自动扫描注册，新增服务商零配置。
 
 ---
 
@@ -398,7 +400,7 @@ NewLife 生态按依赖分层，各项目独立版本、独立发版。下面的
 | [Stardust](https://github.com/NewLifeX/Stardust) | 星尘分布式服务平台：节点管理、APM、配置中心、注册中心与发布中心。 | [![NuGet](https://img.shields.io/nuget/dt/NewLife.Stardust?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.Stardust) |
 | [AntJob](https://github.com/NewLifeX/AntJob) | 蚂蚁调度：分布式任务与实时数据平台，支持分片、重试与回溯补算。 | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AntJob?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AntJob) |
 | **AI 与视觉** | | |
-| [NewLife.AI](https://github.com/NewLifeX/NewLife.AI) | 统一接入 46 家大模型服务商，附带开箱即用的 ChatAI Web 对话应用。 | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AI?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AI) |
+| [NewLife.AI](https://github.com/NewLifeX/NewLife.AI) | 统一接入 47 家内置大模型服务商，附带开箱即用的 ChatAI Web 对话应用。 | [![NuGet](https://img.shields.io/nuget/dt/NewLife.AI?style=flat-square&logo=nuget&label=downloads)](https://www.nuget.org/packages/NewLife.AI) |
 | [NewLife.Imaging](https://github.com/NewLifeX/NewLife.Imaging) | 纯托管图像基础库：像素模型、编解码契约、绘制与元数据，零原生依赖。 | — |
 | [NewLife.Vision](https://github.com/NewLifeX/NewLife.Vision) | 视觉算法库：OCR、条码、目标检测与人脸识别，构建在 NewLife.Imaging 之上。 | — |
 | [NewLife.ML](https://github.com/NewLifeX/NewLife.ML) | 面向 .NET 的表格机器学习：把数据库表与 Excel 变成可部署的预测与分类模型。 | — |

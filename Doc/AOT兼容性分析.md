@@ -1,16 +1,16 @@
 # NewLife.AI AOT 兼容性分析
 
 > 分析日期：2026-10-20
-> 目标框架：net45 / netstandard2.0 / netstandard2.1 / net8.0 / net10.0
+> 目标框架：net45 / netstandard2.0 / netstandard2.1 / net8.0 / net10.0 / net11.0
 > AOT 标准：.NET NativeAOT（`PublishAot=true`）+ `IsAotCompatible` 裁剪分析器
 
 ---
 
 ## 1. 结论
 
-NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户端创建、工具 Schema 与调用、ToolStepLoop 步骤循环、MCP 服务端、对话消息 JSON、Token 估算、哈希嵌入、限流、规划器、步骤请求整形与流式聚合等 41 个场景在 `win-x64` 原生发布件中全部通过。ASP.NET Core 集成层（`NewLife.AI.Extensions`）同样 AOT 就绪，由独立工程 `AotWebSmoke` 起真服务验证 MCP HTTP 全链路。
+NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户端创建、工具 Schema 与调用、ToolStepLoop 步骤循环、MCP 服务端、对话消息 JSON、Token 估算、哈希嵌入、限流、规划器、步骤请求整形与流式聚合等 42 个场景在 `win-x64` 原生发布件中全部通过。ASP.NET Core 集成层（`NewLife.AI.Extensions`）同样 AOT 就绪，由独立工程 `AotWebSmoke` 起真服务验证 MCP HTTP 全链路。
 
-- `net8.0` / `net10.0` 目标启用 `IsAotCompatible=true`，库自身裁剪/AOT 分析器告警为 0。
+- `net8.0` / `net10.0` / `net11.0` 目标启用 `IsAotCompatible=true`，库自身裁剪/AOT 分析器告警为 0。
 - 冒烟工程 `AotSmoke` 以同一份代码双跑 JIT 与 NativeAOT，便于区分"运行时行为变化"与"AOT 特有问题"。
 - 少数动态能力按设计需要裁剪根或显式注册，边界见第 4 节。
 
@@ -39,7 +39,7 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 
 `AotWebSmoke`（ASP.NET Core 宿主 + `NewLife.AI.Extensions`）另在 win-x64 / linux-x64 原生发布运行（linux-arm64、win-arm64 为观察期），5 项检查：Kestrel 监听、MCP `initialize` 握手、`tools/list` 反射枚举、`tools/call` 经 DI 解析工具实例、未知方法返回 JSON-RPC 错误。
 
-冒烟覆盖 41 个场景：
+冒烟覆盖 42 个执行场景：
 
 1. 基础类型转换
 2. `ChatMessage` JSON 往返
@@ -73,6 +73,7 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 30. MCP `resources/read`
 31. 内存向量库写入与检索
 32. 显式注册服务商（自定义程序集场景）
+32b. 委托工厂注册服务商（`Register<T>(opts => new T(opts))`，AOT 首选入口、无 IL3050）
 33. 内置计算器（`DataTable.Compute` 在 AOT 下的行为）
 34. `StepRequestChatClient` 与 `IStepRequestPolicy`：工具循环每步独立发送副本、策略与观察者顺序、共享历史不被改写
 35. 流式步骤请求整形与观察者执行（每次模型调用前的策略和 `ITurnRequestObserver`）
@@ -81,9 +82,9 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 38. 本地化实际翻译（按名称取 `zh-Hans` 区域性并命中词表，证明 31 种语言表在原生发布件中生效）
 39. 工具返回类型诊断（注册期判定 `Task<T>` 是否走 AOT 安全解包白名单，`string`/`ToolResult` 命中、自定义 DTO 未命中）
 40. `ToolResult` 双受众内容建模（可视化/文档类工具统一返回形态，裁剪后 `ToolContent` 属性仍在）
-41. 流式响应块序列化（`ChatCompletionResponse.FromChunk` + JSON，网关宿主写 SSE 响应体的必经路径）
+42. 流式响应块序列化（`ChatCompletionResponse.FromChunk` + JSON，网关宿主写 SSE 响应体的必经路径）
 
-此外，场景 32b 验证**委托工厂注册服务商**（`Register<T>(opts => new T(opts))`）：实例创建编译期可见，AOT 下无 IL3050。
+> 场景编号沿用 `AotSmoke` 实际输出，共 42 个执行场景（含 32b）。
 
 ---
 
@@ -91,7 +92,7 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 
 | 位置 | 改造 |
 |------|------|
-| `NewLife.AI.csproj` | 新增 net8.0/net10.0 目标；net8+ 启用 `IsAotCompatible` |
+| `NewLife.AI.csproj` | 新增 net8.0/net10.0/net11.0 目标；net8+ 启用 `IsAotCompatible` |
 | `AiClientRegistry` | `Register(Assembly)` 标记 `RequiresUnreferencedCode`/`RequiresDynamicCode`；`Register(Type)`/`Register<T>` 声明 `PublicConstructors` 保留要求；`Default` 的整程序集扫描由裁剪根兜底；新增 `Register<T>(Func<AiClientOptions, T>)` 委托工厂与 `Register(IChatClient)` 实例两个 AOT 首选重载（元数据仍读特性，实例创建不反射、无 IL3050） |
 | `ToolRegistry` / `McpToolManager` | `AddTools<T>`/`GetToolMethods` 声明 `PublicMethods`；`AddToolsFromAssembly` 标记 `RequiresUnreferencedCode`；`Task<T>` 解包改为模式匹配（常用类型 + 库内 `ToolResult`/`IToolResult`），注册期对不在白名单的返回类型记录诊断日志，未命中类型回退反射时若 `Result` 被裁剪则抛明确异常（不再静默返回 null） |
 | `ToolSchemaBuilder` | 递归 Schema 构建声明 `PublicProperties`，参数类型图由调用方保留 |
@@ -108,7 +109,7 @@ NewLife.AI 内核的**主链路已支持 NativeAOT**：服务商注册、客户�
 
 | 能力 | 状态 | 说明 |
 |------|------|------|
-| 内置 46 家服务商注册 | ✅ | 由随包 `buildTransitive/NewLife.AI.targets` 在 `PublishTrimmed`/`PublishAot` 时自动保根；自定义服务商放在独立程序集时，优先用 **AOT 首选重载** `Register<T>(opts => new T(opts))` 或 `Register(instance)`（元数据仍读特性，实例创建不反射、无 IL3050），也可 `Register<T>()` 显式注册并对宿主程序集加裁剪根 |
+| 内置 47 家服务商注册 | ✅ | 由随包 `buildTransitive/NewLife.AI.targets` 在 `PublishTrimmed`/`PublishAot` 时自动保根；自定义服务商放在独立程序集时，优先用 **AOT 首选重载** `Register<T>(opts => new T(opts))` 或 `Register(instance)`（元数据仍读特性，实例创建不反射、无 IL3050），也可 `Register<T>()` 显式注册并对宿主程序集加裁剪根 |
 | `AddToolsFromAssembly` 程序集扫描 | ⚠️ | 标记 `RequiresUnreferencedCode`；AOT 下改用 `AddTools<T>()` / `AddTools(instance)` |
 | 内置计算器 `DataTable.Compute` | ✅ | win-x64 NativeAOT 实测可用；其他 RID 由冒烟矩阵验证，若不可用会转为错误信息，不影响其余工具 |
 | MCP 工具的 `IProgress<T>` 参数 | ✅ | 常用进度类型（int/long/double/float/decimal/bool/string/object）走静态实例，AOT 实测可用（冒烟 36）；其它泛型实参仍回退 `MakeGenericType`，AOT 下需宿主保留对应泛型实例 |
