@@ -1,4 +1,4 @@
-﻿namespace NewLife.AI.ModelContextProtocol;
+namespace NewLife.AI.ModelContextProtocol;
 
 /// <summary>MCP上下文</summary>
 public class McpContext
@@ -8,6 +8,9 @@ public class McpContext
 
     /// <summary>服务提供者</summary>
     public IServiceProvider Services { get; set; } = null!;
+
+    /// <summary>请求取消令牌。HTTP 宿主传入 RequestAborted，stdio 宿主传入运行取消令牌</summary>
+    public CancellationToken CancellationToken { get; set; }
 
     //public IDictionary<String, String> RequestHeaders { get; set; }
 

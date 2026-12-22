@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
+using System.Text;
 using NewLife.Log;
-using NewLife.Remoting;
 
 namespace NewLife.AI.Channels;
 
@@ -20,15 +20,11 @@ public class SlackChannel : IMessageChannel, ILogFeature
     /// <summary>日志</summary>
     public ILog Log { get; set; } = Logger.Null;
 
-    private readonly ConcurrentDictionary<String, ApiHttpClient> _clients = new();
+    private readonly ConcurrentDictionary<String, HttpClient> _clients = new();
     #endregion
 
-    private ApiHttpClient GetClient(String webhookUrl)
-    {
-        var client = _clients.GetOrAdd(webhookUrl, url => new ApiHttpClient(url));
-        client.Log = Log;
-        return client;
-    }
+    private HttpClient GetClient(String webhookUrl)
+        => _clients.GetOrAdd(webhookUrl, _ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
 
     /// <summary>发送消息到 Slack 频道</summary>
     /// <param name="target">目标。Incoming Webhook URL</param>
@@ -59,8 +55,22 @@ public class SlackChannel : IMessageChannel, ILogFeature
         var client = GetClient(target);
         try
         {
-            // Slack Webhook 直接 POST JSON 到 Webhook URL
-            var result = await client.InvokeAsync<String>("", payload, cancellationToken).ConfigureAwait(false);
+            // Slack Webhook 成功返回 HTTP 200 + 纯文本 "ok"，不是 JSON，不能走 ApiHttpClient 的 JSON 响应解析
+            var json = NewLife.Serialization.JsonHelper.ToJson(payload);
+            using var requestContent = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(target, requestContent, cancellationToken).ConfigureAwait(false);
+            var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                Log.Error("Slack send failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);
+                return false;
+            }
+            if (!String.Equals(result.Trim(), "ok", StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Error("Slack send failed: {0}", result);
+                return false;
+            }
+
             Log.Debug("Slack message sent: {0}", result);
             return true;
         }

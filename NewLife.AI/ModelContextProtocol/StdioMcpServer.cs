@@ -36,6 +36,8 @@ public class StdioMcpServer : McpServer
         using var writer = new StreamWriter(Output, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
 
         Running = true;
+        var pending = new List<Task>();
+        var writeSync = new Object();
         String? line;
         while (!cancellationToken.IsCancellationRequested && (line = reader.ReadLine()) != null)
         {
@@ -49,18 +51,47 @@ public class StdioMcpServer : McpServer
                 Services = this,
                 GetRequest = _ => null,
                 SetResponse = (_, _) => { },
+                CancellationToken = cancellationToken,
             };
 
-            try
+            // 通知（含 notifications/cancelled）在读取线程立即处理；请求在后台执行，避免长工具阻塞取消与心跳的读取。
+            if (request.Id == null)
             {
-                var rs = Process(request, ctx);
-                if (rs != null) writer.WriteLine(rs.ToJson(false, true, true));
+                try
+                {
+                    var rs = Process(request, ctx);
+                    if (rs != null)
+                    {
+                        lock (writeSync) writer.WriteLine(rs.ToJson(false, true, true));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteLog("MCP stdio failed to process {0}: {1}", request.Method, ex.Message);
+                }
+                continue;
             }
-            catch (Exception ex)
+
+            pending.Add(Task.Run(() =>
             {
-                WriteLog("MCP stdio failed to process {0}: {1}", request.Method, ex.Message);
-            }
+                try
+                {
+                    var rs = Process(request, ctx);
+                    if (rs != null)
+                    {
+                        lock (writeSync) writer.WriteLine(rs.ToJson(false, true, true));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    WriteLog("MCP stdio failed to process {0}: {1}", request.Method, ex.Message);
+                }
+            }, CancellationToken.None));
         }
+
+        // 输入结束后等待已分派的请求全部完成，再释放 writer
+        if (pending.Count > 0) Task.WhenAll(pending).GetAwaiter().GetResult();
+
         Running = false;
     }
     #endregion

@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Mvc;
@@ -96,7 +96,10 @@ public class AspNetMcpServer : McpServer
 
         // legacy SSE 规范：先推送 endpoint 事件，告知客户端消息提交端点
         var path = context.Request.Path.ToString().TrimEnd('/');
-        var endpointUrl = $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}{path}/message?sessionId={sessionId}";
+        var messagePath = path.EndsWith("/sse", StringComparison.OrdinalIgnoreCase)
+            ? path[..^4] + "/message"
+            : path + "/message";
+        var endpointUrl = $"{context.Request.Scheme}://{context.Request.Host}{context.Request.PathBase}{messagePath}?sessionId={Uri.EscapeDataString(sessionId)}";
         await context.Response.WriteAsync($"event: endpoint\ndata: {endpointUrl}\n\n");
         await context.Response.Body.FlushAsync();
 
@@ -111,7 +114,8 @@ public class AspNetMcpServer : McpServer
         catch (OperationCanceledException) { }
         finally
         {
-            _sseQueues.TryRemove(sessionId, out _);
+            // 只移除当前连接自己的队列；避免同会话重建连接时误删新队列
+            ((ICollection<KeyValuePair<String, Channel<String>>>)_sseQueues).Remove(new(sessionId, queue));
         }
     }
 
@@ -136,14 +140,19 @@ public class AspNetMcpServer : McpServer
 
         var sessionId = context.Request.Query["sessionId"].ToString();
         if (sessionId.IsNullOrEmpty()) sessionId = context.Request.Headers["Mcp-Session-Id"].ToString();
+        if (sessionId.IsNullOrEmpty() || !_sseQueues.TryGetValue(sessionId, out var queue))
+        {
+            // 只允许已经建立 GET 事件流的会话提交消息，不能从 POST 凭空创建无消费者队列
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
 
         var ctx = CreateContext(context, serviceProvider);
         var rs = Process(request, ctx);
         if (rs != null)
         {
-            var queue = _sseQueues.GetOrAdd(sessionId, _ => Channel.CreateUnbounded<String>());
             var json = rs.ToJson(false, true, true);
-            await queue.Writer.WriteAsync($"event: message\ndata: {json}\n\n");
+            await queue.Writer.WriteAsync($"event: message\ndata: {json}\n\n", context.RequestAborted);
         }
 
         // legacy SSE：POST 立即返回 202，响应经 GET 事件流推送
@@ -159,7 +168,7 @@ public class AspNetMcpServer : McpServer
     {
         // leaveOpen：请求体由宿主管理，这里只读取不释放
         using var reader = new StreamReader(context.Request.Body, Encoding.UTF8, false, 1024, leaveOpen: true);
-        var json = await reader.ReadToEndAsync();
+        var json = await reader.ReadToEndAsync(context.RequestAborted);
         return json.IsNullOrEmpty() ? null : json.ToJsonEntity<JsonRpcRequest>();
     }
 
@@ -173,6 +182,7 @@ public class AspNetMcpServer : McpServer
         Services = serviceProvider,
         GetRequest = key => context.Request.Headers[key].ToString(),
         SetResponse = (key, value) => context.Response.Headers[key] = value,
+        CancellationToken = context.RequestAborted,
     };
 
     /// <summary>校验 Bearer 令牌。未配置令牌与校验器时直接放行；仅配置校验器时允许匿名，但携带令牌必须有效</summary>
@@ -237,4 +247,3 @@ public class AspNetMcpServer : McpServer
     }
     #endregion
 }
-

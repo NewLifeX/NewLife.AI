@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using NewLife.Log;
@@ -35,6 +36,9 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
 
     /// <summary>提示词集合。name → 提示词定义与处理器</summary>
     private readonly Dictionary<String, McpPrompt> _prompts = [];
+
+    /// <summary>正在执行的请求。请求编号 → 取消源，供 notifications/cancelled 关联</summary>
+    private readonly ConcurrentDictionary<Int32, CancellationTokenSource> _inflight = new();
 
     /// <summary>写日志。带名称前缀，对齐原 ApiHost 行为</summary>
     /// <param name="format">格式化字符串</param>
@@ -106,6 +110,17 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
         if (request.JsonRpc != "2.0")
             return new("2.0", null, new JsonRpcError(McpErrorCode.InvalidRequest, "Unsupported JSON-RPC version; only 2.0 is supported"), request.Id);
 
+        // 每个带编号请求建立可取消范围。HTTP RequestAborted 与 notifications/cancelled 均汇入该取消源。
+        var cts = request.Id != null
+            ? CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken)
+            : null;
+        var originalToken = context.CancellationToken;
+        if (cts != null)
+        {
+            _inflight[request.Id!.Value] = cts;
+            context.CancellationToken = cts.Token;
+        }
+
         try
         {
             Object? result = null;
@@ -120,7 +135,7 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
                 "resources/read" => OnResourceRead(context, request),
                 "prompts/list" => OnPromptList(context, request),
                 "prompts/get" => OnPromptGet(context, request),
-                "notifications/cancelled" => null,      // JSON-RPC notification，无需响应
+                "notifications/cancelled" => OnCancelled(request),
                 _ => throw new ApiException(McpErrorCode.MethodNotFound, L.T("Method '{0}' not found in MCP server capabilities.", request.Method)),
             };
             if (result is JsonRpcResponse response) return response;
@@ -128,7 +143,16 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
             // notification（无 Id）不响应；仅对普通请求返回结果
             if (request.Id == null) return null!;
 
+            // 收到取消通知或宿主取消后，不再向客户端回送原请求的结果
+            if (cts != null && cts.IsCancellationRequested) return null!;
+
             return new("2.0", result, null, request.Id);
+        }
+        catch (OperationCanceledException) when (cts != null && cts.IsCancellationRequested)
+        {
+            // MCP 取消语义：已取消请求不应再收到响应
+            WriteLog("MCP request {0} cancelled", request.Id);
+            return null!;
         }
         catch (Exception ex)
         {
@@ -147,6 +171,31 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
             // 工具业务异常消息保留原样回传（客户端/LLM 需据错误文本修正调用；整体改 isError 结果语义见 D5 待办）
             return new("2.0", null, new JsonRpcError(code, ex.Message), request.Id);
         }
+        finally
+        {
+            if (cts != null)
+            {
+                ((ICollection<KeyValuePair<Int32, CancellationTokenSource>>)_inflight).Remove(new(request.Id!.Value, cts));
+                cts.Dispose();
+                context.CancellationToken = originalToken;
+            }
+        }
+    }
+
+    /// <summary>处理客户端取消通知。params.requestId 对应正在执行的请求编号</summary>
+    private Boolean OnCancelled(JsonRpcRequest request)
+    {
+        if (request.Params == null) return false;
+
+        var ps = ConvertParams<CancelledParams>(request.Params);
+        if (ps == null) return false;
+
+        if (!_inflight.TryGetValue(ps.RequestId, out var cts)) return false;
+
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+
+        return true;
     }
 
     /// <summary>映射错误码为 MCP/JSON-RPC 规范错误码。底层 ApiHandler 抛出的 ApiException 使用 HTTP 风格码（400/404/500），此处映射；本服务器抛出的 MCP 错误码（负值）直接透传</summary>
@@ -260,7 +309,7 @@ public class McpServer : IServiceProvider, ILogFeature, ITracerFeature, IDisposa
         var instance = tool.Method.IsStatic ? null : tool.CreateInstance(serviceProvider);
         if (!tool.Method.IsStatic && instance == null)
             throw new ApiException(McpErrorCode.InternalError, L.T("Unable to create an instance of tool '{0}'", ps.Name));
-        var result = tool.Invoke(instance, ps.Arguments);
+        var result = tool.Invoke(instance, ps.Arguments, context.CancellationToken);
 
         List<ContentItem> content = [new("text", result?.ToString() ?? String.Empty)];
         return new(content);

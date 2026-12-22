@@ -51,15 +51,26 @@ public class McpTool
     /// <returns>工具返回值；无返回值或异步 void 时返回 null</returns>
     /// <exception cref="ApiException">必填参数缺失或参数非法时抛出 InvalidParams 错误码</exception>
     public Object? Invoke(Object? instance, IDictionary<String, Object?>? args)
+        => Invoke(instance, args, CancellationToken.None);
+
+    /// <summary>绑定参数并调用工具方法，支持取消注入</summary>
+    /// <param name="instance">工具实例</param>
+    /// <param name="args">参数字典（MCP arguments）</param>
+    /// <param name="cancellationToken">请求取消令牌，注入工具的同名参数</param>
+    /// <returns>工具返回值；无返回值或异步 void 时返回 null</returns>
+    /// <exception cref="ApiException">必填参数缺失或参数非法时抛出 InvalidParams 错误码</exception>
+    public Object? Invoke(Object? instance, IDictionary<String, Object?>? args, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var parameters = Method.GetParameters();
-        if (parameters == null || parameters.Length == 0) return InvokeCore(instance, []);
+        if (parameters == null || parameters.Length == 0) return InvokeCore(instance, [], cancellationToken);
 
         var values = new Object?[parameters.Length];
         for (var i = 0; i < parameters.Length; i++)
-            values[i] = BindParameter(parameters[i], args);
+            values[i] = BindParameter(parameters[i], args, cancellationToken);
 
-        return InvokeCore(instance, values);
+        return InvokeCore(instance, values, cancellationToken);
     }
 
     /// <summary>执行方法调用并解包异步结果</summary>
@@ -67,8 +78,10 @@ public class McpTool
     /// <param name="args">已绑定的参数数组</param>
     /// <returns>工具返回值</returns>
     [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Task<T> 的 Result 属性运行时反射；AOT 场景由调用方保留工具返回类型（NewLife.AI 随包 targets 自动保根，自定义 DTO 需 DynamicDependency 保留属性）")]
-    private Object? InvokeCore(Object? instance, Object?[] args)
+    private Object? InvokeCore(Object? instance, Object?[] args, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Object? rs;
         try
         {
@@ -105,13 +118,13 @@ public class McpTool
     /// <param name="args">参数字典</param>
     /// <returns>参数值</returns>
     /// <exception cref="ApiException">必填标量参数缺失时抛出 InvalidParams</exception>
-    private Object? BindParameter(ParameterInfo p, IDictionary<String, Object?>? args)
+    private Object? BindParameter(ParameterInfo p, IDictionary<String, Object?>? args, CancellationToken cancellationToken)
     {
         var name = p.Name;
         if (name.IsNullOrEmpty()) return null;
 
         // 基础设施参数由框架注入，客户端不会提供
-        if (p.ParameterType == typeof(CancellationToken)) return CancellationToken.None;
+        if (p.ParameterType == typeof(CancellationToken)) return cancellationToken;
         if (p.ParameterType.IsGenericType && p.ParameterType.GetGenericTypeDefinition() == typeof(IProgress<>))
             return CreateProgress(p.ParameterType);
 
@@ -239,5 +252,4 @@ public class McpToolManager
         return sb.Return(true);
     }
 }
-
 

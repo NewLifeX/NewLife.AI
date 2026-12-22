@@ -289,10 +289,15 @@ public class AspNetMcpServerTests
         var endpointEvent = await ReadSseEventAsync(reader, CancellationToken.None);
         Assert.NotNull(endpointEvent);
         Assert.Contains("event: endpoint", endpointEvent);
-        Assert.Contains("/message", endpointEvent);
+        var endpointData = endpointEvent.Split('\n')
+            .Select(line => line.TrimEnd('\r'))
+            .FirstOrDefault(line => line.StartsWith("data:", StringComparison.Ordinal))?[5..].Trim();
+        Assert.NotNull(endpointData);
+        Assert.Equal($"/mcp/message?sessionId={sessionId}", new Uri(endpointData!).PathAndQuery);
+        var endpointPath = new Uri(endpointData!).PathAndQuery;
 
-        // POST 消息（202 无响应体，响应经事件流推送）
-        var msgResponse = await client.PostAsync($"/mcp/message?sessionId={sessionId}",
+        // 必须提交到服务端在 endpoint 事件中实际广告的地址，而不是测试硬编码路径
+        var msgResponse = await client.PostAsync(endpointPath,
             new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 5).ToJson(false, true, true), Encoding.UTF8, "application/json"));
         Assert.Equal(HttpStatusCode.Accepted, msgResponse.StatusCode);
 
@@ -302,6 +307,21 @@ public class AspNetMcpServerTests
         Assert.Contains("event: message", msgEvent);
         Assert.Contains("\"jsonrpc\":\"2.0\"", msgEvent);
         Assert.Contains("get_time", msgEvent);
+    }
+
+    [Fact]
+    [DisplayName("legacy SSE—未知或缺失会话的 POST 不建队列，直接返回 404")]
+    public async Task LegacySse_Message_RequiresActiveSession()
+    {
+        using var app = await CreateHost(null, s => s.EnableLegacySse = true);
+        var client = app.GetTestClient();
+        var body = new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 6).ToJson(false, true, true), Encoding.UTF8, "application/json");
+
+        var unknown = await client.PostAsync("/mcp/message?sessionId=never-opened", body);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        var missing = await client.PostAsync("/mcp/message", new StringContent(new JsonRpcRequest("2.0", "tools/list", null, 7).ToJson(false, true, true), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     /// <summary>读取一条 SSE 事件（以空行结束）</summary>

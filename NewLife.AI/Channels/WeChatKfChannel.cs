@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
+using System.Runtime.Serialization;
+using System.Text;
 using NewLife.Log;
-using NewLife.Remoting;
 using NewLife.Serialization;
 
 namespace NewLife.AI.Channels;
@@ -11,9 +12,10 @@ namespace NewLife.AI.Channels;
 /// 与公众号/服务号使用不同的 API 体系和权限管理。
 /// 
 /// 配置格式：
-/// - target: 用户 OpenId
-/// - AppKey: 公众号 AppId
-/// - Secret: 客服 Secret
+/// - target: {corpId}:{OpenId}，内部用户 external_userid
+/// - AppKey: 企业微信 corpid
+/// - Secret/AppSecret: 微信客服 corpsecret
+/// - OpenKfId: 客服账号 ID（必填）
 /// 
 /// 微信客服 API 文档：https://developer.work.weixin.qq.com/document/path/94669
 /// </remarks>
@@ -29,9 +31,15 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
     /// <summary>客服 Secret。由外部配置注入（如渠道管理配置），发送前必须设置，否则无法获取 access_token</summary>
     public String? AppSecret { get; set; }
 
-    private readonly ConcurrentDictionary<String, ApiHttpClient> _clients = new();
+    /// <summary>微信客服账号 ID（open_kfid）</summary>
+    public String? OpenKfId { get; set; }
 
-    // token 缓存：key=AppId, value=(Token, ExpireTime)
+    /// <summary>企业微信 API 基地址。测试可指向本地 HTTP 桩</summary>
+    internal String ApiBaseUrl { get; set; } = "https://qyapi.weixin.qq.com";
+
+    private readonly ConcurrentDictionary<String, HttpClient> _clients = new();
+
+    // token 缓存：key=corpid, value=(Token, ExpireTime)
     private static readonly ConcurrentDictionary<String, TokenCache> _tokenCache = new();
 
     private sealed class TokenCache
@@ -42,15 +50,11 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
     }
     #endregion
 
-    private ApiHttpClient GetClient(String baseUrl)
-    {
-        var client = _clients.GetOrAdd(baseUrl, url => new ApiHttpClient(url));
-        client.Log = Log;
-        return client;
-    }
+    private HttpClient GetClient(String baseUrl)
+        => _clients.GetOrAdd(baseUrl, _ => new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
 
     /// <summary>获取 access_token（带缓存）</summary>
-    /// <param name="appId">AppId</param>
+    /// <param name="appId">企业微信 corpid</param>
     /// <param name="secret">Secret</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>access_token，获取失败时返回 null</returns>
@@ -59,16 +63,23 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
         if (_tokenCache.TryGetValue(appId, out var cache) && cache.IsValid)
             return cache.Token;
 
-        var client = GetClient("https://api.weixin.qq.com");
+        var baseUrl = ApiBaseUrl.TrimEnd('/');
+        var client = GetClient(baseUrl);
         try
         {
-            var url = $"/cgi-bin/token?grant_type=client_credential&appid={appId}&secret={secret}";
-            var result = await client.InvokeAsync<String>(url, null, cancellationToken).ConfigureAwait(false);
+            var url = $"{baseUrl}/cgi-bin/gettoken?corpid={Uri.EscapeDataString(appId)}&corpsecret={Uri.EscapeDataString(secret)}";
+            using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                Log.Error("WeChat Kf token request failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);
+                return null;
+            }
             if (result.IsNullOrWhiteSpace()) return null;
 
             // 结构化解析 JSON 响应（A-09：原实现用字符串搜索 IndexOf 脆弱易错）
             var token = result.ToJsonEntity<WxTokenResponse>();
-            if (token == null || token.AccessToken.IsNullOrWhiteSpace())
+            if (token == null || token.Errcode != 0 || token.AccessToken.IsNullOrWhiteSpace())
             {
                 Log.Error("WeChat Kf access_token request failed: {0}", result);
                 return null;
@@ -95,14 +106,36 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
     private class WxTokenResponse
     {
         /// <summary>访问令牌</summary>
+        [DataMember(Name = "access_token")]
         public String? AccessToken { get; set; }
 
         /// <summary>有效期（秒）</summary>
+        [DataMember(Name = "expires_in")]
         public Int32 ExpiresIn { get; set; }
+
+        /// <summary>返回码</summary>
+        [DataMember(Name = "errcode")]
+        public Int32 Errcode { get; set; }
+
+        /// <summary>错误信息</summary>
+        [DataMember(Name = "errmsg")]
+        public String? Errmsg { get; set; }
+    }
+
+    /// <summary>微信客服发送消息接口响应</summary>
+    private class WxSendResponse
+    {
+        /// <summary>返回码。0 表示成功</summary>
+        [DataMember(Name = "errcode")]
+        public Int32 Errcode { get; set; }
+
+        /// <summary>错误信息</summary>
+        [DataMember(Name = "errmsg")]
+        public String? Errmsg { get; set; }
     }
 
     /// <summary>发送消息到微信客服用户</summary>
-    /// <param name="target">目标。用户 OpenId（格式：{AppId}:{OpenId}）</param>
+    /// <param name="target">目标。内部用户 OpenId（格式：{corpId}:{OpenId}）</param>
     /// <param name="content">消息内容（支持文本格式）</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>是否发送成功</returns>
@@ -110,10 +143,15 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
     {
         if (String.IsNullOrWhiteSpace(target)) throw new ArgumentNullException(nameof(target));
 
-        // target 格式：{AppId}:{OpenId}
+        // target 格式：{corpId}:{OpenId}
         var parts = target.Split(new[] { ':' }, 2);
-        var appId = parts[0];
-        var openId = parts.Length > 1 ? parts[1] : target;
+        if (parts.Length != 2 || parts[0].IsNullOrWhiteSpace() || parts[1].IsNullOrWhiteSpace())
+        {
+            Log.Error("WeChat Kf send failed: invalid target '{0}'. Expected {{corpId}}:{{OpenId}}", target);
+            return false;
+        }
+        var corpId = parts[0];
+        var openId = parts[1];
 
         // AppSecret 由外部通过 AppSecret 属性注入（渠道管理配置），不允许硬编码空串导致必然失败
         if (AppSecret.IsNullOrWhiteSpace())
@@ -122,13 +160,20 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
             return false;
         }
 
-        var token = await GetAccessTokenAsync(appId, AppSecret!, cancellationToken).ConfigureAwait(false);
+        if (OpenKfId.IsNullOrWhiteSpace())
+        {
+            Log.Error("WeChat Kf send failed: OpenKfId is not configured. Inject it via {0}.OpenKfId", nameof(WeChatKfChannel));
+            return false;
+        }
+
+        var token = await GetAccessTokenAsync(corpId, AppSecret!, cancellationToken).ConfigureAwait(false);
         if (token == null) return false;
 
         // 微信客服消息（JSON 格式）
         var payload = new
         {
             touser = openId,
+            open_kfid = OpenKfId,
             msgtype = "text",
             text = new
             {
@@ -136,11 +181,28 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
             }
         };
 
-        var client = GetClient("https://api.weixin.qq.com");
+        var baseUrl = ApiBaseUrl.TrimEnd('/');
+        var client = GetClient(baseUrl);
         try
         {
-            var url = $"/cgi-bin/message/custom/send?access_token={token}";
-            var result = await client.InvokeAsync<String>(url, payload, cancellationToken).ConfigureAwait(false);
+            var url = $"{baseUrl}/cgi-bin/kf/send_msg?access_token={Uri.EscapeDataString(token)}";
+            var json = NewLife.Serialization.JsonHelper.ToJson(payload);
+            using var requestContent = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync(url, requestContent, cancellationToken).ConfigureAwait(false);
+            var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                Log.Error("WeChat Kf send failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);
+                return false;
+            }
+
+            var send = result.ToJsonEntity<WxSendResponse>();
+            if (send == null || send.Errcode != 0)
+            {
+                Log.Error("WeChat Kf send failed: {0}", result);
+                return false;
+            }
+
             Log.Debug("WeChat Kf message sent: {0}", result);
             return true;
         }

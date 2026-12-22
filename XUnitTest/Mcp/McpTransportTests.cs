@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
@@ -148,14 +149,16 @@ public class McpTransportTests
         var lines = outputText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(2, lines.Length);
 
-        var list = lines[0].ToJsonEntity<JsonRpcResponse>();
+        // stdio 请求可并发执行，响应按 id 匹配而不是按请求先后顺序
+        var responses = lines.Select(line => line.ToJsonEntity<JsonRpcResponse>()).ToList();
+        var list = responses.Single(r => r.Id == 1);
         Assert.Equal("2.0", list.JsonRpc);
         Assert.Equal(1, list.Id);
         var tools = list.Result?.ToJson().ToJsonEntity<ToolListResult>();
         Assert.NotNull(tools);
         Assert.Contains(tools.Tools, t => t.Name == "get_time" || t.Name == "add");
 
-        var call = lines[1].ToJsonEntity<JsonRpcResponse>();
+        var call = responses.Single(r => r.Id == 2);
         Assert.Equal(2, call.Id);
         Assert.Null(call.Error);
         var result = call.Result?.ToJson().ToJsonEntity<ToolCallResult>();

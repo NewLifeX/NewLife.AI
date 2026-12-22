@@ -1,4 +1,4 @@
-﻿using System.Runtime.Serialization;
+using System.Runtime.Serialization;
 
 namespace NewLife.AI.ModelContextProtocol;
 
@@ -170,6 +170,13 @@ public record GetPromptResult(String? Description, IList<PromptMessage> Messages
 {
     /// <summary>实例化（供反序列化）</summary>
     public GetPromptResult() : this(null, null!) { }
+}
+
+/// <summary>取消请求参数。对应 notifications/cancelled 的 params</summary>
+public record CancelledParams(Int32 RequestId, String? Reason = null)
+{
+    /// <summary>实例化（供反序列化）</summary>
+    public CancelledParams() : this(0) { }
 }
 
 /// <summary>进度通知。MCP 服务端→客户端 notifications/progress</summary>
