@@ -24,7 +24,7 @@ namespace NewLife.AI.Clients.Anthropic;
 [AiClientModel("claude-opus-4-7", "Claude Opus 4.7", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,xhigh,max", InputPrice = 34.5, OutputPrice = 172.5, CachedInputPrice = 3.45, CacheCreationPrice = 43.125)]
 [AiClientModel("claude-sonnet-4-6", "Claude Sonnet 4.6", Thinking = true, Vision = true, ContextLength = 1000000, MaxOutputTokens = 128000, ReasoningEfforts = "low,medium,high,max", InputPrice = 20.7, OutputPrice = 103.5, CachedInputPrice = 2.07, CacheCreationPrice = 25.875)]
 [AiClientModel("claude-haiku-4-5", "Claude Haiku 4.5", Thinking = true, Vision = true, ContextLength = 200000, MaxOutputTokens = 64000, InputPrice = 6.9, OutputPrice = 34.5, CachedInputPrice = 0.69, CacheCreationPrice = 8.625)]
-public class AnthropicChatClient : AiClientBase, IModelListClient
+public class AnthropicChatClient : AiClientBase, IModelListClient, IInlineToolHistorySupport
 {
     #region 属性
     /// <inheritdoc/>
@@ -32,6 +32,19 @@ public class AnthropicChatClient : AiClientBase, IModelListClient
 
     /// <summary>Anthropic API 版本</summary>
     protected virtual String ApiVersion => "2023-06-01";
+
+    /// <summary>历史内工具定义（tool_addition / tool_definition）的 Anthropic beta 标识</summary>
+    public const String InlineToolsBeta = "inline-tools-2026-09-15";
+
+    /// <summary>官方支持历史内工具声明的 Claude 模型（按 2026-12-22 Claude API 文档，仅此白名单；未知模型一律回退）</summary>
+    private static readonly HashSet<String> _inlineToolHistoryModels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "claude-fable-5-2", "claude-fable-5-1", "claude-fable-5",
+        "claude-mythos-5-2", "claude-mythos-5-1", "claude-mythos-5",
+        "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
+        "claude-sonnet-5-6", "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+    };
 
     /// <summary>默认Json序列化选项</summary>
     public static readonly JsonOptions DefaultJsonOptions = new()
@@ -148,6 +161,47 @@ public class AnthropicChatClient : AiClientBase, IModelListClient
     #endregion
 
     #region 辅助
+    /// <summary>判断模型编码是否在官方支持历史内工具声明的 Claude 白名单内</summary>
+    /// <param name="model">模型编码（兼容点号/连字符与日期后缀）</param>
+    /// <returns>在支持名单内返回 true；未知模型返回 false</returns>
+    public static Boolean IsInlineToolHistoryModel(String? model)
+    {
+        if (model.IsNullOrWhiteSpace()) return false;
+
+        var name = model!.Trim().ToLowerInvariant().Replace('.', '-').Replace('_', '-');
+        // 兼容带日期后缀的模型快照编码，如 claude-sonnet-5-5-20260101
+        if (name.Length > 9 && name[name.Length - 9] == '-' && IsDigits(name, name.Length - 8, 8))
+            name = name.Substring(0, name.Length - 9);
+
+        return _inlineToolHistoryModels.Contains(name);
+    }
+
+    /// <summary>探测当前客户端与模型是否支持原生历史内工具追加</summary>
+    /// <param name="model">本次请求的模型编码；为空时使用客户端默认模型</param>
+    /// <returns>支持时返回启用结果；代理客户端或非白名单模型返回明确降级原因</returns>
+    public ToolHistorySupport GetToolHistorySupport(String? model)
+    {
+        // 只有直接的 Anthropic Messages 客户端才启用。宿主可能为 Anthropic 兼容代理（如 LiteLLM）创建同类型的客户端，
+        // 由连接选项的 Code 标记来源；未标记来源的直接实例视为直连 Anthropic。
+        if (!_options.Code.IsNullOrEmpty() && !_options.Code.EqualIgnoreCase("Anthropic"))
+            return ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.ProxyNotSupported);
+
+        var modelCode = !model.IsNullOrWhiteSpace() ? model : _options.Model;
+        if (!IsInlineToolHistoryModel(modelCode))
+            return ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.ModelNotSupported);
+
+        return ToolHistorySupport.Enabled;
+    }
+
+    private static Boolean IsDigits(String text, Int32 start, Int32 count)
+    {
+        for (var i = start; i < start + count; i++)
+        {
+            if (text[i] < '0' || text[i] > '9') return false;
+        }
+        return true;
+    }
+
     /// <summary>构建请求地址。子类可重写此方法根据请求参数动态调整路径（如不同模型使用不同端点）</summary>
     protected override String BuildUrl(IChatRequest request)
         // A-73：CombineApiUrl 自动去重 endpoint 末尾版本段，避免 .../v1/v1/messages
@@ -231,8 +285,51 @@ public class AnthropicChatClient : AiClientBase, IModelListClient
         if (!String.IsNullOrEmpty(options.ApiKey))
             request.Headers.Add("x-api-key", options.ApiKey);
         request.Headers.Add("anthropic-version", ApiVersion);
+
+        // 合并已有 beta 并去重；只有本次请求确实携带历史内工具声明时才启用 inline-tools beta，
+        // 避免普通请求向旧模型/代理发送无关 beta 头。
+        var betas = new List<String>();
         if (!options.Beta.IsNullOrEmpty())
-            request.Headers.Add("anthropic-beta", options.Beta);
+        {
+            foreach (var item in options.Beta!.Split(','))
+            {
+                var beta = item.Trim();
+                if (beta.Length > 0 && !betas.Contains(beta, StringComparer.OrdinalIgnoreCase)) betas.Add(beta);
+            }
+        }
+        if (HasToolAdditions(chatRequest) && !betas.Contains(InlineToolsBeta, StringComparer.OrdinalIgnoreCase))
+            betas.Add(InlineToolsBeta);
+        if (betas.Count > 0)
+            request.Headers.Add("anthropic-beta", String.Join(",", betas));
+    }
+
+    private static Boolean HasToolAdditions(IChatRequest? chatRequest)
+    {
+        if (chatRequest == null) return false;
+        if (chatRequest is AnthropicRequest native) return HasToolAdditionContent(native);
+
+        var messages = chatRequest.Messages;
+        if (messages == null) return false;
+        foreach (var message in messages)
+        {
+            if (message?.ToolAdditions is { Count: > 0 }) return true;
+        }
+        return false;
+    }
+
+    private static Boolean HasToolAdditionContent(AnthropicRequest request)
+    {
+        if (request.Messages == null) return false;
+        foreach (var message in request.Messages)
+        {
+            if (message?.Content is not IList<Object> blocks) continue;
+            foreach (var block in blocks)
+            {
+                if (block is IDictionary<String, Object?> dic && dic.TryGetValue("type", out var type) && type as String == "tool_addition")
+                    return true;
+            }
+        }
+        return false;
     }
     #endregion
 
@@ -262,7 +359,8 @@ public class AnthropicChatClient : AiClientBase, IModelListClient
         if (native.OutputConfig != null) body["output_config"] = native.OutputConfig;
 
         var url = CombineApiUrl(_options.GetEndpoint(DefaultEndpoint), "/v1/messages/count_tokens");
-        var json = await PostAsync(url, body, null, _options, cancellationToken).ConfigureAwait(false);
+        // 传入 native 供 SetHeaders 判断消息中是否包含 tool_addition，需要时带上 inline-tools beta 头
+        var json = await PostAsync(url, body, native, _options, cancellationToken).ConfigureAwait(false);
         var dic = JsonParser.Decode(json);
         return dic?["input_tokens"].ToInt() ?? 0;
     }

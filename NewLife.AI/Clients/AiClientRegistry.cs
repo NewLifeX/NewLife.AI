@@ -219,6 +219,8 @@ public class AiClientRegistry
     {
         var descriptor = GetDescriptor(code)
             ?? throw new ArgumentException(L.T("Unregistered provider code: {0}", code), nameof(code));
+        if (options == null) throw new ArgumentNullException(nameof(options));
+        if (String.IsNullOrEmpty(options.Code)) options.Code = descriptor.Code;
         return descriptor.Factory(options);
     }
 
@@ -257,6 +259,8 @@ public class AiClientRegistry
         Models = [],
         Factory = opts =>
         {
+            // 标记实际接入来源，防止同类型的 AnthropicChatClient 把 LiteLLM 代理误判为直连 Anthropic
+            if (String.IsNullOrEmpty(opts.Code)) opts.Code = "LiteLLM";
             if (String.IsNullOrEmpty(opts.Endpoint)) opts.Endpoint = "http://localhost:4000";
 
             var protocol = opts.Protocol;

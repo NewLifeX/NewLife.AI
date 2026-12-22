@@ -384,6 +384,7 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
         var providerConfig = model.ProviderInfo;
         return new AiClientOptions
         {
+            Code = providerConfig.Provider,
             Endpoint = model.GetEffectiveEndpoint(),
             ApiKey = model.GetEffectiveApiKey(),
             Model = model.GetEffectiveModelCode(),

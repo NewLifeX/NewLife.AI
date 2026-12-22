@@ -178,22 +178,105 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var toolsTokens = plan.ToolsTokens;
 
         // 工具更新投影：以首步工具表为基线，步骤间重新扫描提供者。仅声明追加且旧前缀定义/顺序不变时追加到末尾，
-        // 删除、重排、同名定义变化或全量模式统一回退当前完整工具表并重建基线
+        // 删除、重排、同名定义变化或全量模式统一回退当前完整工具表并重建基线。
+        // InHistory 只有协议客户端确认支持并命中模型白名单时才保持原生追加；否则由投影器降级为 AdditionOnly 并记录原因。
         var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
+        var toolHistorySupport = ResolveToolHistorySupport(innerClient, request.Model ?? workOptions.Model);
         var toolBaseline = new List<ChatTool>(plan.MergedTools);
+        var topLevelTools = new List<ChatTool>(plan.MergedTools);
+        var declaredTools = new List<ChatTool>();
+        // 进入新的工具循环时，上一次调用遗留的内部工具声明不再作为基线的一部分，清理后以当前完整工具表重新开始
+        ToolHistoryHelper.RemoveToolAdditions(workMessages);
         void ApplyToolSetUpdate()
         {
             request[ChatContextKeys.ToolSetUpdate] = null;
+
+            // 历史内声明若被折叠/截断丢失或位置非法，立即停用原生追加并回退顶层完整工具表，清理全部内部声明
+            if (toolUpdateMode == ChatToolUpdateMode.InHistory && toolHistorySupport.Supported
+                && !ToolHistoryHelper.IsValid(workMessages, topLevelTools, toolBaseline))
+            {
+                var fallbackUpdate = BuildHistoryFallbackUpdate(toolBaseline, topLevelTools);
+                toolHistorySupport = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.HistoryDeclarationsLost);
+                topLevelTools = [.. toolBaseline];
+                declaredTools.Clear();
+                ToolHistoryHelper.RemoveToolAdditions(workMessages);
+                workOptions.Tools = topLevelTools;
+                toolsTokens = TokenEstimator.EstimateTokens(topLevelTools);
+                request[ChatContextKeys.SendToolsTokens] = toolsTokens;
+                request[ChatContextKeys.ToolSetUpdate] = fallbackUpdate;
+                return;
+            }
+
             var currentPlan = requestComposer.CreatePlan(request);
-            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode);
+            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode, toolHistorySupport);
             if (update.Change is ToolSetChange.Unchanged or ToolSetChange.Initial) return;
 
             toolBaseline = [.. update.Tools];
             plan = currentPlan;
-            workOptions.Tools = toolBaseline;
             toolMap = currentPlan.ToolMap;
             directToolNames = currentPlan.DirectToolNames;
-            toolsTokens = TokenEstimator.EstimateTokens(toolBaseline);
+
+            if (update.EffectiveMode == ChatToolUpdateMode.InHistory && update.Change == ToolSetChange.Append)
+            {
+                if (ToolHistoryHelper.CanAppendToolAddition(workMessages))
+                {
+                    // 原生历史内追加：顶层 tools 保持首轮基线不变，新增定义作为内部标记的 system 消息放到工具结果之后
+                    declaredTools.AddRange(update.Added);
+                    workOptions.Tools = topLevelTools;
+                    workMessages.Add(ToolHistoryHelper.BuildAdditionMessage(update.Added));
+                    // 以提供者当前顺序作为下一步变化比较基线，避免被移到末尾的新增工具在下一步被误判为工具重排；
+                    // 对外记录的逻辑累计表仍按“顶层基线 + 已声明追加顺序”排列。
+                    toolBaseline = [.. currentPlan.MergedTools];
+                    var logicalTools = new List<ChatTool>(topLevelTools.Count + declaredTools.Count);
+                    logicalTools.AddRange(topLevelTools);
+                    logicalTools.AddRange(declaredTools);
+                    update = new ToolSetUpdate
+                    {
+                        RequestedMode = update.RequestedMode,
+                        EffectiveMode = update.EffectiveMode,
+                        Change = update.Change,
+                        Tools = logicalTools,
+                        Added = update.Added,
+                        Removed = update.Removed,
+                        Changed = update.Changed,
+                        Reordered = update.Reordered,
+                        FallbackReason = update.FallbackReason,
+                    };
+                }
+                else
+                {
+                    // 当前历史末尾不是 user/tool 结果（如配对修复丢弃了结果），不能合法追加 system 声明：
+                    // 立即降级为顶层完整工具表并清理已有声明。
+                    declaredTools.Clear();
+                    topLevelTools = [.. update.Tools];
+                    toolBaseline = [.. update.Tools];
+                    workOptions.Tools = topLevelTools;
+                    ToolHistoryHelper.RemoveToolAdditions(workMessages);
+                    toolHistorySupport = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.HistoryDeclarationsLost);
+                    update = new ToolSetUpdate
+                    {
+                        RequestedMode = ChatToolUpdateMode.InHistory,
+                        EffectiveMode = ChatToolUpdateMode.FullList,
+                        Change = ToolSetChange.Reset,
+                        Tools = topLevelTools,
+                        Added = update.Added,
+                        Removed = update.Removed,
+                        Changed = update.Changed,
+                        Reordered = update.Reordered,
+                        FallbackReason = ToolHistoryFallbackReasons.HistoryDeclarationsLost,
+                    };
+                }
+            }
+            else
+            {
+                // Reset 或降级：回退当前完整顶层工具表，并清理历史中所有内部工具声明
+                topLevelTools = [.. update.Tools];
+                declaredTools.Clear();
+                workOptions.Tools = topLevelTools;
+                ToolHistoryHelper.RemoveToolAdditions(workMessages);
+            }
+
+            toolsTokens = TokenEstimator.EstimateTokens(topLevelTools);
             request[ChatContextKeys.SendToolsTokens] = toolsTokens;
             request[ChatContextKeys.ToolSetUpdate] = update;
         }
@@ -417,6 +500,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 兜底调用前同样重挂 loop span（并行工具执行后当前上下文可能残留已结束的工具 span）
             if (span != null) DefaultSpan.Current = span;
 
+            // 最后一轮移除工具声明后，历史内工具声明也必须一并清理，否则模型仍可调用已移除的工具
+            ToolHistoryHelper.RemoveToolAdditions(workMessages);
             RepairWorkMessages(workMessages);
             var finalOptions = requestComposer.CreateOptionsWithoutTools(request);
             finalOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
@@ -475,22 +560,105 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         if (maxIterations <= 0) maxIterations = 10;
         var toolsTokens = plan.ToolsTokens;
 
-        // 工具更新投影：步骤间重新扫描提供者；仅声明追加且旧前缀不变时把新增工具放到末尾，其余变化回退完整工具表
+        // 工具更新投影：步骤间重新扫描提供者；仅声明追加且旧前缀不变时把新增工具放到末尾，其余变化回退完整工具表。
+        // InHistory 只有协议客户端确认支持并命中模型白名单时才保持原生追加；否则由投影器降级为 AdditionOnly 并记录原因。
         var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
+        var toolHistorySupport = ResolveToolHistorySupport(innerClient, request.Model ?? workOptions.Model);
         var toolBaseline = new List<ChatTool>(plan.MergedTools);
+        var topLevelTools = new List<ChatTool>(plan.MergedTools);
+        var declaredTools = new List<ChatTool>();
+        // 进入新的工具循环时，上一次调用遗留的内部工具声明不再作为基线的一部分，清理后以当前完整工具表重新开始
+        ToolHistoryHelper.RemoveToolAdditions(workMessages);
         void ApplyToolSetUpdate()
         {
             request[ChatContextKeys.ToolSetUpdate] = null;
+
+            // 历史内声明若被折叠/截断丢失或位置非法，立即停用原生追加并回退顶层完整工具表，清理全部内部声明
+            if (toolUpdateMode == ChatToolUpdateMode.InHistory && toolHistorySupport.Supported
+                && !ToolHistoryHelper.IsValid(workMessages, topLevelTools, toolBaseline))
+            {
+                var fallbackUpdate = BuildHistoryFallbackUpdate(toolBaseline, topLevelTools);
+                toolHistorySupport = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.HistoryDeclarationsLost);
+                topLevelTools = [.. toolBaseline];
+                declaredTools.Clear();
+                ToolHistoryHelper.RemoveToolAdditions(workMessages);
+                workOptions.Tools = topLevelTools;
+                toolsTokens = TokenEstimator.EstimateTokens(topLevelTools);
+                request[ChatContextKeys.SendToolsTokens] = toolsTokens;
+                request[ChatContextKeys.ToolSetUpdate] = fallbackUpdate;
+                return;
+            }
+
             var currentPlan = requestComposer.CreatePlan(request);
-            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode);
+            var update = ToolSetProjector.Build(toolBaseline, currentPlan.MergedTools, toolUpdateMode, toolHistorySupport);
             if (update.Change is ToolSetChange.Unchanged or ToolSetChange.Initial) return;
 
             toolBaseline = [.. update.Tools];
             plan = currentPlan;
-            workOptions.Tools = toolBaseline;
             toolMap = currentPlan.ToolMap;
             directToolNames = currentPlan.DirectToolNames;
-            toolsTokens = TokenEstimator.EstimateTokens(toolBaseline);
+
+            if (update.EffectiveMode == ChatToolUpdateMode.InHistory && update.Change == ToolSetChange.Append)
+            {
+                if (ToolHistoryHelper.CanAppendToolAddition(workMessages))
+                {
+                    // 原生历史内追加：顶层 tools 保持首轮基线不变，新增定义作为内部标记的 system 消息放到工具结果之后
+                    declaredTools.AddRange(update.Added);
+                    workOptions.Tools = topLevelTools;
+                    workMessages.Add(ToolHistoryHelper.BuildAdditionMessage(update.Added));
+                    // 以提供者当前顺序作为下一步变化比较基线，避免被移到末尾的新增工具在下一步被误判为工具重排；
+                    // 对外记录的逻辑累计表仍按“顶层基线 + 已声明追加顺序”排列。
+                    toolBaseline = [.. currentPlan.MergedTools];
+                    var logicalTools = new List<ChatTool>(topLevelTools.Count + declaredTools.Count);
+                    logicalTools.AddRange(topLevelTools);
+                    logicalTools.AddRange(declaredTools);
+                    update = new ToolSetUpdate
+                    {
+                        RequestedMode = update.RequestedMode,
+                        EffectiveMode = update.EffectiveMode,
+                        Change = update.Change,
+                        Tools = logicalTools,
+                        Added = update.Added,
+                        Removed = update.Removed,
+                        Changed = update.Changed,
+                        Reordered = update.Reordered,
+                        FallbackReason = update.FallbackReason,
+                    };
+                }
+                else
+                {
+                    // 当前历史末尾不是 user/tool 结果（如配对修复丢弃了结果），不能合法追加 system 声明：
+                    // 立即降级为顶层完整工具表并清理已有声明。
+                    declaredTools.Clear();
+                    topLevelTools = [.. update.Tools];
+                    toolBaseline = [.. update.Tools];
+                    workOptions.Tools = topLevelTools;
+                    ToolHistoryHelper.RemoveToolAdditions(workMessages);
+                    toolHistorySupport = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.HistoryDeclarationsLost);
+                    update = new ToolSetUpdate
+                    {
+                        RequestedMode = ChatToolUpdateMode.InHistory,
+                        EffectiveMode = ChatToolUpdateMode.FullList,
+                        Change = ToolSetChange.Reset,
+                        Tools = topLevelTools,
+                        Added = update.Added,
+                        Removed = update.Removed,
+                        Changed = update.Changed,
+                        Reordered = update.Reordered,
+                        FallbackReason = ToolHistoryFallbackReasons.HistoryDeclarationsLost,
+                    };
+                }
+            }
+            else
+            {
+                // Reset 或降级：回退当前完整顶层工具表，并清理历史中所有内部工具声明
+                topLevelTools = [.. update.Tools];
+                declaredTools.Clear();
+                workOptions.Tools = topLevelTools;
+                ToolHistoryHelper.RemoveToolAdditions(workMessages);
+            }
+
+            toolsTokens = TokenEstimator.EstimateTokens(topLevelTools);
             request[ChatContextKeys.SendToolsTokens] = toolsTokens;
             request[ChatContextKeys.ToolSetUpdate] = update;
         }
@@ -521,6 +689,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 WriteLog("Tool call rounds reached the limit of {0}; removing tools and forcing a final answer", maxIterations);
                 if (!runGuard.IsModelBudgetExhausted(budget, state) && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state))
                 {
+                    // 最后一轮移除工具声明后，历史内工具声明也必须一并清理，否则模型仍可调用已移除的工具
+                    ToolHistoryHelper.RemoveToolAdditions(workMessages);
                     var finalOptions = requestComposer.CreateOptionsWithoutTools(request);
                     finalOptions.Items[ChatContextKeys.StepIndex] = iteration;
                     state.ModelCalls++;
@@ -945,6 +1115,35 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var repair = ToolMessageHelper.RepairToolPairs(workMessages);
         if (repair.Changed)
             WriteLog("Repaired invalid tool message pairs before the LLM call: {0}", repair);
+    }
+
+    /// <summary>沿委托链查找协议客户端的历史内工具追加能力探测结果；未实现探测接口的客户端一律视为不支持</summary>
+    /// <param name="innerClient">工具循环的内层客户端</param>
+    /// <param name="model">本次请求的模型编码</param>
+    /// <returns>能力探测结果</returns>
+    private static ToolHistorySupport ResolveToolHistorySupport(IChatClient innerClient, String? model)
+    {
+        var capability = innerClient.FindInner<IInlineToolHistorySupport>();
+        var support = capability?.GetToolHistorySupport(model);
+        return support ?? ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.NotSupported);
+    }
+
+    /// <summary>构造“历史内声明已被破坏，本步回退顶层完整工具表”的投影结果</summary>
+    /// <param name="logicalTools">当前逻辑累计工具表</param>
+    /// <param name="previousTopLevelTools">回退前的顶层工具基线</param>
+    /// <returns>Reset 投影结果</returns>
+    private static ToolSetUpdate BuildHistoryFallbackUpdate(IReadOnlyList<ChatTool> logicalTools, IReadOnlyList<ChatTool> previousTopLevelTools)
+    {
+        var tools = logicalTools.ToList();
+        return new ToolSetUpdate
+        {
+            RequestedMode = ChatToolUpdateMode.InHistory,
+            EffectiveMode = ChatToolUpdateMode.FullList,
+            Change = ToolSetChange.Reset,
+            Tools = tools,
+            Added = ToolHistoryHelper.GetAddedTools(previousTopLevelTools, tools),
+            FallbackReason = ToolHistoryFallbackReasons.HistoryDeclarationsLost,
+        };
     }
 
     /// <summary>按工具名路由到对应 Provider 执行工具调用。未找到则抛 <see cref="InvalidOperationException"/></summary>

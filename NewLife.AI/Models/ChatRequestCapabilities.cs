@@ -5,8 +5,9 @@ namespace NewLife.AI.Models;
 /// <para>能力只表示“允许”增量投递。声明 <see cref="SystemInHistory"/> 时系统更新改为追加到历史末尾的 system 消息；
 /// 工具声明 <see cref="ToolAdditionOnly"/> 时，步骤循环会逐步重新扫描可见工具，只有旧前缀定义与顺序不变才把新增工具追加到末尾，
 /// 删除、重排或同名定义变化立即回退为当前完整工具表。</para>
-/// <para>当前协议适配器没有供应商原生的历史内工具声明块，<see cref="ToolsInHistory"/> 暂降级为仅追加；
-/// 实际模式与降级原因记录在 toolset.change 事件中，不在历史消息里伪造工具声明。</para>
+/// <para><see cref="ToolsInHistory"/> 仅声明希望使用原生历史内工具追加；必须由直接 Anthropic Messages 客户端确认支持且模型在官方白名单内，
+/// 步骤循环才会写入供应商原生的 tool_addition 声明并保持顶层 tools 不变。其他协议、代理（如 LiteLLM）、未知或不支持的模型
+/// 仍降级为仅追加，实际模式与降级原因记录在 toolset.change 事件中，不在历史消息里伪造工具声明。</para>
 /// <para>声明来自模型设置的显式配置，不按厂商或模型名称猜测；Qwen 等未声明路由一律回退。</para>
 /// </remarks>
 public sealed record ChatRequestCapabilities
@@ -57,6 +58,6 @@ public enum ChatToolUpdateMode
     /// <summary>顶层的完整累计工具表保持旧前缀不变，仅把新增工具追加到末尾；其他变化回退全量</summary>
     AdditionOnly = 1,
 
-    /// <summary>模型声明希望把工具新增记录追加在历史中；当前适配器无原生支持，实际降级为仅追加并记录原因</summary>
+    /// <summary>模型声明希望把工具新增记录追加在历史中；仅在直接 Anthropic Messages 客户端确认支持且模型在白名单内时生效，否则降级为仅追加并记录原因</summary>
     InHistory = 2,
 }

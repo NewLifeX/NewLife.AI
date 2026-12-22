@@ -11,7 +11,7 @@ using Xunit;
 
 namespace XUnitTest.Tools;
 
-/// <summary>工具集投影测试：FullList 全量重建、AdditionOnly 纯追加与各种非追加变化回退、InHistory 当前降级为仅追加。</summary>
+/// <summary>工具集投影测试：FullList 全量重建、AdditionOnly 纯追加与各种非追加变化回退、InHistory 原生追加及未获确认时降级为仅追加。</summary>
 [DisplayName("工具集更新投影")]
 public class ToolSetProjectorTests
 {
@@ -172,6 +172,81 @@ public class ToolSetProjectorTests
         Assert.Equal(ChatToolUpdateMode.AdditionOnly, update.EffectiveMode);
         Assert.Equal(ToolSetProjector.InHistoryFallbackReason, update.FallbackReason);
         Assert.Equal(["alpha", "beta"], Names(update.Tools));
+    }
+
+    [Fact]
+    [DisplayName("InHistory：客户端确认支持时纯追加保持原生模式且不再降级")]
+    public void Build_InHistory_NativeSupport_AppendsWithoutFallback()
+    {
+        var previous = new[] { Tool("alpha") };
+        var current = new[] { Tool("alpha"), Tool("beta") };
+
+        var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+
+        Assert.Equal(ToolSetChange.Append, update.Change);
+        Assert.Equal(ChatToolUpdateMode.InHistory, update.RequestedMode);
+        Assert.Equal(ChatToolUpdateMode.InHistory, update.EffectiveMode);
+        Assert.Null(update.FallbackReason);
+        Assert.Equal(["alpha", "beta"], Names(update.Tools));
+        Assert.Equal(["beta"], Names(update.Added));
+    }
+
+    [Fact]
+    [DisplayName("InHistory：首步与未变化在确认支持后保持原生模式")]
+    public void Build_InHistory_NativeSupport_InitialAndUnchanged()
+    {
+        var current = new[] { Tool("alpha"), Tool("beta") };
+
+        var initial = ToolSetProjector.Build(null, current, ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+        Assert.Equal(ToolSetChange.Initial, initial.Change);
+        Assert.Equal(ChatToolUpdateMode.InHistory, initial.EffectiveMode);
+        Assert.Null(initial.FallbackReason);
+
+        var unchanged = ToolSetProjector.Build(current, current, ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+        Assert.Equal(ToolSetChange.Unchanged, unchanged.Change);
+        Assert.Equal(ChatToolUpdateMode.InHistory, unchanged.EffectiveMode);
+        Assert.Null(unchanged.FallbackReason);
+    }
+
+    [Fact]
+    [DisplayName("InHistory：删除、重排或同名定义变化必须回退顶层完整工具表并给出回退原因")]
+    public void Build_InHistory_NativeSupport_ResetsToFullList()
+    {
+        var previous = new[] { Tool("alpha", "v1", "old"), Tool("beta") };
+        var current = new[] { Tool("alpha", "v1", "new"), Tool("beta") };
+
+        var changed = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+        Assert.Equal(ToolSetChange.Reset, changed.Change);
+        Assert.Equal(ChatToolUpdateMode.FullList, changed.EffectiveMode);
+        Assert.Equal(ToolHistoryFallbackReasons.ResetFallsBackToFullList, changed.FallbackReason);
+        Assert.Equal(["alpha", "beta"], Names(changed.Tools));
+        Assert.Equal(["alpha"], changed.Changed);
+
+        var removed = ToolSetProjector.Build(previous, [Tool("alpha", "v1", "old")], ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+        Assert.Equal(ToolSetChange.Reset, removed.Change);
+        Assert.Equal(ChatToolUpdateMode.FullList, removed.EffectiveMode);
+        Assert.Equal(ToolHistoryFallbackReasons.ResetFallsBackToFullList, removed.FallbackReason);
+        Assert.Equal(["beta"], removed.Removed);
+
+        var reordered = ToolSetProjector.Build(previous, [Tool("beta"), Tool("alpha", "v1", "old")], ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+        Assert.Equal(ToolSetChange.Reset, reordered.Change);
+        Assert.Equal(ChatToolUpdateMode.FullList, reordered.EffectiveMode);
+        Assert.NotEmpty(reordered.Reordered);
+    }
+
+    [Fact]
+    [DisplayName("InHistory：客户端返回的具体降级原因必须保留")]
+    public void Build_InHistory_UnsupportedReason_IsPreserved()
+    {
+        var previous = new[] { Tool("alpha") };
+        var current = new[] { Tool("alpha"), Tool("beta") };
+        var support = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.ModelNotSupported);
+
+        var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.InHistory, support);
+
+        Assert.Equal(ToolSetChange.Append, update.Change);
+        Assert.Equal(ChatToolUpdateMode.AdditionOnly, update.EffectiveMode);
+        Assert.Equal(ToolHistoryFallbackReasons.ModelNotSupported, update.FallbackReason);
     }
 
     private static String ToJson(ChatTool tool) => tool.ToJson();

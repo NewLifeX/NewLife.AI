@@ -47,6 +47,14 @@ public class ChatMessage : IExtend
     [IgnoreDataMember]
     public IDictionary<String, Object?> Items { get; set; } = new Dictionary<String, Object?>();
 
+    /// <summary>历史内工具声明。仅工具循环在支持原生追加的协议下使用，表示这条 system 消息携带需要以供应商原生格式追加到历史中的工具定义</summary>
+    /// <remarks>
+    /// 仅内部管道使用，不参与普通消息序列化。Anthropic Messages 转换时输出为 role=system 的 tool_addition 内容块，
+    /// 而不是合并到顶层 system；其余协议客户端不会读取此字段。普通 system 消息不会设置此属性。
+    /// </remarks>
+    [IgnoreDataMember]
+    public IList<ChatTool>? ToolAdditions { get; set; }
+
     /// <summary>索引器，方便访问扩展数据。读取时 Items 为 null 返回 null；写入时自动创建，防止空异常</summary>
     [IgnoreDataMember]
     public Object? this[String key]

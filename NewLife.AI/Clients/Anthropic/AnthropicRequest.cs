@@ -21,7 +21,7 @@ public class AnthropicRequest : IChatRequest
     /// <summary>模型编码</summary>
     public String? Model { get; set; }
 
-    /// <summary>消息列表。role 为 user / assistant</summary>
+    /// <summary>消息列表。普通对话 role 为 user / assistant；历史内工具声明为按位置排列的 role=system 消息</summary>
     public IList<AnthropicMessage> Messages { get; set; } = [];
 
     /// <summary>系统提示词。Anthropic 将 system 作为独立顶级字段，支持字符串或内容块数组（含 cache_control）</summary>
@@ -265,6 +265,29 @@ public class AnthropicRequest : IChatRequest
         var messages = new List<AnthropicMessage>();
         foreach (var msg in request.Messages)
         {
+            // 带内部标记的 system 消息承载供应商原生的 tool_addition 块，必须保留在 messages 原位置，
+            // 不能合并到顶层 system（否则会破坏缓存前缀，也不再是历史内工具声明）。
+            if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase) && msg.ToolAdditions is { Count: > 0 } additions)
+            {
+                var blocks = new List<Object>();
+                foreach (var tool in additions)
+                {
+                    if (tool?.Function == null) continue;
+                    blocks.Add(new Dictionary<String, Object?>
+                    {
+                        ["type"] = "tool_addition",
+                        ["tool"] = new Dictionary<String, Object?>
+                        {
+                            ["type"] = "tool_definition",
+                            ["definition"] = BuildToolDefinition(tool),
+                        },
+                    });
+                }
+                if (blocks.Count > 0)
+                    messages.Add(new AnthropicMessage { Role = "system", Content = blocks });
+                continue;
+            }
+
             if (msg.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
             {
                 // 多条 system 消息合并（调用方可能分段注入），避免静默覆盖；
@@ -395,18 +418,24 @@ public class AnthropicRequest : IChatRequest
             foreach (var tool in request.Tools)
             {
                 if (tool.Function == null) continue;
-                tools.Add(new Dictionary<String, Object?>
-                {
-                    ["name"] = tool.Function.Name,
-                    ["description"] = tool.Function.Description,
-                    ["input_schema"] = JsonValueHelper.Normalize(tool.Function.Parameters) ?? new Dictionary<String, Object> { ["type"] = "object" },
-                });
+                tools.Add(BuildToolDefinition(tool));
             }
             result.Tools = tools;
         }
 
         return result;
     }
+
+    /// <summary>构建 Anthropic 工具定义。顶层 tools 与历史内 tool_addition 的 definition 共用同一结构，保证定义逐字节一致</summary>
+    /// <param name="tool">内部统一工具定义</param>
+    /// <returns>Anthropic 工具定义字典（name/description/input_schema）</returns>
+    private static Dictionary<String, Object?> BuildToolDefinition(ChatTool tool)
+        => new()
+        {
+            ["name"] = tool.Function?.Name,
+            ["description"] = tool.Function?.Description,
+            ["input_schema"] = JsonValueHelper.Normalize(tool.Function?.Parameters) ?? new Dictionary<String, Object> { ["type"] = "object" },
+        };
 
     /// <summary>构建 Anthropic 内容块。Contents 中同时支持 text（含 cache_control）与 image，无内容时返回 null</summary>
     /// <param name="msg">待转换消息</param>
@@ -729,7 +758,7 @@ public class AnthropicOutputConfig
 /// <summary>Anthropic 消息</summary>
 public class AnthropicMessage
 {
-    /// <summary>角色。user / assistant</summary>
+    /// <summary>角色。user / assistant；历史内工具声明为 system</summary>
     public String Role { get; set; } = "";
 
     /// <summary>消息内容。可以是字符串或内容块数组（text / image_url 等）</summary>

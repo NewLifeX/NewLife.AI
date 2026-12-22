@@ -197,12 +197,43 @@ public class StepRequestChatClient : DelegatingChatClient
 
         // 策略可能替换 Request 或 Messages，重新绑定当前引用
         send = context.Request as ChatRequest ?? send;
+
+        // 压缩、硬截断与配对修复策略可能丢失或挪动内部工具声明。发送前校验声明完整性和位置合法性；
+        // 一旦被破坏，就在发送副本上回退顶层完整工具表并清理声明，保证历史工具调用始终有定义。
+        EnsureToolHistoryIntegrity(chatRequest, send);
+
         if (Observers.Count > 0 && send.Items != null)
         {
             foreach (var observer in Observers)
                 observer.Observe(send, send.Items);
         }
         return send;
+    }
+
+    /// <summary>校验发送副本中的历史内工具声明；策略破坏声明时回退为顶层完整工具表并记录回退事件</summary>
+    /// <param name="original">步骤循环传入的原始请求（含完整的逻辑工具表和内部声明）</param>
+    /// <param name="send">经过策略整形后的发送副本</param>
+    private static void EnsureToolHistoryIntegrity(ChatRequest original, ChatRequest send)
+    {
+        if (!ToolHistoryHelper.HasToolAdditions(original.Messages)) return;
+
+        var topTools = original.Tools ?? [];
+        var logicalTools = ToolHistoryHelper.CollectLogicalTools(topTools, original.Messages);
+        if (ToolHistoryHelper.IsValid(send.Messages, topTools, logicalTools)) return;
+
+        // 仅修改本次发送副本，不回写共享历史：压缩等策略下次仍会从完整工作消息重新裁剪。
+        ToolHistoryHelper.RemoveToolAdditions(send.Messages);
+        send.Tools = logicalTools;
+        send[ChatContextKeys.ToolSetUpdate] = new ToolSetUpdate
+        {
+            RequestedMode = ChatToolUpdateMode.InHistory,
+            EffectiveMode = ChatToolUpdateMode.FullList,
+            Change = ToolSetChange.Reset,
+            Tools = logicalTools,
+            Added = ToolHistoryHelper.GetAddedTools(topTools, logicalTools),
+            FallbackReason = ToolHistoryFallbackReasons.HistoryDeclarationsLost,
+        };
+        send[ChatContextKeys.SendToolsTokens] = TokenEstimator.EstimateTokens(logicalTools);
     }
 
     private static StepCompletion Failure(String status, String stopReason, Exception ex, Stopwatch stopwatch, UsageDetails? usage) => new()
@@ -269,6 +300,7 @@ public class StepRequestChatClient : DelegatingChatClient
                 ServerToolCalls = message.ServerToolCalls,
                 Items = message.Items == null ? [] : new Dictionary<String, Object?>(message.Items),
                 Contents = message.Contents,
+                ToolAdditions = message.ToolAdditions == null ? null : new List<ChatTool>(message.ToolAdditions),
             });
         }
         return list;

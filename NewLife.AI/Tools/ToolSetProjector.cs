@@ -22,19 +22,19 @@ public enum ToolSetChange
     Reset = 3,
 }
 
-/// <summary>一次工具集更新的投影结果。Tools 是本步实际发送的完整有序工具表，不会只发送新增工具的裸列表。</summary>
+/// <summary>一次工具集更新的投影结果。Tools 是本步逻辑累计的完整有序工具表，不会只发送新增工具的裸列表。</summary>
 public sealed class ToolSetUpdate
 {
     /// <summary>模型设置声明的工具更新模式</summary>
     public ChatToolUpdateMode RequestedMode { get; init; }
 
-    /// <summary>本次实际采用的模式。当前协议适配器没有历史内工具声明能力，in-history 降级为仅追加</summary>
+    /// <summary>本次实际采用的模式。原生 InHistory 纯追加为 InHistory，原生 Reset 回退顶层完整工具表为 FullList；能力不支持时降级为 AdditionOnly</summary>
     public ChatToolUpdateMode EffectiveMode { get; init; }
 
     /// <summary>本次变化类型</summary>
     public ToolSetChange Change { get; init; }
 
-    /// <summary>本步发送给模型的完整有序工具表；最终强制回答时为空</summary>
+    /// <summary>本步逻辑累计的完整有序工具表；FullList/AdditionOnly 直接作为顶层 tools 发送，InHistory 追加时顶层 tools 保持基线、新增定义写入历史；最终强制回答时为空</summary>
     public IReadOnlyList<ChatTool> Tools { get; init; } = [];
 
     /// <summary>相对上一步新增的工具定义</summary>
@@ -58,25 +58,34 @@ public sealed class ToolSetUpdate
 /// <para>FullList：任何变化都发送当前完整工具表并重建基线。</para>
 /// <para>AdditionOnly：只有旧工具的名称、顺序、完整定义逐项未变且仅在末尾出现新工具时，才发送旧表加新增工具；
 /// 其余任何变化立即回退为当前完整工具表。发送的始终是累计完整工具表。</para>
-/// <para>InHistory：当前所有协议适配器都没有供应商原生的历史内工具声明块，本实现降级为 AdditionOnly，
-/// 并在结果中保留 <see cref="ToolSetUpdate.RequestedMode"/> 与 <see cref="ToolSetUpdate.FallbackReason"/>，不伪造历史工具消息。</para>
+/// <para>InHistory：只有协议客户端明确确认支持（<see cref="ToolHistorySupport.Supported"/>）时才保持原生 InHistory；
+/// 新工具仅在末尾追加时由循环写入历史内声明并保持顶层 tools 不变，删除、重排或同名定义变化时回退顶层完整工具表并清理前史声明。
+/// 其余协议、代理、未知模型等未获确认的请求降级为 AdditionOnly，并在结果中保留
+/// <see cref="ToolSetUpdate.RequestedMode"/> 与明确的 <see cref="ToolSetUpdate.FallbackReason"/>，不伪造历史工具消息。</para>
 /// </remarks>
 public static class ToolSetProjector
 {
     /// <summary>历史内工具声明尚未被当前适配器支持时的降级原因</summary>
-    public const String InHistoryFallbackReason = "in-history-tool-update-not-supported";
+    public const String InHistoryFallbackReason = ToolHistoryFallbackReasons.NotSupported;
 
     /// <summary>计算本步的工具发送列表与变化分类</summary>
     /// <param name="previous">上一步实际发送的有序工具表；首步传 null 或空集合</param>
     /// <param name="current">本步从提供者重新扫描得到的当前完整有序工具表</param>
     /// <param name="requestedMode">模型声明要求的工具更新模式</param>
-    /// <returns>投影结果；Tools 始终是本步应发送的完整累计工具表</returns>
-    public static ToolSetUpdate Build(IReadOnlyList<ChatTool>? previous, IReadOnlyList<ChatTool>? current, ChatToolUpdateMode requestedMode)
+    /// <param name="historySupport">协议客户端对该模型的原生历史内工具追加能力探测结果；null 表示不支持</param>
+    /// <returns>投影结果；Tools 是本步逻辑累计的完整工具表，InHistory 追加时新增定义写入历史而顶层 tools 保持基线</returns>
+    public static ToolSetUpdate Build(IReadOnlyList<ChatTool>? previous, IReadOnlyList<ChatTool>? current, ChatToolUpdateMode requestedMode, ToolHistorySupport? historySupport = null)
     {
         var curr = current ?? [];
-        var (effective, fallback) = requestedMode == ChatToolUpdateMode.InHistory
-            ? (ChatToolUpdateMode.AdditionOnly, InHistoryFallbackReason)
-            : (requestedMode, null);
+        var nativeInHistory = requestedMode == ChatToolUpdateMode.InHistory && historySupport?.Supported == true;
+        var effective = requestedMode;
+        String? fallback = null;
+        if (requestedMode == ChatToolUpdateMode.InHistory && !nativeInHistory)
+        {
+            effective = ChatToolUpdateMode.AdditionOnly;
+            fallback = historySupport?.FallbackReason;
+            if (fallback.IsNullOrEmpty()) fallback = InHistoryFallbackReason;
+        }
 
         if (previous == null || previous.Count == 0)
         {
@@ -144,7 +153,7 @@ public static class ToolSetProjector
             };
         }
 
-        if (effective == ChatToolUpdateMode.AdditionOnly && !hasUnnamed
+        if ((effective == ChatToolUpdateMode.AdditionOnly || effective == ChatToolUpdateMode.InHistory) && !hasUnnamed
             && removed.Count == 0 && changed.Count == 0 && reordered.Count == 0 && added.Count > 0)
         {
             // 旧前缀保持原对象顺序与定义；新增工具统一追加在末尾，保证发送列表以旧列表为精确前缀
@@ -162,6 +171,24 @@ public static class ToolSetProjector
                 Changed = changed,
                 Reordered = reordered,
                 FallbackReason = fallback,
+            };
+        }
+
+        // 原生 InHistory 遇到删除、重排、同名定义变化或未命名工具时必须在本步回退顶层完整工具表并清理前史声明，
+        // 因此本步实际投递模式是 FullList，降级原因与“不支持能力”的原因分开记录。
+        if (nativeInHistory)
+        {
+            return new ToolSetUpdate
+            {
+                RequestedMode = requestedMode,
+                EffectiveMode = ChatToolUpdateMode.FullList,
+                Change = ToolSetChange.Reset,
+                Tools = curr.ToList(),
+                Added = added,
+                Removed = removed,
+                Changed = changed,
+                Reordered = reordered,
+                FallbackReason = ToolHistoryFallbackReasons.ResetFallsBackToFullList,
             };
         }
 

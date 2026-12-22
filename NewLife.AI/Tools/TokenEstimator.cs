@@ -15,7 +15,7 @@ public static class TokenEstimator
     /// <summary>内容截断时保留的最少字符数。低于此长度不再截断</summary>
     const Int32 MinContentChars = 200;
 
-    /// <summary>估算单条消息的 Token 数。含 Content/推理/工具调用/名称与多模态二进制内容</summary>
+    /// <summary>估算单条消息的 Token 数。含 Content/推理/工具调用/名称、历史内工具声明与多模态二进制内容</summary>
     /// <param name="message">对话消息</param>
     /// <returns>Token 估算值</returns>
     public static Int32 EstimateTokens(ChatMessage message)
@@ -40,6 +40,14 @@ public static class TokenEstimator
             total += 2;
         if (!message.Name.IsNullOrEmpty())
             total += EstimateTokens(message.Name);
+        // 历史内工具声明虽然不在顶层 tools 中，仍然会占用上下文窗口，按工具 schema 口径计入消息估算
+        if (message.ToolAdditions is { Count: > 0 } additions)
+        {
+            foreach (var tool in additions)
+            {
+                total += EstimateToolTokens(tool);
+            }
+        }
 
         // 多模态二进制内容（图片/音频/文档）：按固定 token 估算（每图/每音频约 1-3K token），
         // 真实模型按张/时长计费而非字节比例——按 base64 字节线性估算（原 字节/4）会使 500KB 图估出
@@ -84,11 +92,22 @@ public static class TokenEstimator
         var total = 0;
         foreach (var t in tools)
         {
-            total += 10; // 固定开销（type/name/description 等字段）
-            total += EstimateTokens(t.Function?.Name);
-            total += EstimateTokens(t.Function?.Description);
-            total += EstimateTokens(t.Function?.Parameters?.ToJson());
+            total += EstimateToolTokens(t);
         }
+        return total;
+    }
+
+    /// <summary>估算单个工具定义的 Token 数</summary>
+    /// <param name="tool">工具定义</param>
+    /// <returns>Token 估算值</returns>
+    private static Int32 EstimateToolTokens(ChatTool? tool)
+    {
+        if (tool == null) return 0;
+
+        var total = 10; // 固定开销（type/name/description 等字段）
+        total += EstimateTokens(tool.Function?.Name);
+        total += EstimateTokens(tool.Function?.Description);
+        total += EstimateTokens(tool.Function?.Parameters?.ToJson());
         return total;
     }
 
