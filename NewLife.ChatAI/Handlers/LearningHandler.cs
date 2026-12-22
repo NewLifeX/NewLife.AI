@@ -16,13 +16,8 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="analysisService">对话分析与记忆服务</param>
 /// <param name="chatSetting">配置</param>
 /// <param name="log">日志</param>
-[ChatHandlerOrder(110)]
-public class LearningHandler(ConversationAnalysisService analysisService, ChatSetting chatSetting, ILog log) : ChatHandlerBase, ITurnCompletedHandler
+public class LearningHandler(ConversationAnalysisService analysisService, ChatSetting chatSetting, ILog log) : ITurnContributor, ITurnCompletedHandler
 {
-    /// <inheritdoc/>
-    /// <remarks>入链只保留 Before 记忆注入；自学习分析已迁到 <see cref="ITurnCompletedHandler"/>。</remarks>
-    public override ChatHandlerCapabilities Capabilities => ChatHandlerCapabilities.Before;
-
     /// <summary>轮次完成副作用：触发自学习分析（火焰即忘）</summary>
     /// <param name="completed">本轮完成信息</param>
     /// <param name="cancellationToken">取消令牌</param>
@@ -35,17 +30,18 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
     }
 
     /// <inheritdoc/>
-    public override Task OnBefore(IChatContext context, CancellationToken cancellationToken)
+    public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
-        if (!chatSetting.EnableAutoLearning) return Task.CompletedTask;
+        if (!chatSetting.EnableAutoLearning) return ValueTask.CompletedTask;
+        if (draft.Context is not IChatContext context) return ValueTask.CompletedTask;
         // 网关密钥关闭记忆注入时不读记忆
-        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableMemoryItemKey)) return Task.CompletedTask;
+        if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableMemoryItemKey)) return ValueTask.CompletedTask;
 
         var userId = context.UserId;
         if (userId > 0)
-            InjectMemoryContext(context, userId);
+            InjectMemoryContext(context, draft, userId);
 
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
     /// <summary>轮次完成后触发自学习分析，并按配置与状态决定是否跳过</summary>
@@ -69,7 +65,7 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
     /// <summary>将用户记忆注入到上下文消息的系统提示词中</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="userId">用户编号</param>
-    private void InjectMemoryContext(IChatContext context, Int32 userId)
+    private void InjectMemoryContext(IChatContext context, TurnDraft draft, Int32 userId)
     {
         try
         {
@@ -77,7 +73,7 @@ public class LearningHandler(ConversationAnalysisService analysisService, ChatSe
             if (memoryContext.IsNullOrEmpty()) return;
 
             // 记忆随当前 query 预过滤，可能每轮变化，放尾部动态段
-            context.TailSegments.Add(memoryContext);
+            draft.TailSegments.Add(memoryContext);
         }
         catch (Exception ex)
         {
