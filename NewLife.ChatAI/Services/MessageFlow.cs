@@ -177,6 +177,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             Tracer = tracer,
             ConfigureToolClient = profile.ApplyTo,
             BudgetResolver = ResolveTokenBudget,
+            ApprovalProvider = ToolApprovalProvider,
+            ResultStorage = ToolResultStorage,
         };
     }
 

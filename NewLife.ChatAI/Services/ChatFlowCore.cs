@@ -87,6 +87,12 @@ public class ChatFlowCore(
     /// <summary>工具循环配置</summary>
     public IToolSetting? ToolSetting { get; set; } = toolSetting;
 
+    /// <summary>工具审批提供者。为空时工具循环不启用审批</summary>
+    public IToolApprovalProvider? ApprovalProvider { get; set; }
+
+    /// <summary>工具结果外部化存储。为空时超长结果回退为头尾截断</summary>
+    public IToolResultStorage? ResultStorage { get; set; }
+
     /// <summary>日志</summary>
     public ILog Log { get; set; } = log ?? Logger.Null;
 
@@ -1239,6 +1245,8 @@ public class ChatFlowCore(
             SelectedTools = context.SelectedTools,
             EnableTools = request.EnableTools,
             EnableUsageByte = request.EnableUsageByte,
+            ToolApprovalProvider = ApprovalProvider,
+            ToolResultStorage = ResultStorage,
             RequestPolicies = [.. RequestPolicies],
             RequestObservers = [.. RequestObservers],
         };

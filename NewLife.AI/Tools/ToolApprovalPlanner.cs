@@ -28,17 +28,19 @@ internal static class ToolApprovalPlanner
         {
             var name = tc.Function?.Name;
             if (name.IsNullOrEmpty()) continue;
-            var tier = approvalPolicy?.GetToolTier(name) ?? approvalProvider!.GetToolTier(name);
+            // call_tool 按真实目标工具与目标参数评估档位并生成审批单，审批单上记录目标而不是调度器入口
+            var (targetName, targetArgs) = ToolApprovalTargetResolver.Resolve(name!, tc.Function?.Arguments);
+            var tier = approvalPolicy?.GetToolTier(targetName) ?? approvalProvider!.GetToolTier(targetName);
             if (tier != ToolApprovalTier.Ask) continue;
 
             var request = approvalPolicy != null
-                ? await approvalPolicy.CreateDeferredApprovalAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false)
-                : await ((IDeferredToolApprovalProvider)approvalProvider!).CreateApprovalRequestAsync(name, tc.Function?.Arguments, cancellationToken).ConfigureAwait(false);
+                ? await approvalPolicy.CreateDeferredApprovalAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false)
+                : await ((IDeferredToolApprovalProvider)approvalProvider!).CreateApprovalRequestAsync(targetName, targetArgs, cancellationToken).ConfigureAwait(false);
             if (request == null) continue;
 
             request.ToolCallId = tc.Id;
-            if (request.ToolName.IsNullOrEmpty()) request.ToolName = name;
-            request.Arguments ??= tc.Function?.Arguments;
+            if (request.ToolName.IsNullOrEmpty()) request.ToolName = targetName;
+            request.Arguments ??= targetArgs;
             requests.Add(request);
         }
 

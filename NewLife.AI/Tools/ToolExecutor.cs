@@ -72,10 +72,12 @@ public sealed class ToolExecutor : IToolExecutor
             {
                 var approvalPolicy = request.ApprovalPolicy;
                 var approvalProvider = request.ApprovalProvider;
-                var tier = approvalPolicy?.GetToolTier(toolName) ?? approvalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
+                // call_tool 只是转发入口：按真实目标工具与目标参数评估三档，并按目标内容请求审批
+                var (approvalName, approvalArgs) = ToolApprovalTargetResolver.Resolve(toolName, argumentsJson);
+                var tier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
                 if (tier == ToolApprovalTier.Deny)
                 {
-                    var result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", toolName));
+                    var result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", approvalName));
                     await FireCallbackAsync(result).ConfigureAwait(false);
                     return Tag(result);
                 }
@@ -83,11 +85,11 @@ public sealed class ToolExecutor : IToolExecutor
                 if (tier == ToolApprovalTier.Ask && (approvalPolicy != null || approvalProvider != null))
                 {
                     var approval = approvalPolicy != null
-                        ? await approvalPolicy.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false)
-                        : await approvalProvider!.RequestApprovalAsync(toolName, argumentsJson, cancellationToken).ConfigureAwait(false);
+                        ? await approvalPolicy.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false)
+                        : await approvalProvider!.RequestApprovalAsync(approvalName, approvalArgs, cancellationToken).ConfigureAwait(false);
                     if (!approval.Approved)
                     {
-                        var result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", toolName));
+                        var result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", approvalName));
                         await FireCallbackAsync(result).ConfigureAwait(false);
                         return Tag(result);
                     }

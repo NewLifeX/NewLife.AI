@@ -791,38 +791,66 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         // 待审批调用必须挂在最后一条 assistant(tool_calls) 消息上
         var assistant = workMessages.LastOrDefault(m => m.Role.EqualIgnoreCase("assistant") && m.ToolCalls is { Count: > 0 });
-        if (assistant == null)
+        if (assistant?.ToolCalls == null)
         {
             state.PendingApprovals.Clear();
             return false;
         }
 
-        var remaining = new List<ToolApprovalRequest>();
+        // 同一轮里任一待审批调用尚未收到响应时整轮继续等待，避免先执行一部分造成工具结果顺序错乱
+        foreach (var pending in state.PendingApprovals)
+        {
+            var approval = ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
+            if (approval == null)
+            {
+                state.StopReason = ToolLoopStopReason.WaitingForApproval;
+                state.BudgetExhausted = true;
+                return true;
+            }
+        }
+
         var toolResults = new Dictionary<String, IToolResult>(StringComparer.OrdinalIgnoreCase);
         var roundSummaries = new List<ToolCallSummary>();
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
         var sessionDedupKeys = new HashSet<String>(StringComparer.Ordinal);
 
-        foreach (var pending in state.PendingApprovals.ToList())
+        // 按 assistant.tool_calls 原顺序补齐整轮结果：待审批调用按批复执行，同轮无需审批的调用也要执行并回填
+        foreach (var tc in assistant.ToolCalls)
         {
-            var approval = ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
-            if (approval == null)
-            {
-                remaining.Add(pending);
-                continue;
-            }
-
-            var tc = assistant.ToolCalls.FirstOrDefault(c => c.Id == pending.ToolCallId)
-                ?? assistant.ToolCalls.FirstOrDefault(c => c.Function?.Name == pending.ToolName);
-            if (tc?.Function == null) continue;
+            if (tc.Function == null) continue;
 
             var name = tc.Function.Name;
-            var args = tc.Function.Arguments ?? pending.Arguments;
+            var args = tc.Function.Arguments;
+            var pending = state.PendingApprovals.FirstOrDefault(p => p.ToolCallId == tc.Id);
+            // 旧检查点可能没有 ToolCallId：只在恰好匹配到一个调用时按名称回找，避免同轮多个同目标调用配错参数
+            if (pending == null && tc.Id.IsNullOrEmpty())
+            {
+                var matches = state.PendingApprovals.Where(p => p.ToolCallId.IsNullOrEmpty()
+                    && (p.ToolName == name || ToolApprovalTargetResolver.Resolve(name ?? "", args).ToolName == p.ToolName)).ToList();
+                if (matches.Count == 1) pending = matches[0];
+            }
+
+            var approval = pending == null ? null : ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
+            if (pending != null && approval == null)
+            {
+                state.PendingApprovals.Clear();
+                state.PendingApprovals.Add(pending);
+                state.StopReason = ToolLoopStopReason.WaitingForApproval;
+                state.BudgetExhausted = true;
+                return true;
+            }
+            // 审批单必须与实际调用一致：恢复时重新解析调度目标，避免批准的与执行的不是同一个工具
+            if (approval is { Approved: true } && pending != null)
+            {
+                var resolvedName = ToolApprovalTargetResolver.Resolve(name!, args).ToolName;
+                if (!pending.ToolName.IsNullOrEmpty() && !pending.ToolName.EqualIgnoreCase(name!) && !pending.ToolName.EqualIgnoreCase(resolvedName))
+                    approval = new ToolApprovalResponse { RequestId = approval.RequestId, Approved = false, Reason = "Approval target does not match the tool call" };
+            }
 
             IToolResult result;
-            if (!approval.Approved)
+            if (approval is { Approved: false })
             {
-                result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", name));
+                result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", pending!.ToolName.IsNullOrEmpty() ? name : pending.ToolName));
             }
             else if (!runGuard.TryReserveToolCall(ResolveBudget(), state))
             {
@@ -834,7 +862,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 // 恢复审批也走同一条回调，宿主在恢复路径依然能关联到本次工具调用
                 var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DirectToolNames = directToolNames };
                 await ToolLoopEventDispatcher.FireToolStartingAsync(name, args, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
-                result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: true).ConfigureAwait(false);
+                result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: approval?.Approved == true).ConfigureAwait(false);
             }
 
             await ToolLoopEventDispatcher.FireToolCompletedAsync(name, args, result, cancellationToken, request, OnToolCompleted, ToolObservers, WriteLog).ConfigureAwait(false);
@@ -842,12 +870,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         }
 
         state.PendingApprovals.Clear();
-        state.PendingApprovals.AddRange(remaining);
-        if (remaining.Count == 0) return false;
-
-        state.StopReason = ToolLoopStopReason.WaitingForApproval;
-        state.BudgetExhausted = true;
-        return true;
+        return false;
     }
 
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
