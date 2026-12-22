@@ -467,7 +467,7 @@ public class ChatFlowCore(
     {
         if (Contributors.Count == 0) return true;
 
-        var draft = new TurnDraft();
+        var draft = new TurnDraft { Context = context };
         draft.SystemSegments.AddRange(context.SystemSegments);
         draft.TailSegments.AddRange(context.TailSegments);
         foreach (var tool in context.SelectedTools) draft.SelectedTools.Add(tool);

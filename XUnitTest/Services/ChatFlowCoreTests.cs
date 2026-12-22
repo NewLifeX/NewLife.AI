@@ -450,6 +450,7 @@ public class ChatFlowCoreTests
         var client = new FakeChatClient();
         var contributor = new DelegateTurnContributor(draft =>
         {
+            Assert.NotNull(draft.Context);
             draft.SystemSegments.Add("CTX_FROM_CONTRIBUTOR");
             draft.TailSegments.Add("TAIL_FROM_CONTRIBUTOR");
             draft.SelectedTools.Add("my_tool");

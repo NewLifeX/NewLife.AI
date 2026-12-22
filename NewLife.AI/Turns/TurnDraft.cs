@@ -1,8 +1,13 @@
+using NewLife.AI.Handlers;
+
 namespace NewLife.AI.Turns;
 
 /// <summary>轮次草稿。贡献者可在这里追加系统片段、尾部片段或选择工具，检查通过后再写回本轮上下文。</summary>
 public sealed class TurnDraft
 {
+    /// <summary>本轮上下文。由核心在创建草稿时填入，贡献者只读使用；内容写回仍以草稿为准</summary>
+    public IChatContext? Context { get; init; }
+
     /// <summary>待注入的会话级稳定上下文片段</summary>
     public List<String> SystemSegments { get; } = [];
 
