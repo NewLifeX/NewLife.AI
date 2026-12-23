@@ -58,7 +58,7 @@ public class ToolDiscoveryProvider
                 if (desc.Length > 80) desc = desc[..80] + "...";
 
                 // 只输出参数名（必填保持原名，可选带 ?），不输出类型和完整 Schema。
-                // 参数名能帮助模型识别“这个工具要填什么”，完整定义仍由 @ 激活 / search_resources(detail=full) + call_tool 提供。
+                // 参数名能帮助模型识别“这个工具要填什么”，完整定义由 @ 直接激活，或由工具发现入口按需装载后直接调用。
                 var parameters = GetParameterNames(func.Parameters);
                 var paramText = parameters.Count > 0 ? $"（参数：{String.Join(", ", parameters)}）" : "";
                 sb.AppendLine($"- @{name}：{desc}{paramText}");

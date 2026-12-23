@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Az eszköz körvégi visszahívása sikertelen: {0}"
 "Tool approval-required callback failed: {0}": "Az eszköz jóváhagyáskérési visszahívása sikertelen: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Az eszközhívások {0} egymást követő körben sikertelenek voltak; az eszközciklus megszakítása"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "A(z) '{0}' eszköz ebben a lépésben nem érhető el. Először töltse be a definícióját, majd hívja meg közvetlenül."

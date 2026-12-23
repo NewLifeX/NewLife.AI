@@ -28,7 +28,7 @@ public sealed class ToolExecutionRequest
     /// <summary>当前请求可见工具的路由表（工具名 → 提供者）</summary>
     public IReadOnlyDictionary<String, IToolProvider> ToolMap { get; init; } = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>全部工具提供者，用于目录外工具的兜底路由</summary>
+    /// <summary>全部工具提供者，用于工具别名归一</summary>
     public IReadOnlyList<IToolProvider> Providers { get; init; } = [];
 
     /// <summary>父级埋点，用于挂载工具执行的子埋点</summary>
@@ -36,9 +36,6 @@ public sealed class ToolExecutionRequest
 
     /// <summary>是否已经通过审批（恢复待审批调用时使用）</summary>
     public Boolean Approved { get; init; }
-
-    /// <summary>提供者声称可用但实际未找到工具时是否重新抛出，供 call_tool 按顺序尝试下一个提供者</summary>
-    internal Boolean RethrowNotFound { get; init; }
 
     /// <summary>步骤审批策略；非空时优先于审批提供者</summary>
     public IStepToolApprovalPolicy? ApprovalPolicy { get; init; }

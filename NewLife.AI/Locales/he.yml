@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "קריאת החזרה לסיום התור של הכלי נכשלה: {0}"
 "Tool approval-required callback failed: {0}": "קריאת החזרה לבקשת אישור הכלי נכשלה: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "קריאות הכלים נכשלו {0} סבבים ברציפות; מבטל את לולאת הכלים"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "הכלי '{0}' אינו זמין בשלב זה. טען תחילה את ההגדרה שלו, ואז קרא לו ישירות."

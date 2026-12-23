@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "بازخوانی پایان دور ابزار ناموفق بود: {0}"
 "Tool approval-required callback failed: {0}": "بازخوانی درخواست تأیید ابزار ناموفق بود: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "فراخوانی ابزارها {0} دور متوالی ناموفق بود؛ حلقه ابزار لغو می‌شود"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "ابزار '{0}' در این مرحله در دسترس نیست. ابتدا تعریف آن را بارگذاری کنید و سپس آن را مستقیماً فراخوانی کنید."

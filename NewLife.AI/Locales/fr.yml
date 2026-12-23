@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Échec du rappel de fin de tour de l'outil : {0}"
 "Tool approval-required callback failed: {0}": "Échec du rappel de demande d'approbation de l'outil : {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Les appels d'outils ont échoué pendant {0} tours consécutifs ; abandon de la boucle d'outils"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "L’outil '{0}' n’est pas disponible à cette étape. Chargez d’abord sa définition, puis appelez-le directement."

@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Η επιστροφή τέλους γύρου του εργαλείου απέτυχε: {0}"
 "Tool approval-required callback failed: {0}": "Η επιστροφή αιτήματος έγκρισης του εργαλείου απέτυχε: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Οι κλήσεις εργαλείων απέτυχαν για {0} συνεχόμενους γύρους· ματαίωση του βρόχου εργαλείων"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Το εργαλείο '{0}' δεν είναι διαθέσιμο σε αυτό το βήμα. Φορτώστε πρώτα τον ορισμό του και, στη συνέχεια, καλέστε το απευθείας."

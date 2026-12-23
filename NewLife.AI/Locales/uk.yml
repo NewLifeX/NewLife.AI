@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Зворотний виклик завершення ходу інструмента завершився помилкою: {0}"
 "Tool approval-required callback failed: {0}": "Зворотний виклик запиту погодження інструмента завершився помилкою: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Виклики інструментів завершувалися помилкою {0} раундів поспіль; цикл інструментів переривається"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Інструмент '{0}' недоступний на цьому кроці. Спочатку завантажте його визначення, а потім викличте його напряму."

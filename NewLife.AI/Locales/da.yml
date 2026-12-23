@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Callback for værktøjets tur-afslutning mislykkedes: {0}"
 "Tool approval-required callback failed: {0}": "Callback for værktøjets godkendelsesanmodning mislykkedes: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Værktøjskald mislykkedes {0} runder i træk; afbryder værktøjsløkken"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Værktøjet '{0}' er ikke tilgængeligt i dette trin. Indlæs først dets definition, og kald det derefter direkte."

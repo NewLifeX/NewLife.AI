@@ -300,3 +300,4 @@
 "Tool turn-end callback failed: {0}": "工具輪次結束回呼失敗：{0}"
 "Tool approval-required callback failed: {0}": "工具審批請求回呼失敗：{0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "工具呼叫連續 {0} 輪失敗，正在中止工具迴圈"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "工具 '{0}' 在目前步驟中不可用。請先載入它的定義，再直接呼叫。"

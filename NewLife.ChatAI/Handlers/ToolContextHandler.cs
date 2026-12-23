@@ -30,7 +30,8 @@ namespace NewLife.ChatAI.Handlers;
 /// <param name="localEmbedder">本地文本向量化器；不为 null 时启用向量语义排名补位</param>
 /// <param name="toolRegistry">工具注册表；用于把历史记录中的旧工具名别名解析为新工具名</param>
 /// <param name="intentRouter">意图路由服务；不为 null 且开关开启时，在剩余仓位内使用 AI 直选工具</param>
-public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null, IIntentRouter? intentRouter = null) : ITurnContributor, ITurnSourceScope
+/// <param name="definitionProvider">按需装载工具定义的提供者；只有生成隐藏工具目录时才把它加入本轮工具表</param>
+public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillService? skillService, ChatSetting chatSetting, ILocalTextEmbedder? localEmbedder = null, ToolRegistry? toolRegistry = null, IIntentRouter? intentRouter = null, ToolDefinitionProvider? definitionProvider = null) : ITurnContributor, ITurnSourceScope
 {
     /// <inheritdoc/>
     /// <remarks>网关透传模式下工具由客户端管理，不进入服务端工具选择</remarks>
@@ -161,6 +162,8 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
 
         // 获取全量工具列表（null=不过滤）用于总数判断
         var allTools = providers.SelectMany(p => p.GetTools(null) ?? []).Where(t => !IsHidden(t.Function?.Name)).ToList();
+        // 宿主已有带上下文的资源检索工具时，由它负责把命中工具的定义加入下一步，避免重复暴露两个发现入口
+        var hasContextAwareSearch = allTools.Any(t => t.Function?.Name == "search_resources");
 
         // 旧工具名统一解析成正式名，避免历史 ToolNames / tool_call 里的别名把已改名的工具挡在 Schema 外
         if (toolRegistry != null && draft.SelectedTools.Count > 0)
@@ -180,6 +183,8 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                 if (t.Function?.Name is { } n)
                     draft.SelectedTools.Add(n);
             }
+            if (definitionProvider != null)
+                draft.SelectedTools.Remove(ToolDefinitionProvider.ToolName);
 
             return;
         }
@@ -276,6 +281,13 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         {
             draft.TailSegments.Add(catalog);
             context["ToolCatalogChars"] = catalog.Length;
+        }
+        if (definitionProvider != null)
+        {
+            if (!catalog.IsNullOrWhiteSpace() && !hasContextAwareSearch)
+                draft.SelectedTools.Add(ToolDefinitionProvider.ToolName);
+            else
+                draft.SelectedTools.Remove(ToolDefinitionProvider.ToolName);
         }
     }
 

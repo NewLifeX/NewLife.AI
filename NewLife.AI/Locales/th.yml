@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "คอลแบ็กสิ้นสุดรอบของเครื่องมือล้มเหลว: {0}"
 "Tool approval-required callback failed: {0}": "คอลแบ็กขออนุมัติเครื่องมือล้มเหลว: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "เรียกเครื่องมือล้มเหลวติดต่อกัน {0} รอบ กำลังยกเลิกลูปเครื่องมือ"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "เครื่องมือ '{0}' ไม่พร้อมใช้งานในขั้นตอนนี้ โปรดโหลดคำจำกัดความก่อน แล้วจึงเรียกใช้งานโดยตรง"

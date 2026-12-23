@@ -32,9 +32,8 @@ internal static class ToolApprovalPlanner
         {
             var name = tc.Function?.Name;
             if (name.IsNullOrEmpty()) continue;
-            // call_tool 按真实目标工具与目标参数评估档位并生成审批单，审批单上记录目标而不是调度器入口
-            var (targetName, targetArgs) = ToolApprovalTargetResolver.Resolve(name!, tc.Function?.Arguments);
-            targetName = ToolNameHelper.Resolve(targetName, providers);
+            var targetName = ToolNameHelper.Resolve(name!, providers);
+            var targetArgs = tc.Function?.Arguments;
             var tier = approvalPolicy?.GetToolTier(targetName) ?? approvalProvider!.GetToolTier(targetName);
             if (tier != ToolApprovalTier.Ask) continue;
 

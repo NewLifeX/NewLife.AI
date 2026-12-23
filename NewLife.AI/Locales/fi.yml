@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Työkalun vuoron lopun callback epäonnistui: {0}"
 "Tool approval-required callback failed: {0}": "Työkalun hyväksyntäpyynnön callback epäonnistui: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Työkalukutsut epäonnistuivat {0} kierrosta peräkkäin; keskeytetään työkalusilmukka"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Työkalu '{0}' ei ole käytettävissä tässä vaiheessa. Lataa ensin sen määritelmä ja kutsu sitä sitten suoraan."

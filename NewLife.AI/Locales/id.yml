@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Callback akhir giliran alat gagal: {0}"
 "Tool approval-required callback failed: {0}": "Callback permintaan persetujuan alat gagal: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Pemanggilan alat gagal {0} putaran berturut-turut; membatalkan loop alat"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Alat '{0}' tidak tersedia pada langkah ini. Muat definisinya terlebih dahulu, lalu panggil langsung."

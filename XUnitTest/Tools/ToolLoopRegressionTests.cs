@@ -16,7 +16,7 @@ using Xunit;
 
 namespace XUnitTest.Tools;
 
-/// <summary>工具循环核心回归：请求参数、轮次终止、流式累积、别名、call_tool 治理与观察者快照。</summary>
+/// <summary>工具循环核心回归：请求参数、轮次终止、流式累积、别名、直接调用治理与观察者快照。</summary>
 [DisplayName("工具循环核心回归测试")]
 public class ToolLoopRegressionTests
 {
@@ -350,11 +350,11 @@ public class ToolLoopRegressionTests
     }
 
     [Fact]
-    [DisplayName("call_tool 别名审批：自定义策略按真实目标 Deny 时不得执行")]
-    public async Task CallToolAlias_UsesCanonicalTargetForApprovalTier()
+    [DisplayName("直调别名审批：自定义策略按正式名称 Deny 时不得执行")]
+    public async Task DirectAlias_UsesCanonicalTargetForApprovalTier()
     {
         var inner = new ScriptedClient();
-        inner.Enqueue(ToolRound(null, ("c1", "call_tool", "{\"name\":\"wf_alias\",\"arguments\":{}}")));
+        inner.Enqueue(ToolRound(null, ("c1", "wf_alias", "{}")));
         inner.Enqueue(Final("done"));
         var writes = 0;
         var registry = new ToolRegistry();
@@ -364,16 +364,11 @@ public class ToolLoopRegressionTests
             return Task.FromResult("written");
         }, "写入");
         registry.AddToolAlias("wf_alias", "write_file");
-        using var services = new ServiceCollection()
-            .AddSingleton(registry)
-            .AddSingleton<IToolProvider>(registry)
-            .BuildServiceProvider();
-        registry.AddTools(new ToolDispatchToolService(services));
         var policy = new DenyWritePolicy();
         using var client = new ToolChatClient(inner, registry)
         {
             ApprovalPolicy = policy,
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "call_tool" },
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "write_file" },
         };
 
         var response = await client.GetResponseAsync(NewRequest());
@@ -386,54 +381,57 @@ public class ToolLoopRegressionTests
     }
 
     [Fact]
-    [DisplayName("call_tool 目标：Output schema 校验与 ToolException 多受众在转发后仍生效")]
-    public async Task CallTool_ForwardedTarget_PreservesValidationAndAudiences()
+    [DisplayName("直调目标：Output schema 校验与 ToolException 多受众仍生效")]
+    public async Task DirectTarget_PreservesValidationAndAudiences()
     {
         var provider = new TargetProvider();
-        var registry = new ToolRegistry();
-        using var services = new ServiceCollection()
-            .AddSingleton(registry)
-            .AddSingleton<IToolProvider>(provider)
-            .BuildServiceProvider();
-        registry.AddTools(new ToolDispatchToolService(services));
-        var service = new ToolDispatchToolService(services);
+        var executor = new ToolExecutor();
 
         var invalidContext = new ToolCallContext();
-        await service.CallTool("invalid_output", "{}", invalidContext);
-        Assert.True(invalidContext.ToolResult!.IsError);
-        Assert.Contains("INVALID_TOOL_OUTPUT", ToolResultProjection.ProjectLlm(invalidContext.ToolResult, "call_tool"));
+        var invalidResult = await executor.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolName = "invalid_output",
+            ArgumentsJson = "{}",
+            Context = invalidContext,
+            ToolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase) { ["invalid_output"] = provider },
+            Providers = [provider],
+        });
+        Assert.True(invalidResult.IsError);
+        Assert.Contains("INVALID_TOOL_OUTPUT", ToolResultProjection.ProjectLlm(invalidResult, "invalid_output"));
         Assert.Equal(1, provider.InvalidOutputCalls);
 
         var errorContext = new ToolCallContext();
-        await service.CallTool("throwing", "{}", errorContext);
-        Assert.True(errorContext.ToolResult!.IsError);
-        Assert.Equal("友好失败", ToolResultProjection.ProjectUser(errorContext.ToolResult));
-        Assert.DoesNotContain("技术恢复建议", ToolResultProjection.ProjectUser(errorContext.ToolResult)!);
-        Assert.Contains("技术恢复建议", ToolResultProjection.ProjectLlm(errorContext.ToolResult, "call_tool"));
+        var errorResult = await executor.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolName = "throwing",
+            ArgumentsJson = "{}",
+            Context = errorContext,
+            ToolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase) { ["throwing"] = provider },
+            Providers = [provider],
+        });
+        Assert.True(errorResult.IsError);
+        Assert.Equal("友好失败", ToolResultProjection.ProjectUser(errorResult));
+        Assert.DoesNotContain("技术恢复建议", ToolResultProjection.ProjectUser(errorResult)!);
+        Assert.Contains("技术恢复建议", ToolResultProjection.ProjectLlm(errorResult, "throwing"));
         Assert.Equal(1, provider.StructuredErrorCalls);
     }
 
     [Fact]
-    [DisplayName("call_tool 熔断：目标异常按目标计次，达阈值后只阻断该目标，其他目标仍可调用")]
-    public async Task CallTool_TargetFailure_TripsOnlyTargetCircuitBreaker()
+    [DisplayName("直调熔断：工具异常按目标计次，达阈值后只阻断该工具，其他工具仍可调用")]
+    public async Task DirectTargetFailure_TripsOnlyTargetCircuitBreaker()
     {
         var inner = new ScriptedClient();
-        inner.Enqueue(ToolRound(null, ("c1", "call_tool", "{\"name\":\"crashing\",\"arguments\":{}}")));
-        // 第二次外层 call_tool 参数不同，避免被“同参失败跨轮拦截”挡在前面，真正到达目标熔断器。
-        inner.Enqueue(ToolRound(null, ("c2", "call_tool", "{\"name\":\"crashing\",\"arguments\":{\"attempt\":2}}")));
-        inner.Enqueue(ToolRound(null, ("c3", "call_tool", "{\"name\":\"ok\",\"arguments\":{}}")));
+        inner.Enqueue(ToolRound(null, ("c1", "crashing", "{}")));
+        // 第二次参数不同，避免被“同参失败跨轮拦截”挡在前面，真正读到目标熔断器状态。
+        inner.Enqueue(ToolRound(null, ("c2", "crashing", "{\"attempt\":2}")));
+        inner.Enqueue(ToolRound(null, ("c3", "ok", "{}")));
         inner.Enqueue(Final("done"));
         var provider = new TargetProvider();
-        var registry = new ToolRegistry();
-        using var services = new ServiceCollection()
-            .AddSingleton(registry)
-            .AddSingleton<IToolProvider>(provider)
-            .BuildServiceProvider();
-        registry.AddTools(new ToolDispatchToolService(services));
-        using var client = new ToolChatClient(inner, registry)
+        using var client = new ToolChatClient(inner, provider)
         {
             FailureThreshold = 1,
             CooldownSeconds = 60,
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "crashing", "ok" },
         };
 
         var response = await client.GetResponseAsync(NewRequest());

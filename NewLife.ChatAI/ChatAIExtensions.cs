@@ -103,7 +103,6 @@ public static class ChatAIExtensions
         {
             registry.AddTools<HolidayToolService>();
             registry.AddTools<BuiltinToolService>();
-            registry.AddTools<ToolDispatchToolService>();
             registry.AddTools<NetworkToolService>();
             registry.AddTools<CurrentUserTool>();
             registry.AddTools<WidgetToolService>();
@@ -130,6 +129,8 @@ public static class ChatAIExtensions
             return registry;
         });
 
+        services.AddSingleton<ToolDefinitionProvider>();
+        services.AddSingleton<IToolProvider>(p => p.GetRequiredService<ToolDefinitionProvider>());
         services.AddSingleton<McpClientService>();
         services.AddSingleton<IToolProvider>(p => p.GetRequiredService<McpClientService>());
         services.AddSingleton<IToolProvider, DbToolProvider>();

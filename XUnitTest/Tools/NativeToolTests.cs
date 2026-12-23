@@ -1405,67 +1405,17 @@ public class NativeToolTests
     }
 
     [Fact]
-    [DisplayName("ToolCallContext.DirectToolNames 记录本轮直接暴露的工具名单")]
-    public async Task ToolChatClient_Context_CarriesDirectToolNames()
-    {
-        ISet<String>? captured = null;
-        var registry = new ToolRegistry();
-        registry.AddTool("direct_tool", (_, ctx, _) =>
-        {
-            captured = ctx?.DirectToolNames;
-            return Task.FromResult("ok");
-        });
-        registry.AddTool("filtered_tool", static (_, _, _) => Task.FromResult("no"));
-
-        var innerClient = new ToolCallThenReplyClient("direct_tool", "{}", "done");
-        var client = new ToolChatClient(innerClient, (IToolProvider)registry)
-        {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "direct_tool" }
-        };
-        await client.GetResponseAsync("test", cancellationToken: default);
-
-        Assert.NotNull(captured);
-        Assert.Contains("direct_tool", captured!);
-        Assert.DoesNotContain("filtered_tool", captured!);
-    }
-
-    [Fact]
-    [DisplayName("端到端：直接工具经 call_tool 转发被拒绝并回喂纠正错误")]
-    public async Task ToolChatClient_CallToolForDirectTool_ReturnsCorrectiveError()
-    {
-        var executed = false;
-        var registry = new ToolRegistry();
-        registry.AddTool("echo", (_, _, _) =>
-        {
-            executed = true;
-            return Task.FromResult("ok");
-        }, "回显");
-        using var provider = new ServiceCollection().AddSingleton(registry).BuildServiceProvider();
-        registry.AddTools(new ToolDispatchToolService(provider));
-
-        var innerClient = new MessageCapturingClient("call_tool", "{\"name\":\"echo\",\"arguments\":{}}", "done");
-        var client = new ToolChatClient(innerClient, (IToolProvider)registry)
-        {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "echo" }
-        };
-        await client.GetResponseAsync("test", cancellationToken: default);
-
-        var toolMsg = innerClient.SecondCallMessages?.FirstOrDefault(m => m.Role == "tool");
-        Assert.NotNull(toolMsg);
-        Assert.Contains("directly available", toolMsg!.Content as String ?? "");
-        Assert.False(executed);
-    }
-
-    [Fact]
-    [DisplayName("isCatalogCall 目录调用（工具不在 SelectedTools）：异常时返回 INVALID_ARGUMENTS + schema hint")]
-    public async Task ToolChatClient_CatalogCall_ThrowsReturnsInvalidArguments()
+    [DisplayName("未进入当前工具表的工具不能凭名称猜参执行，也不自动出现在下一步")]
+    public async Task ToolChatClient_UnloadedTool_IsRejectedWithoutExecution()
     {
         var registry = new ToolRegistry();
         // dummy_tool 会被放入 SelectedTools，让 mergedTools 非空以启动工具循环
         registry.AddTool("dummy_tool", (_, __, ___) => Task.FromResult("dummy"));
         // strict_tool 不在 SelectedTools → isCatalogCall = true，调用时抛异常
+        var invoked = false;
         registry.AddTool("strict_tool", (args, _, ___) =>
         {
+            invoked = true;
             if (args.IsNullOrEmpty() || !args.Contains("\"name\""))
                 throw new ArgumentException("缺少必填参数 name");
             return Task.FromResult("ok");
@@ -1484,7 +1434,8 @@ public class NativeToolTests
         var toolMsg = capturingInner.SecondCallMessages?.FirstOrDefault(m => m.Role == "tool");
         Assert.NotNull(toolMsg);
         var content = toolMsg!.Content as String ?? "";
-        Assert.Contains("INVALID_ARGUMENTS", content);
+        Assert.Contains("TOOL_NOT_AVAILABLE", content);
+        Assert.False(invoked);
     }
 
     /// <summary>流式返回工具调用后再返回最终文本的假客户端；第 1 轮在 tool_calls 之后补发 finish_reason=stop（模拟部分网关行为）</summary>

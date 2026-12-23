@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "টুলের পালা-শেষ কอลব্যাক ব্যর্থ: {0}"
 "Tool approval-required callback failed: {0}": "টুলের অনুমোদন-অনুরোধ কอลব্যাক ব্যর্থ: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "টুল কল টানা {0} রাউন্ড ব্যর্থ; টুল লুপ বাতিল করা হচ্ছে"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "টুল '{0}' এই ধাপে উপলব্ধ নয়। প্রথমে এর সংজ্ঞা লোড করুন, তারপর সরাসরি এটিকে কল করুন।"

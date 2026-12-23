@@ -21,19 +21,30 @@ public class ToolCallContext : IExtend
     /// <summary>当前工具调用的唯一编号（由 LLM 分配，构造时固定）。工具方法内读取此值可将调用 ID 透传给 HITL 等回调机制</summary>
     public String? ToolCallId { get; init; }
 
-    /// <summary>本轮请求直接暴露给模型的工具名集合（已进入 tools 段，含系统工具）</summary>
-    /// <remarks>集合内的工具必须直接调用；经 call_tool 等调度器转发会被拒绝，调度器只服务不在集合中的工具</remarks>
-    public ISet<String>? DirectToolNames { get; init; }
-
     /// <summary>工具方法返回的 IToolResult。由 InvokeMethodAsync 写入，CallToolAsync 读取</summary>
     /// <remarks>可视化工具（show_xxx）直接返回 ToolResult 时，框架通过此属性将受众分离结果透传给 ToolChatClient</remarks>
     public IToolResult? ToolResult { get; set; }
 
-    /// <summary>当前调用的执行器；call_tool 转发目标时复用同一实例的熔断状态</summary>
-    internal ToolExecutor? ForwardingExecutor { get; set; }
+    /// <summary>当前工具循环的请求级定义装载状态</summary>
+    internal ToolDefinitionRequests? DefinitionRequests { get; init; }
 
-    /// <summary>当前调用的执行请求；call_tool 转发目标时继承阈值、埋点与日志</summary>
-    internal ToolExecutionRequest? ForwardingRequest { get; set; }
+    /// <summary>当前工具循环是否支持把工具定义按需加入下一步请求</summary>
+    public Boolean CanRequestToolDefinitions => DefinitionRequests != null;
+
+    /// <summary>请求把已注册且尚未直接暴露的工具定义加入下一步模型请求。只改变可见性，不执行工具</summary>
+    /// <param name="name">工具名或别名；应在提供者当前暴露且入口未隐藏的范围内</param>
+    /// <returns>已登记到下一步（含此前已登记）返回 true；已直接可见、不可用或没有工具循环时返回 false</returns>
+    public Boolean RequestToolDefinition(String? name)
+    {
+        var requests = DefinitionRequests;
+        if (requests == null || name.IsNullOrWhiteSpace()) return false;
+
+        var canonical = requests.Resolve(name!.Trim());
+        if (requests.IsVisible(canonical)) return false;
+        if (!requests.IsAvailable(canonical)) return false;
+
+        return requests.Enqueue(canonical);
+    }
 
     /// <summary>扩展元数据。与 IExtend 接口共享同一字典，宿主可在开始回调写入，工具在执行时读取</summary>
     public IDictionary<String, Object?> Items { get; } = new Dictionary<String, Object?>();

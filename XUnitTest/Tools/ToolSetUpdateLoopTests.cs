@@ -10,63 +10,66 @@ using System.Threading.Tasks;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
+using NewLife.Serialization;
 using Xunit;
 
 namespace XUnitTest.Tools;
 
-/// <summary>工具循环逐步刷新测试：模型发现新工具后下一步追加或回退完整工具表，同名定义变化必须重建基线。</summary>
+/// <summary>工具循环逐步刷新测试：控制工具装载定义后下一步追加或回退完整工具表，同名定义变化必须重建基线。</summary>
 [DisplayName("工具循环逐步刷新工具表")]
 public class ToolSetUpdateLoopTests
 {
     [Fact]
-    [DisplayName("非流式：仅追加声明下，新发现工具放到末尾，旧工具前缀顺序不变")]
-    public async Task NonStream_SelectedToolsExpand_AdditionOnly_Appends()
+    [DisplayName("非流式：仅追加声明下，装载的新工具放到末尾，旧工具前缀顺序不变")]
+    public async Task NonStream_DefinedTool_AdditionOnly_Appends()
     {
         var inner = new ScriptedClient();
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolAdditionOnly = true });
 
         var response = await client.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(2, inner.Requests.Count);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["alpha", "beta"], Names(inner.Requests[1].Tools));
-        var update = Assert.IsType<ToolSetUpdate>(inner.Requests[1][ChatContextKeys.ToolSetUpdate]);
+        Assert.Equal(3, inner.Requests.Count);
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[1].Tools));
+        var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Append, update.Change);
         Assert.Equal(ChatToolUpdateMode.AdditionOnly, update.EffectiveMode);
         Assert.Equal(["beta"], provider.Calls);
     }
 
     [Fact]
-    [DisplayName("非流式：全量模式下新发现工具按提供者当前顺序重建")]
-    public async Task NonStream_SelectedToolsExpand_FullList_ResetsToProviderOrder()
+    [DisplayName("非流式：全量模式下装载的新工具按提供者当前顺序重建")]
+    public async Task NonStream_DefinedTool_FullList_ResetsToProviderOrder()
     {
         var inner = new ScriptedClient();
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
 
         var response = await client.GetResponseAsync(NewRequest());
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["beta", "alpha"], Names(inner.Requests[1].Tools));
-        var update = Assert.IsType<ToolSetUpdate>(inner.Requests[1][ChatContextKeys.ToolSetUpdate]);
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["beta", "alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
+        var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Reset, update.Change);
         Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
     }
@@ -95,24 +98,25 @@ public class ToolSetUpdateLoopTests
         Assert.Equal("done", response.Text);
         Assert.Equal("v1", inner.Requests[0].Tools![0].Function!.Description);
         Assert.Equal("v2", inner.Requests[1].Tools![0].Function!.Description);
-        var update = Assert.IsType<ToolSetUpdate>(inner.Requests[1][ChatContextKeys.ToolSetUpdate]);
+        var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Reset, update.Change);
         Assert.Equal(["alpha"], update.Changed);
     }
 
     [Fact]
-    [DisplayName("流式：模型发现新工具后下一步同样仅追加，旧工具在前")]
-    public async Task Stream_SelectedToolsExpand_AdditionOnly_Appends()
+    [DisplayName("流式：装载的新工具在下一步同样仅追加，旧工具在前")]
+    public async Task Stream_DefinedTool_AdditionOnly_Appends()
     {
         var inner = new ScriptedStreamClient();
+        inner.Enqueue(LoaderStreamRound("beta"));
         inner.Enqueue(StreamToolRound("beta"));
         inner.Enqueue(StreamFinal("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolAdditionOnly = true });
 
@@ -120,10 +124,10 @@ public class ToolSetUpdateLoopTests
         await foreach (var chunk in client.GetStreamingResponseAsync(request))
             chunks.Add(chunk);
 
-        Assert.Equal(2, inner.Requests.Count);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["alpha", "beta"], Names(inner.Requests[1].Tools));
-        var update = Assert.IsType<ToolSetUpdate>(inner.Requests[1][ChatContextKeys.ToolSetUpdate]);
+        Assert.Equal(3, inner.Requests.Count);
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[1].Tools));
+        var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Append, update.Change);
         Assert.Equal(["beta"], provider.Calls);
     }
@@ -133,15 +137,16 @@ public class ToolSetUpdateLoopTests
     public async Task NonStream_NativeInHistory_Append_KeepsTopLevelAndExecutesAddedTool()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
         request.Model = "claude-sonnet-5.5";
@@ -149,10 +154,10 @@ public class ToolSetUpdateLoopTests
         var response = await client.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(3, inner.Requests.Count);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["alpha"], Names(inner.Requests[1].Tools));
-        Assert.Equal(["alpha"], Names(inner.Requests[2].Tools));
+        Assert.Equal(4, inner.Requests.Count);
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[2].Tools));
         Assert.DoesNotContain(inner.MessageSnapshots[0], m => m.ToolAdditions is { Count: > 0 });
 
         var second = inner.MessageSnapshots[1];
@@ -166,7 +171,7 @@ public class ToolSetUpdateLoopTests
         Assert.Equal(ToolSetChange.Append, update.Change);
         Assert.Equal(ChatToolUpdateMode.InHistory, update.EffectiveMode);
         Assert.Null(update.FallbackReason);
-        Assert.Equal(["alpha", "beta"], Names(update.Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(update.Tools));
         // 追加后的下一步仍是 Unchanged：不重复追加声明，也不因提供者顺序与追加顺序不同而误判重排
         Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Null(inner.Updates[2]);
@@ -179,14 +184,15 @@ public class ToolSetUpdateLoopTests
     public async Task NonStream_InHistory_ModelNotSupported_FallsBackToAdditionOnly()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Unsupported(ToolHistoryFallbackReasons.ModelNotSupported) };
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
         request.Model = "claude-sonnet-4-6";
@@ -194,8 +200,8 @@ public class ToolSetUpdateLoopTests
         var response = await client.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["alpha", "beta"], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[1].Tools));
         Assert.DoesNotContain(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Append, update.Change);
@@ -209,14 +215,15 @@ public class ToolSetUpdateLoopTests
     public async Task NonStream_NativeSupport_WithoutDeclaration_StillFullList()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest();
         request.Model = "claude-sonnet-5.5";
@@ -224,8 +231,8 @@ public class ToolSetUpdateLoopTests
         var response = await client.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["beta", "alpha"], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["beta", "alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
         Assert.DoesNotContain(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
         Assert.Equal(ToolSetChange.Reset, update.Change);
@@ -237,15 +244,16 @@ public class ToolSetUpdateLoopTests
     public async Task Stream_NativeInHistory_Append_KeepsTopLevelAndExecutesAddedTool()
     {
         var inner = new ScriptedStreamClient { Support = ToolHistorySupport.Enabled };
+        inner.Enqueue(LoaderStreamRound("beta"));
         inner.Enqueue(StreamToolRound("beta"));
         inner.Enqueue(StreamToolRound("beta"));
         inner.Enqueue(StreamFinal("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("beta"));
         provider.Tools.Add(Tool("alpha"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
         request.Model = "claude-sonnet-5.5";
@@ -254,10 +262,10 @@ public class ToolSetUpdateLoopTests
         await foreach (var chunk in client.GetStreamingResponseAsync(request))
             chunks.Add(chunk);
 
-        Assert.Equal(3, inner.Requests.Count);
-        Assert.Equal(["alpha"], Names(inner.Requests[0].Tools));
-        Assert.Equal(["alpha"], Names(inner.Requests[1].Tools));
-        Assert.Equal(["alpha"], Names(inner.Requests[2].Tools));
+        Assert.Equal(4, inner.Requests.Count);
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[2].Tools));
         var declaration = Assert.Single(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         Assert.Equal("system", declaration.Role);
         Assert.Equal(["beta"], declaration.ToolAdditions!.Select(t => t.Function!.Name).ToArray());
@@ -276,7 +284,7 @@ public class ToolSetUpdateLoopTests
     public async Task NonStream_NativeInHistory_ResetClearsPreviousDeclarations()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
-        inner.Enqueue(ToolRound("beta"));
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("alpha"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
@@ -286,9 +294,9 @@ public class ToolSetUpdateLoopTests
         {
             if (name == "alpha") provider.Tools[0] = Tool("alpha", "v2");
         };
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
         request.Model = "claude-sonnet-5.5";
@@ -298,18 +306,18 @@ public class ToolSetUpdateLoopTests
         Assert.Equal("done", response.Text);
         Assert.Equal(3, inner.Requests.Count);
         // 第 2 次请求已原生追加 beta：顶层仍只有 alpha，beta 在历史声明里
-        Assert.Equal(["alpha"], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
         Assert.Contains(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         Assert.DoesNotContain(inner.MessageSnapshots[2], m => m.ToolAdditions is { Count: > 0 });
         // 第 3 次请求前 alpha 定义变化触发 Reset：顶层完整、历史内声明全部清理
-        Assert.Equal(["alpha", "beta"], Names(inner.Requests[2].Tools));
+        Assert.Equal(["alpha", "beta", ToolDefinitionProvider.ToolName], Names(inner.Requests[2].Tools));
         Assert.Equal("v2", inner.Requests[2].Tools![0].Function!.Description);
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[2]);
         Assert.Equal(ToolSetChange.Reset, update.Change);
         Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
         Assert.Equal(ToolHistoryFallbackReasons.ResetFallsBackToFullList, update.FallbackReason);
         Assert.Equal(["alpha"], update.Changed);
-        Assert.Equal(["beta", "alpha"], provider.Calls);
+        Assert.Equal(["alpha"], provider.Calls);
     }
 
     [Fact]
@@ -317,15 +325,16 @@ public class ToolSetUpdateLoopTests
     public async Task NonStream_FinalForcedAnswer_ClearsToolAdditions()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
+        inner.Enqueue(LoaderRound("beta"));
         inner.Enqueue(ToolRound("beta"));
-        inner.Enqueue(Final(""));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("alpha"));
         provider.Tools.Add(Tool("beta"));
-        using var client = new ToolChatClient(inner, provider)
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = SelectedWithLoader(),
+            ToolSetting = new ToolSetting { ToolMaxIterations = 2 },
         };
         var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
         request.Model = "claude-sonnet-5.5";
@@ -350,6 +359,19 @@ public class ToolSetUpdateLoopTests
 
     private static String[] Names(IEnumerable<ChatTool>? tools) => tools == null ? [] : tools.Select(t => t.Function!.Name).ToArray();
 
+    private static HashSet<String> SelectedWithLoader()
+        => new(StringComparer.OrdinalIgnoreCase) { "alpha", ToolDefinitionProvider.ToolName };
+
+    private static ChatResponse LoaderRound(params String[] names)
+        => ToolRound(ToolDefinitionProvider.ToolName, new { names }.ToJson());
+
+    private static ChatResponse LoaderStreamRound(params String[] names)
+    {
+        var response = new ChatResponse { Object = "chat.completion.chunk" };
+        response.AddToolCallDelta("c1", ToolDefinitionProvider.ToolName, new { names }.ToJson(), FinishReason.ToolCalls);
+        return response;
+    }
+
     private static ChatRequest NewRequest(ChatRequestCapabilities? capabilities = null)
         => new()
         {
@@ -358,7 +380,7 @@ public class ToolSetUpdateLoopTests
             Capabilities = capabilities,
         };
 
-    private static ChatResponse ToolRound(String toolName)
+    private static ChatResponse ToolRound(String toolName, String arguments = "{}")
     {
         var response = new ChatResponse { Object = "chat.completion" };
         var choice = response.Add(null, null, FinishReason.ToolCalls);
@@ -371,7 +393,7 @@ public class ToolSetUpdateLoopTests
                 {
                     Id = "c1",
                     Type = "function",
-                    Function = new FunctionCall { Name = toolName, Arguments = "{}" },
+                    Function = new FunctionCall { Name = toolName, Arguments = arguments },
                 }
             ],
         };

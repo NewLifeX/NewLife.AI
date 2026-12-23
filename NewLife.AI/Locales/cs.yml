@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Zpětné volání konce kola nástroje selhalo: {0}"
 "Tool approval-required callback failed: {0}": "Zpětné volání žádosti o schválení nástroje selhalo: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Volání nástrojů selhala {0} kol za sebou; přerušuje se smyčka nástrojů"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Nástroj '{0}' není v tomto kroku k dispozici. Nejprve načtěte jeho definici a poté jej zavolejte přímo."

@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "Callback di fine turno dello strumento non riuscito: {0}"
 "Tool approval-required callback failed: {0}": "Callback di richiesta approvazione dello strumento non riuscito: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "Le chiamate agli strumenti non sono riuscite per {0} turni consecutivi; interruzione del ciclo degli strumenti"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "Lo strumento '{0}' non è disponibile in questo passaggio. Carica prima la sua definizione, poi chiamalo direttamente."

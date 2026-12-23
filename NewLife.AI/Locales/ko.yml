@@ -299,3 +299,4 @@
 "Tool turn-end callback failed: {0}": "도구 턴 종료 콜백이 실패했습니다: {0}"
 "Tool approval-required callback failed: {0}": "도구 승인 요청 콜백이 실패했습니다: {0}"
 "Tool calls failed for {0} consecutive rounds; aborting the tool loop": "도구 호출이 {0}회 연속 실패하여 도구 루프를 중단합니다"
+"Tool '{0}' is not available in this step. Load its definition first and call it directly.": "도구 '{0}'은(는) 이 단계에서 사용할 수 없습니다. 먼저 정의를 불러온 뒤 직접 호출하세요."

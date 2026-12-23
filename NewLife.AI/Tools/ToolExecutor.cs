@@ -52,19 +52,15 @@ public sealed class ToolExecutor : IToolExecutor
             }
         }
 
-        // 先尝试从预构建路由表查找，找不到则动态 fallback（目录调用：AI 在 system 中看到工具名但未获得 schema）
-        var isCatalogCall = !request.ToolMap.TryGetValue(toolName, out var provider);
+        IToolProvider? provider = null;
         try
         {
-            if (isCatalogCall)
+            // 只执行本轮已经直接声明的工具。未装载的工具不能凭名字猜测参数执行，必须先加载定义再直接调用。
+            if (!request.ToolMap.TryGetValue(toolName, out provider))
             {
-                foreach (var p in request.Providers)
-                {
-                    var tools = p.GetTools(new HashSet<String>([toolName]));
-                    if (tools != null && tools.Count > 0) { provider = p; break; }
-                }
-                if (provider == null)
-                    throw new InvalidOperationException(L.T("Tool not found: '{0}', searched {1} in {2} providers", toolName, request.ToolMap.Count, request.Providers.Count));
+                var unavailable = ToolResultHelper.Error("TOOL_NOT_AVAILABLE", L.T("Tool '{0}' is not available in this step. Load its definition first and call it directly.", toolName));
+                await FireCallbackAsync(unavailable).ConfigureAwait(false);
+                return Tag(unavailable);
             }
 
             // 权限三档检查（代码强制原则：权限由代码控制，不依赖提示词约束）
@@ -72,9 +68,8 @@ public sealed class ToolExecutor : IToolExecutor
             {
                 var approvalPolicy = request.ApprovalPolicy;
                 var approvalProvider = request.ApprovalProvider;
-                // call_tool 只是转发入口：按真实目标工具与目标参数评估三档，并按目标内容请求审批
-                var (approvalName, approvalArgs) = ToolApprovalTargetResolver.Resolve(toolName, argumentsJson);
-                approvalName = ToolNameHelper.Resolve(approvalName, request.Providers);
+                var approvalName = toolName;
+                var approvalArgs = argumentsJson;
                 var tier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
                 if (tier == ToolApprovalTier.Deny)
                 {
@@ -124,25 +119,7 @@ public sealed class ToolExecutor : IToolExecutor
             try
             {
                 var ctx = request.Context;
-                var previousExecutor = ctx?.ForwardingExecutor;
-                var previousRequest = ctx?.ForwardingRequest;
-                if (ctx != null)
-                {
-                    ctx.ForwardingExecutor = this;
-                    ctx.ForwardingRequest = request;
-                }
-                try
-                {
-                    callResult = await provider!.CallToolAsync(toolName, argumentsJson, ctx, cancellationToken).ConfigureAwait(false);
-                }
-                finally
-                {
-                    if (ctx != null)
-                    {
-                        ctx.ForwardingExecutor = previousExecutor;
-                        ctx.ForwardingRequest = previousRequest;
-                    }
-                }
+                callResult = await provider!.CallToolAsync(toolName, argumentsJson, ctx, cancellationToken).ConfigureAwait(false);
                 breaker.RecordSuccess();
 
                 // 记录工具返回结果的总字符长度，替代原始大对象序列化，避免大结果在埋点中二次膨胀
@@ -153,12 +130,6 @@ public sealed class ToolExecutor : IToolExecutor
             }
             catch (ToolParameterException)
             {
-                breaker.ReleaseProbe();
-                throw;
-            }
-            catch (KeyNotFoundException) when (request.RethrowNotFound)
-            {
-                // 目录分发会按提供者顺序尝试；当前提供者实际没有该工具时交给上层继续查找
                 breaker.ReleaseProbe();
                 throw;
             }
@@ -231,16 +202,6 @@ public sealed class ToolExecutor : IToolExecutor
             // 记录完整异常（含堆栈），否则 EXECUTION_ERROR 仅回传 ex.Message，生产事故无法定位根因
             WriteLog(request.Log, "Tool {0} execution error: {1}", toolName, ex);
             if (ex is OperationCanceledException) throw;
-            if (ex is KeyNotFoundException && request.RethrowNotFound) throw;
-
-            // 目录调用（AI 未拿到 schema 就猜参数）：返回 INVALID_ARGUMENTS + schema hint，引导模型修正
-            if (isCatalogCall && provider != null)
-            {
-                var hint = ToolResultHelper.GetSchemaHint(toolName, provider);
-                var result = ToolResultHelper.Error("INVALID_ARGUMENTS", ex.Message, hint);
-                await FireCallbackAsync(result).ConfigureAwait(false);
-                return Tag(result);
-            }
             // 意外故障仍是错误结果，但前端只拿到可读提示，原始异常留在日志里排查
             var errorResult = ToolResultHelper.Error("EXECUTION_ERROR", ex.Message, null, L.T("The tool could not complete. Please try again later."));
             await FireCallbackAsync(errorResult).ConfigureAwait(false);

@@ -156,6 +156,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         var requestComposer = new ToolRequestComposer(Providers, () => SelectedTools, () => Tracer, WriteLog);
         var plan = requestComposer.CreatePlan(request);
+        var definitionRequests = SelectedTools == null ? null : new ToolDefinitionRequests(SelectedTools, name => ToolNameHelper.Resolve(name, Providers));
+        definitionRequests?.Update(plan.ProviderToolNames, plan.HiddenToolNames);
         if (plan.MergedTools.Count == 0)
         {
             request[ChatContextKeys.StepIndex] = 0;
@@ -163,9 +165,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         }
 
         var toolMap = plan.ToolMap;
-        // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
-        var directToolNames = plan.DirectToolNames;
-
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
@@ -214,7 +213,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             toolBaseline = [.. update.Tools];
             plan = currentPlan;
             toolMap = currentPlan.ToolMap;
-            directToolNames = currentPlan.DirectToolNames;
 
             if (update.EffectiveMode == ChatToolUpdateMode.InHistory && update.Change == ToolSetChange.Append)
             {
@@ -293,7 +291,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, definitionRequests, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
         {
             var waitingRun = BuildRunResult(state, null);
             return AttachRunResult(new ChatResponse(), waitingRun);
@@ -334,6 +332,11 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            if (definitionRequests != null && SelectedTools != null)
+            {
+                foreach (var name in definitionRequests.Drain())
+                    SelectedTools.Add(name);
+            }
             ApplyToolSetUpdate();
             workOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
             state.ModelCalls++;
@@ -353,25 +356,11 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 混合工具分流：含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）的轮次整轮透传——
             // 不执行、不追加 tool 结果，原样返回 tool_calls 由客户端执行后在下一次请求回传。
-            // 已注册但被 SelectedTools 过滤的目录工具仍走 ExecuteToolAsync 的目录回退执行
             if (plan.HasClientToolCalls(toolCalls))
             {
                 state.StopReason = ToolLoopStopReason.Passthrough;
                 WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
                 break;
-            }
-
-            // 模型调用了尚未直接暴露但已注册的工具时，后续步骤重新扫描并把它追加进工具表
-            if (SelectedTools != null)
-            {
-                foreach (var tc in toolCalls)
-                {
-                    var name = tc.Function?.Name;
-                    if (name.IsNullOrEmpty()) continue;
-                    var canonical = ToolNameHelper.Resolve(name!, Providers);
-                    if (!SelectedTools.Contains(canonical))
-                        SelectedTools.Add(canonical);
-                }
             }
 
             // 追加 assistant 消息（含工具调用，ToolCalls 浅拷贝隔离后续修改）
@@ -414,7 +403,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 else
                 {
                     // 先建上下文再回调，回调中写入的会话信息，工具执行时能直接读到
-                    var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                    var ctx = new ToolCallContext { Request = request, Response = response, ToolCallId = tc.Id, DefinitionRequests = definitionRequests };
                     await ToolLoopEventDispatcher.FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                     tasks[i] = ExecuteToolAsync(tc.Function.Name, tc.Function.Arguments, toolMap, ctx, span, cancellationToken);
                 }
@@ -540,6 +529,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         var requestComposer = new ToolRequestComposer(Providers, () => SelectedTools, () => Tracer, WriteLog);
         var plan = requestComposer.CreatePlan(request);
+        var definitionRequests = SelectedTools == null ? null : new ToolDefinitionRequests(SelectedTools, name => ToolNameHelper.Resolve(name, Providers));
+        definitionRequests?.Update(plan.ProviderToolNames, plan.HiddenToolNames);
         if (plan.MergedTools.Count == 0)
         {
             request[ChatContextKeys.StepIndex] = 0;
@@ -549,9 +540,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         }
 
         var toolMap = plan.ToolMap;
-        // 本轮直接暴露的工具名单：调度器据此拒绝“已在 tools 段却又经 call_tool 转发”的调用
-        var directToolNames = plan.DirectToolNames;
-
         using var span = Tracer?.NewSpan($"ai:tool:loop");
 
         // 合并工具定义到选项（不修改调用方的原始选项）
@@ -599,7 +587,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             toolBaseline = [.. update.Tools];
             plan = currentPlan;
             toolMap = currentPlan.ToolMap;
-            directToolNames = currentPlan.DirectToolNames;
 
             if (update.EffectiveMode == ChatToolUpdateMode.InHistory && update.Change == ToolSetChange.Append)
             {
@@ -675,7 +662,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var dedupCache = new Dictionary<String, IToolResult>(StringComparer.Ordinal);
 
         // 从检查点恢复：先把已审批的待审批调用执行掉，仍有未审批项则继续等待
-        if (await ResumePendingApprovalsAsync(workMessages, toolMap, directToolNames, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
+        if (await ResumePendingApprovalsAsync(workMessages, toolMap, definitionRequests, request, span, state, runGuard, resultPipeline, cancellationToken).ConfigureAwait(false))
         {
             yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
             yield break;
@@ -734,6 +721,11 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             // 发送前兜底修复 assistant(tool_calls) 与 tool(result) 配对（宿主压缩/裁剪可能拆散）
             RepairWorkMessages(workMessages);
+            if (definitionRequests != null && SelectedTools != null)
+            {
+                foreach (var name in definitionRequests.Drain())
+                    SelectedTools.Add(name);
+            }
             ApplyToolSetUpdate();
             workOptions.Items[ChatContextKeys.StepIndex] = iteration;
             state.ModelCalls++;
@@ -801,19 +793,6 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     yield return new ChatResponse { Usage = accumulatedUsage };
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
-            }
-
-            // 若 SelectedTools 已启用过滤且 AI 调用了不在列表中的工具，动态扩展以便后续请求可见
-            if (SelectedTools != null)
-            {
-                foreach (var tc in toolCalls)
-                {
-                    var name = tc.Function?.Name;
-                    if (name.IsNullOrEmpty()) continue;
-                    var canonical = ToolNameHelper.Resolve(name!, Providers);
-                    if (!SelectedTools.Contains(canonical))
-                        SelectedTools.Add(canonical);
-                }
             }
 
             // 追加 assistant 消息（含工具调用）
@@ -884,7 +863,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 // 真实执行：先发含完整 Arguments 的 start 事件再启动任务（ToolResultMaxChars 仅控制发给 AI 的内容长度，
                 // 前端 ToolCallBadge 展示、ask_user 解析问题组都需要完整参数，不截断）
                 // 上下文只建一次，先交给回调写会话信息；start 事件仍使用回调之后才产出的完整参数
-                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                var ctx = new ToolCallContext { Request = request, Response = roundResponse, ToolCallId = tc.Id, DefinitionRequests = definitionRequests };
                 await ToolLoopEventDispatcher.FireToolStartingAsync(tc.Function.Name, tc.Function.Arguments, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                 yield return new ChatResponse
                 {
@@ -1026,7 +1005,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     private async Task<Boolean> ResumePendingApprovalsAsync(
         List<ChatMessage> workMessages,
         Dictionary<String, IToolProvider> toolMap,
-        ISet<String>? directToolNames,
+        ToolDefinitionRequests? definitionRequests,
         IChatRequest request,
         ISpan? span,
         ToolStepRunState state,
@@ -1073,7 +1052,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
             var name = tc.Function.Name;
             var args = tc.Function.Arguments;
-            var resolvedName = ToolNameHelper.Resolve(ToolApprovalTargetResolver.Resolve(name ?? "", args).ToolName, Providers);
+            var resolvedName = ToolNameHelper.Resolve(name ?? "", Providers);
             var pending = state.PendingApprovals.FirstOrDefault(p => p.ToolCallId == tc.Id);
             // 旧检查点可能没有 ToolCallId：只在恰好匹配到一个调用时按名称回找，避免同轮多个同目标调用配错参数
             if (pending == null)
@@ -1133,7 +1112,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             else
             {
                 // 恢复审批也走同一条回调，宿主在恢复路径依然能关联到本次工具调用
-                var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DirectToolNames = directToolNames };
+                var ctx = new ToolCallContext { Request = request, ToolCallId = tc.Id, DefinitionRequests = definitionRequests };
                 await ToolLoopEventDispatcher.FireToolStartingAsync(name, args, ctx, cancellationToken, request, OnToolStarting, ToolObservers, WriteLog).ConfigureAwait(false);
                 result = await ExecuteToolAsync(name, args, toolMap, ctx, span, cancellationToken, approved: approval?.Approved == true).ConfigureAwait(false);
             }

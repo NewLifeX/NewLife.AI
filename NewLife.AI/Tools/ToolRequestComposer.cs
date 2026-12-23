@@ -24,7 +24,7 @@ internal sealed class ToolRequestComposer
     /// <summary>聚合工具定义与路由；工具为空时只返回目录信息，不构造请求选项</summary>
     public ToolRequestPlan CreatePlan(IChatRequest request)
     {
-        var (mergedTools, toolMap, providerToolNames) = GetMergedTools(request);
+        var (mergedTools, toolMap, providerToolNames, clientToolNames) = GetMergedTools(request);
         var hiddenToolNames = request[ChatContextKeys.HiddenToolNames] is IEnumerable<String> hidden
             ? new HashSet<String>(hidden, StringComparer.OrdinalIgnoreCase)
             : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +35,7 @@ internal sealed class ToolRequestComposer
                 ToolMap = toolMap,
                 ProviderToolNames = providerToolNames,
                 HiddenToolNames = hiddenToolNames,
+                ClientToolNames = clientToolNames,
             };
 
         return new ToolRequestPlan
@@ -43,7 +44,7 @@ internal sealed class ToolRequestComposer
             ToolMap = toolMap,
             ProviderToolNames = providerToolNames,
             HiddenToolNames = hiddenToolNames,
-            DirectToolNames = GetDirectToolNames(mergedTools),
+            ClientToolNames = clientToolNames,
             Options = MergeToolOptions(request, mergedTools),
             ToolsTokens = TokenEstimator.EstimateTokens(mergedTools),
         };
@@ -59,12 +60,13 @@ internal sealed class ToolRequestComposer
     }
 
     /// <summary>聚合所有提供者的工具定义，合并 options.Tools，同时建立工具名到 Provider 的路由字典与全部 Provider 工具名集合</summary>
-    private (List<ChatTool> tools, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames) GetMergedTools(IChatRequest? options)
+    private (List<ChatTool> tools, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames, HashSet<String> clientToolNames) GetMergedTools(IChatRequest? options)
     {
         var tools = new List<ChatTool>();
         var toolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
+        var clientToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        // 全部 Provider 注册的工具路由（不受 SelectedTools 过滤），用于目录工具识别与同名客户端工具路由
+        // 全部 Provider 注册的工具路由（不受 SelectedTools 过滤），用于识别服务端工具与同名客户端工具
         var providerNames = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in _providers)
         {
@@ -105,7 +107,10 @@ internal sealed class ToolRequestComposer
                 if (!name.IsNullOrEmpty() && !toolMap.ContainsKey(name) && providerNames.TryGetValue(name, out var owner))
                     toolMap[name] = owner;
                 else if (!name.IsNullOrEmpty() && !providerNames.ContainsKey(name))
+                {
                     _writeLog("Tool {0} in options.Tools has no provider route; it will be passed through to the client", [name]);
+                    clientToolNames.Add(name!);
+                }
                 tools.Add(t);
             }
         }
@@ -119,21 +124,7 @@ internal sealed class ToolRequestComposer
         }
 
         // 工具描述按当前界面语言本地化后再提交 LLM（英文源文 + 词表，缺译文回退源文）
-        return (ToolSchemaLocalizer.Localize(tools), toolMap, [.. providerNames.Keys]);
-    }
-
-    /// <summary>提取直接暴露给模型的工具名集合</summary>
-    private static ISet<String>? GetDirectToolNames(List<ChatTool> tools)
-    {
-        if (tools.Count == 0) return null;
-
-        var names = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tool in tools)
-        {
-            var name = tool.Function?.Name;
-            if (!name.IsNullOrEmpty()) names.Add(name!);
-        }
-        return names;
+        return (ToolSchemaLocalizer.Localize(tools), toolMap, [.. providerNames.Keys], clientToolNames);
     }
 
     /// <summary>克隆 ChatOptions 并注入合并后的工具列表（不修改调用方的原始选项）</summary>

@@ -14,11 +14,11 @@ internal sealed class ToolRequestPlan
     /// <summary>全部 Provider 注册的工具名（不受 SelectedTools 过滤）</summary>
     public HashSet<String> ProviderToolNames { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>本轮直接暴露给模型的工具名集合；无工具时为空</summary>
-    public ISet<String>? DirectToolNames { get; init; }
-
     /// <summary>入口声明隐藏的工具名集合。这些名字不算客户端工具，调用时走工具执行器返回不可用错误</summary>
     public ISet<String> HiddenToolNames { get; init; } = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>调用方通过 options.Tools 声明且没有服务端提供者的客户端工具名集合</summary>
+    public ISet<String> ClientToolNames { get; init; } = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>合并工具定义后的请求选项</summary>
     public ChatOptions Options { get; init; } = new();
@@ -31,7 +31,6 @@ internal sealed class ToolRequestPlan
     /// <returns>true=含客户端工具，需整轮透传</returns>
     public Boolean HasClientToolCalls(IList<ToolCall> toolCalls)
         => toolCalls.Any(tc => tc.Function?.Name != null
-            && !ToolMap.ContainsKey(tc.Function.Name)
-            && !ProviderToolNames.Contains(tc.Function.Name)
+            && ClientToolNames.Contains(tc.Function.Name)
             && !HiddenToolNames.Contains(tc.Function.Name));
 }
