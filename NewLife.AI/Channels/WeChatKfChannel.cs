@@ -69,7 +69,11 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
         {
             var url = $"{baseUrl}/cgi-bin/gettoken?corpid={Uri.EscapeDataString(appId)}&corpsecret={Uri.EscapeDataString(secret)}";
             using var response = await client.GetAsync(url, cancellationToken).ConfigureAwait(false);
+#if NET5_0_OR_GREATER
             var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+#else
+            var result = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+#endif
             if (!response.IsSuccessStatusCode)
             {
                 Log.Error("WeChat Kf token request failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);
@@ -189,7 +193,11 @@ public class WeChatKfChannel : IMessageChannel, ILogFeature
             var json = NewLife.Serialization.JsonHelper.ToJson(payload);
             using var requestContent = new StringContent(json, Encoding.UTF8, "application/json");
             using var response = await client.PostAsync(url, requestContent, cancellationToken).ConfigureAwait(false);
+#if NET5_0_OR_GREATER
             var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+#else
+            var result = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+#endif
             if (!response.IsSuccessStatusCode)
             {
                 Log.Error("WeChat Kf send failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);

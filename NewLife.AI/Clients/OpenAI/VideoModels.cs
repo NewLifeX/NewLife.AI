@@ -265,8 +265,10 @@ internal static class VideoResponseMetadata
         }
 
         var numeric = ToDouble(value);
-        if (numeric is > 1_000_000_000_000) return DateTimeOffset.FromUnixTimeMilliseconds((Int64)numeric.Value).LocalDateTime;
-        if (numeric is > 1_000_000_000) return DateTimeOffset.FromUnixTimeSeconds((Int64)numeric.Value).LocalDateTime;
+        // 兼容 net45/netstandard：不用 .NET Core 才提供的 DateTimeOffset.FromUnixTime* 静态方法
+        var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        if (numeric is > 1_000_000_000_000) return epoch.AddMilliseconds((Int64)numeric.Value).ToLocalTime();
+        if (numeric is > 1_000_000_000) return epoch.AddSeconds((Int64)numeric.Value).ToLocalTime();
 
         return null;
     }

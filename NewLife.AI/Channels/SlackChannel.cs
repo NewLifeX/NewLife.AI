@@ -59,7 +59,11 @@ public class SlackChannel : IMessageChannel, ILogFeature
             var json = NewLife.Serialization.JsonHelper.ToJson(payload);
             using var requestContent = new StringContent(json, Encoding.UTF8, "application/json");
             using var response = await client.PostAsync(target, requestContent, cancellationToken).ConfigureAwait(false);
+#if NET5_0_OR_GREATER
             var result = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+#else
+            var result = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+#endif
             if (!response.IsSuccessStatusCode)
             {
                 Log.Error("Slack send failed: HTTP {0} - {1}", (Int32)response.StatusCode, result);
