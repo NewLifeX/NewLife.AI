@@ -4,6 +4,8 @@ using NewLife.AI.Tools;
 using NewLife.ChatAI.Helpers;
 using NewLife.ChatAI.Models;
 using NewLife.Collections;
+using NewLife.Imaging;
+using NewLife.Imaging.Codecs;
 using NewLife.Log;
 using NewLife.Office.Word;
 using NewLife.Serialization;
@@ -120,13 +122,13 @@ public class BuildDocToolService(ILog log)
                             if (imgBytes != null)
                             {
                                 // 按图片原始比例适配：只给单边尺寸时按比例推算另一边，避免拉伸变形
-                                var (fitW, fitH) = FitImageSize(imgBytes);
+                                var (fitW, fitH, imageExt) = FitImageSize(imgBytes);
                                 Double w, h;
                                 if (elem.WidthCm.HasValue && elem.HeightCm.HasValue) { w = elem.WidthCm.Value; h = elem.HeightCm.Value; }
                                 else if (elem.WidthCm.HasValue) { w = elem.WidthCm.Value; h = Math.Round(w * fitH / fitW, 2); }
                                 else if (elem.HeightCm.HasValue) { h = elem.HeightCm.Value; w = Math.Round(h * fitW / fitH, 2); }
                                 else { w = fitW; h = fitH; }
-                                writer.InsertImage(imgBytes, "png", w, h);
+                                writer.InsertImage(imgBytes, imageExt, w, h);
                             }
                         }
                         break;
@@ -325,15 +327,25 @@ public class BuildDocToolService(ILog log)
     }
 
     /// <summary>按图片原始宽高比计算排版尺寸。宽 14cm 基准、高不超 17cm，解析失败回退 14×10</summary>
-    private static (Double WidthCm, Double HeightCm) FitImageSize(Byte[] bytes)
+    private static (Double WidthCm, Double HeightCm, String Extension) FitImageSize(Byte[] bytes)
     {
         const Double maxW = 14.0;
         const Double maxH = 17.0;
 
-        var (px, py) = TryGetImageSize(bytes);
-        if (px <= 0 || py <= 0) return (maxW, 10.0);
+        // 只接受 WordWriter 能按实际格式写入的图片；其它格式沿用原回退尺寸
+        if (!ImageCodecs.TryReadInfo(bytes, out var info) || info.Width <= 0 || info.Height <= 0)
+            return (maxW, 10.0, "png");
 
-        var ratio = (Double)py / px;
+        var extension = info.Format?.ToUpperInvariant() switch
+        {
+            "PNG" => "png",
+            "JPEG" => "jpg",
+            "GIF" => "gif",
+            _ => null,
+        };
+        if (extension == null) return (maxW, 10.0, "png");
+
+        var ratio = (Double)info.Height / info.Width;
         var w = maxW;
         var h = w * ratio;
         if (h > maxH)
@@ -341,50 +353,7 @@ public class BuildDocToolService(ILog log)
             h = maxH;
             w = h / ratio;
         }
-        return (Math.Round(w, 2), Math.Round(h, 2));
-    }
-
-    /// <summary>轻量解析 PNG/GIF/JPEG 原始像素尺寸（读取文件头，失败返回 0）</summary>
-    private static (Int32 Width, Int32 Height) TryGetImageSize(Byte[] bytes)
-    {
-        try
-        {
-            // PNG：8 字节签名 + 8 字节块头后为 IHDR 宽高（大端）
-            if (bytes.Length > 24 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
-            {
-                var w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
-                var h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
-                return (w, h);
-            }
-            // GIF：宽高在 6-11 字节（小端）
-            if (bytes.Length > 10 && bytes[0] == (Byte)'G' && bytes[1] == (Byte)'I' && bytes[2] == (Byte)'F')
-            {
-                var w = bytes[6] | (bytes[7] << 8);
-                var h = bytes[8] | (bytes[9] << 8);
-                return (w, h);
-            }
-            // JPEG：扫描 SOF 段中的高宽
-            if (bytes.Length > 4 && bytes[0] == 0xFF && bytes[1] == 0xD8)
-            {
-                var i = 2;
-                while (i + 9 < bytes.Length)
-                {
-                    if (bytes[i] != 0xFF) { i++; continue; }
-                    var marker = bytes[i + 1];
-                    if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
-                    var len = (bytes[i + 2] << 8) | bytes[i + 3];
-                    if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
-                    {
-                        var h = (bytes[i + 5] << 8) | bytes[i + 6];
-                        var w = (bytes[i + 7] << 8) | bytes[i + 8];
-                        return (w, h);
-                    }
-                    i += 2 + len;
-                }
-            }
-        }
-        catch { /* 解析失败按未知尺寸处理 */ }
-        return (0, 0);
+        return (Math.Round(w, 2), Math.Round(h, 2), extension);
     }
 
     private async Task<Byte[]?> TryLoadImageAsync(String src)
