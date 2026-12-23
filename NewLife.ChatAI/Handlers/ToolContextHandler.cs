@@ -276,7 +276,21 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         {
             foreach (var name in hiddenTools) catalogExclude.Add(name);
         }
-        var catalog = ToolDiscoveryProvider.BuildToolCatalog(providers, catalogExclude);
+        // 目录项只有名称和摘要，不能直接调用；必须把“先装载、下一步再调用”的规则写在目录首尾，
+        // 否则模型容易把目录里的 @工具名 当作已暴露的 tool_call 直接发起，触发 TOOL_NOT_AVAILABLE。
+        String? catalogHeader = null;
+        String? catalogFooter = null;
+        if (hasContextAwareSearch)
+        {
+            catalogHeader = Localization.Translate("Tool catalog only: the tools below are NOT loaded in this step and cannot be called directly. To load one, call search_resources with type=\"tool\" and detail=\"full\" first. Referencing @tool-name in a reply only activates it for a later turn:");
+            catalogFooter = Localization.Translate("To call any tool from this catalog, first load its definition: call search_resources with type=\"tool\" and detail=\"full\" (use the tool name as query). After it is loaded, call the tool directly in the next step. Do not call a catalog tool before its definition is loaded.");
+        }
+        else if (definitionProvider != null)
+        {
+            catalogHeader = Localization.Translate("Tool catalog only: the tools below are NOT loaded in this step and cannot be called directly. To load one, call load_tool_definitions with its name first. Referencing @tool-name in a reply only activates it for a later turn:");
+            catalogFooter = Localization.Translate("To call any tool from this catalog, first load its definition: call load_tool_definitions with the tool name. After it is loaded, call the tool directly in the next step. Do not call a catalog tool before its definition is loaded.");
+        }
+        var catalog = ToolDiscoveryProvider.BuildToolCatalog(providers, catalogExclude, catalogHeader, catalogFooter);
         if (!catalog.IsNullOrWhiteSpace())
         {
             draft.TailSegments.Add(catalog);

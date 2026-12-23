@@ -125,7 +125,44 @@ public class ToolDefinitionLoaderTests
         Assert.Equal(["load_tool_definitions"], Names(inner.ToolSnapshots[0]));
         Assert.Equal(["load_tool_definitions"], Names(inner.ToolSnapshots[1]));
         var result = Assert.Single(inner.MessageSnapshots[1].Where(m => m.Role == "tool" && m.ToolCallId == "b1"));
-        Assert.Contains("TOOL_NOT_AVAILABLE", result.Content as String ?? "");
+        var content = result.Content as String ?? "";
+        Assert.Contains("TOOL_NOT_AVAILABLE", content);
+        // 错误必须携带可执行的装载方式，模型才能自行纠正，而不是直接放弃
+        Assert.Contains("suggested_fix", content);
+        Assert.Contains("load_tool_definitions", content);
+    }
+
+    [Fact]
+    [DisplayName("未装载工具且本轮只有 search_resources 时，错误给出 search_resources 装载指引")]
+    public async Task UnloadedTool_ErrorSuggestsContextAwareSearch()
+    {
+        var provider = new RecordingProvider();
+        provider.Tools.Add(Tool("build_doc", "build-doc-ok", "title"));
+        var search = new RecordingProvider();
+        search.Tools.Add(Tool("search_resources", "search-ok"));
+        var executor = new ToolExecutor();
+
+        var result = await executor.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolName = "build_doc",
+            ArgumentsJson = "{}",
+            Providers = [search, provider],
+            ToolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["search_resources"] = search,
+            },
+        });
+
+        Assert.True(result.IsError);
+        Assert.Empty(provider.Calls);
+        Assert.Empty(search.Calls);
+        var content = ToolResultProjection.ProjectLlm(result, "build_doc");
+        Assert.Contains("TOOL_NOT_AVAILABLE", content);
+        Assert.Contains("suggested_fix", content);
+        Assert.Contains("search_resources", content);
+        Assert.Contains("type=\\\"tool\\\"", content);
+        Assert.Contains("detail=\\\"full\\\"", content);
+        Assert.DoesNotContain("load_tool_definitions", content);
     }
 
     [Fact]

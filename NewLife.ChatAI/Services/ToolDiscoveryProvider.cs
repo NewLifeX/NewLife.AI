@@ -34,9 +34,20 @@ public class ToolDiscoveryProvider
     /// <param name="excludeTools">要排除的工具名称（已选中工具）；为 null 时列出全部</param>
     /// <returns>工具目录文本，可注入系统提示词；没有可列工具时返回空字符串</returns>
     public static String BuildToolCatalog(IEnumerable<IToolProvider> allProviders, ISet<String>? excludeTools = null)
+        => BuildToolCatalog(allProviders, excludeTools, null, null);
+
+    /// <summary>构建工具目录提示词。列出所有（或排除已选中）工具的名称和描述摘要，可指定装载说明</summary>
+    /// <param name="allProviders">所有工具提供者</param>
+    /// <param name="excludeTools">要排除的工具名称（已选中工具）；为 null 时列出全部</param>
+    /// <param name="header">首段说明；为空时使用默认的 @ 引用激活说明</param>
+    /// <param name="footer">目录末尾的装载说明；为空时不追加</param>
+    /// <returns>工具目录文本，可注入系统提示词；没有可列工具时返回空字符串</returns>
+    public static String BuildToolCatalog(IEnumerable<IToolProvider> allProviders, ISet<String>? excludeTools, String? header, String? footer)
     {
         var sb = Pool.StringBuilder.Get();
-        sb.AppendLine(Localization.Translate("You can use the following tools. Reference a tool by @tool-name in your reply to activate it when needed:"));
+        sb.AppendLine(header.IsNullOrEmpty()
+            ? Localization.Translate("You can use the following tools. Reference a tool by @tool-name in your reply to activate it when needed:")
+            : header);
         //sb.AppendLine();
 
         var hasAny = false;
@@ -71,6 +82,8 @@ public class ToolDiscoveryProvider
             sb.Return();
             return String.Empty;
         }
+
+        if (!footer.IsNullOrEmpty()) sb.AppendLine(footer);
 
         return sb.Return(true);
     }

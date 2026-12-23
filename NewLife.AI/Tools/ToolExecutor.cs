@@ -58,7 +58,8 @@ public sealed class ToolExecutor : IToolExecutor
             // 只执行本轮已经直接声明的工具。未装载的工具不能凭名字猜测参数执行，必须先加载定义再直接调用。
             if (!request.ToolMap.TryGetValue(toolName, out provider))
             {
-                var unavailable = ToolResultHelper.Error("TOOL_NOT_AVAILABLE", L.T("Tool '{0}' is not available in this step. Load its definition first and call it directly.", toolName));
+                var suggestedFix = BuildUnavailableSuggestion(toolName, request.ToolMap);
+                var unavailable = ToolResultHelper.Error("TOOL_NOT_AVAILABLE", L.T("Tool '{0}' is not available in this step. Load its definition first and call it directly.", toolName), suggestedFix);
                 await FireCallbackAsync(unavailable).ConfigureAwait(false);
                 return Tag(unavailable);
             }
@@ -216,6 +217,21 @@ public sealed class ToolExecutor : IToolExecutor
         // 日志全文落盘；埋点标签截断防超大文本（异常堆栈等）撑爆标签存储
         DefaultSpan.Current?.AppendTag(msg.Length <= 1000 ? msg : msg[..1000]);
         log?.Info(msg);
+    }
+
+    /// <summary>为本轮未装载的工具生成可执行的装载建议，让模型下一步能自行纠正</summary>
+    /// <param name="toolName">模型请求的工具名</param>
+    /// <param name="toolMap">本轮可见工具的路由表</param>
+    /// <returns>只回传给模型的修复建议；没有可用装载入口时返回 null</returns>
+    private static String? BuildUnavailableSuggestion(String toolName, IReadOnlyDictionary<String, IToolProvider> toolMap)
+    {
+        if (toolMap.ContainsKey(ToolDefinitionProvider.ToolName))
+            return $"Call {ToolDefinitionProvider.ToolName} with names=[\"{toolName}\"] first. It loads the definition into the next step without executing {toolName}; then call {toolName} directly with arguments matching that definition.";
+
+        if (toolMap.ContainsKey("search_resources"))
+            return $"Call search_resources with query=\"{toolName}\", type=\"tool\", detail=\"full\" first. It loads the definition into the next step without executing {toolName}; then call {toolName} directly with arguments matching that definition.";
+
+        return null;
     }
 }
 
