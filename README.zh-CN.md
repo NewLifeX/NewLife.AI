@@ -23,7 +23,7 @@
 
 ## 项目介绍
 
-**NewLife.AI** 是面向 .NET 生态的**开源 AI 基础库**，通过统一的 `IChatClient` 接口封装 **47 个内置大模型服务商**（含手工注册的 LiteLLM 共 48 个默认描述符），内置函数调用、MCP 协议、流式输出、多模态、多智能体等能力，可作为 NuGet 包嵌入任意 .NET 项目（`net45 → net11.0`，原生 AOT 就绪）。
+**NewLife.AI** 是面向 .NET 生态的**开源 AI 基础库**，通过统一的 `IChatClient` 接口封装 **47 个内置大模型服务商**，内置函数调用、MCP 协议、流式输出、多模态、多智能体等能力，可作为 NuGet 包嵌入任意 .NET 项目（`net45 → net11.0`，原生 AOT 就绪）。
 
 在 NewLife 生态中，NewLife.AI 是 StarChat 领域智能体与 Harness 的开源底层，只保留支撑其可靠、可控、可进化的通用能力。
 
@@ -64,7 +64,7 @@
 
 ## 支持的 AI 服务商
 
-47 个内置服务商，**10 个专用客户端 + 37 个 OpenAI 兼容适配**；`AiClientRegistry.Default` 另手工注册 LiteLLM，共 48 个默认描述符。
+47 个内置服务商，**10 个专用客户端 + 37 个 OpenAI 兼容适配**。
 
 ### 专用客户端实现（10 个）
 
@@ -85,7 +85,7 @@
 
 豆包（火山引擎）、智谱清言（GLM）、文心一言、月之暗面（Kimi）、MiniMax、阶跃星辰（StepFun）、百川、讯飞星火、零一万物、Moonshot、Mistral、Perplexity、Cohere、Together AI、Fireworks、OpenRouter、SiliconCloud、DeepInfra、Groq、Cerebras、Hyperbolic、Nebius、Novita、Lepton、302.AI、xAI（Grok）……以及其他 OpenAI 兼容平台。
 
-除手工注册的 LiteLLM 外，所有内置服务商通过 `[AiClient]` 特性声明，`AiClientRegistry` 启动时自动扫描注册，新增服务商零配置。
+所有内置服务商通过 `[AiClient]` 特性声明，`AiClientRegistry` 启动时自动扫描注册，新增服务商零配置。
 
 ---
 

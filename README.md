@@ -22,7 +22,7 @@
 
 ## Introduction
 
-**NewLife.AI** is an open-source AI foundation library for the .NET ecosystem, providing a unified `IChatClient` interface that wraps **47 built-in LLM providers** (48 default descriptors including the factory-registered LiteLLM). It features built-in function calling, MCP protocol, streaming output, multimodal support, multi-agent capabilities, and can be embedded as a NuGet package in any .NET project (`net45 → net11.0`, NativeAOT ready).
+**NewLife.AI** is an open-source AI foundation library for the .NET ecosystem, providing a unified `IChatClient` interface that wraps **47 built-in LLM providers**. It features built-in function calling, MCP protocol, streaming output, multimodal support, multi-agent capabilities, and can be embedded as a NuGet package in any .NET project (`net45 → net11.0`, NativeAOT ready).
 
 Within the NewLife ecosystem, NewLife.AI is the open-source foundation under StarChat's evolvable domain agents and their Harness; it keeps only general capabilities that make that foundation reliable, controllable, and evolvable.
 
@@ -57,7 +57,7 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 ## Supported AI Providers
 
-47 built-in providers: **10 dedicated client implementations + 37 OpenAI-compatible adapters**. `AiClientRegistry.Default` also registers LiteLLM via a factory, for 48 descriptors in total.
+47 built-in providers: **10 dedicated client implementations + 37 OpenAI-compatible adapters**.
 
 ### Dedicated Client Implementations (10)
 
@@ -78,7 +78,7 @@ The library ships **31 runtime languages** (English source with automatic fallba
 
 Doubao (Volcano Engine), Zhipu Qingyan (GLM), Wenxin Yiyan, Moonshot (Kimi), MiniMax, StepFun, Baichuan, iFlytek Spark, 01.AI, Mistral, Perplexity, Cohere, Together AI, Fireworks, OpenRouter, SiliconCloud, DeepInfra, Groq, Cerebras, Hyperbolic, Nebius, Novita, Lepton, 302.AI, xAI (Grok)… and other OpenAI-compatible platforms.
 
-All built-in providers except the factory-registered LiteLLM are declared via the `[AiClient]` attribute; `AiClientRegistry` auto-scans and registers at startup — zero configuration for new providers.
+All built-in providers are declared via the `[AiClient]` attribute; `AiClientRegistry` auto-scans and registers at startup — zero configuration for new providers.
 
 ---
 
