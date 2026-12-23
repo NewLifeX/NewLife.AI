@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -10,7 +12,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using NewLife.AI.Clients;
+using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Clients.OpenAI;
+using NewLife.AI.Handlers;
 using NewLife.AI.Models;
 using NewLife.ChatAI.Controllers;
 using NewLife.ChatAI.Entity;
@@ -253,6 +257,137 @@ public class GatewayReliabilityTests
     }
 
     [Theory]
+    [DisplayName("上游错误码映射到网关 HTTP 状态")]
+    [InlineData("UPSTREAM_UNAUTHORIZED", 502)]
+    [InlineData("UPSTREAM_FORBIDDEN", 502)]
+    [InlineData("UPSTREAM_RATE_LIMITED", 429)]
+    [InlineData("UPSTREAM_SERVER_ERROR", 502)]
+    [InlineData("UPSTREAM_UNAVAILABLE", 503)]
+    [InlineData("UPSTREAM_TIMEOUT", 504)]
+    public void GatewayFlowException_MapsUpstreamStatusCode(String code, Int32 expected)
+    {
+        Assert.Equal(expected, GatewayFlowException.ResolveStatusCode(code));
+    }
+
+    [Theory]
+    [DisplayName("非流式网关保留 ApiException 上游状态语义")]
+    [InlineData(401, "UPSTREAM_UNAUTHORIZED", 502)]
+    [InlineData(403, "UPSTREAM_FORBIDDEN", 502)]
+    [InlineData(408, "UPSTREAM_TIMEOUT", 504)]
+    [InlineData(429, "UPSTREAM_RATE_LIMITED", 429)]
+    [InlineData(500, "UPSTREAM_SERVER_ERROR", 502)]
+    [InlineData(502, "UPSTREAM_SERVER_ERROR", 502)]
+    [InlineData(503, "UPSTREAM_UNAVAILABLE", 503)]
+    [InlineData(504, "UPSTREAM_TIMEOUT", 504)]
+    [InlineData(529, "UPSTREAM_UNAVAILABLE", 503)]
+    public async Task CompletionGateway_ApiException_PreservesUpstreamStatus(Int32 upstreamStatus, String expectedCode, Int32 expectedHttpStatus)
+    {
+        var flow = new SequenceFlow(new ChatSetting(), new ThrowingApiChatClient(upstreamStatus, "upstream says no"));
+
+        var ex = await Assert.ThrowsAsync<GatewayFlowException>(() =>
+            flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, new ChatRequest { Model = "unit-test-model" }, CancellationToken.None));
+
+        Assert.Equal(expectedCode, ex.Code);
+        Assert.Equal(expectedHttpStatus, ex.StatusCode);
+        Assert.Equal("upstream says no", ex.Message);
+        Assert.NotEqual("CHAT_ERROR", ex.Code);
+    }
+
+    [Fact]
+    [DisplayName("网关流式保留 ApiException 上游错误码并可生成可辨识错误帧")]
+    public async Task StreamGateway_ApiException_EmitsUpstreamErrorFrame()
+    {
+        var flow = new SequenceFlow(new ChatSetting(), new ThrowingApiChatClient(429, "upstream limited"));
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in flow.StreamGatewayAsync(Messages(), NewModel(), 0, 0, new ChatRequest { Model = "unit-test-model" }, CancellationToken.None))
+            events.Add(ev);
+
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("UPSTREAM_RATE_LIMITED", error.Code);
+        Assert.Equal("upstream limited", error.Message);
+
+        var frame = GatewayService.FormatStreamError(GatewayProtocol.OpenAI, error.Code, error.Message);
+        Assert.NotNull(frame);
+        using var doc = JsonDocument.Parse(frame!.TrimStart().Replace("data: ", "").Trim());
+        Assert.Equal("UPSTREAM_RATE_LIMITED", doc.RootElement.GetProperty("code").GetString());
+        var err = doc.RootElement.GetProperty("error");
+        Assert.Equal("UPSTREAM_RATE_LIMITED", err.GetProperty("code").GetString());
+        Assert.Equal("rate_limit_error", err.GetProperty("type").GetString());
+
+        var geminiFrame = GatewayService.FormatStreamError(GatewayProtocol.Gemini, error.Code, error.Message);
+        Assert.NotNull(geminiFrame);
+        using var geminiDoc = JsonDocument.Parse(geminiFrame!.TrimStart().Replace("data: ", "").Trim());
+        var geminiError = geminiDoc.RootElement.GetProperty("error");
+        Assert.Equal(429, geminiError.GetProperty("code").GetInt32());
+        Assert.Equal("RESOURCE_EXHAUSTED", geminiError.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [DisplayName("流内上游错误帧状态码映射兼容旧STREAM_ERROR")]
+    [InlineData("STREAM_ERROR", 500)]
+    [InlineData("UPSTREAM_UNAUTHORIZED", 502)]
+    [InlineData("UPSTREAM_FORBIDDEN", 502)]
+    [InlineData("UPSTREAM_RATE_LIMITED", 429)]
+    [InlineData("UPSTREAM_SERVER_ERROR", 502)]
+    [InlineData("UPSTREAM_UNAVAILABLE", 503)]
+    [InlineData("UPSTREAM_TIMEOUT", 504)]
+    public void GatewayFlowException_ResolveStreamStatusCode(String code, Int32 expected)
+    {
+        Assert.Equal(expected, GatewayFlowException.ResolveStreamStatusCode(code));
+    }
+
+    [Fact]
+    [DisplayName("可辨识的超时与带状态码 HttpRequestException 映射到上游错误码")]
+    public void GatewayFlowException_TryMapUpstreamException_TimeoutAndStructuredHttpErrors()
+    {
+        Assert.Equal(GatewayFlowException.UpstreamTimeout, GatewayFlowException.TryMapUpstreamException(new TimeoutException("timed out")));
+        Assert.Equal(GatewayFlowException.UpstreamTimeout, GatewayFlowException.TryMapUpstreamException(new OperationCanceledException("internal timeout")));
+        Assert.Equal(GatewayFlowException.UpstreamRateLimited, GatewayFlowException.TryMapUpstreamException(new HttpRequestException("limited", null, HttpStatusCode.TooManyRequests)));
+        Assert.Null(GatewayFlowException.TryMapUpstreamException(new InvalidOperationException("generic")));
+        Assert.Null(GatewayFlowException.TryMapUpstreamException(new NewLife.Remoting.ApiException(400, "bad request")));
+    }
+
+    [Fact]
+    [DisplayName("Anthropic 流式错误帧保留可辨识上游错误码")]
+    public void AnthropicStreamEncoder_ErrorFrame_CarriesUpstreamCode()
+    {
+        var encoder = new AnthropicStreamEncoder("msg_test", "unit-test-model");
+        var frames = encoder.OnEvent(ChatStreamEvent.ErrorEvent("UPSTREAM_RATE_LIMITED", "upstream limited"));
+        var frame = Assert.Single(frames);
+        var dataLine = frame.Split('\n').First(line => line.StartsWith("data:", StringComparison.Ordinal)).Trim();
+        using var doc = JsonDocument.Parse(dataLine["data:".Length..].Trim());
+        var root = doc.RootElement;
+        Assert.Equal("error", root.GetProperty("type").GetString());
+        Assert.Equal("UPSTREAM_RATE_LIMITED", root.GetProperty("code").GetString());
+        Assert.Equal("UPSTREAM_RATE_LIMITED", root.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("upstream limited", root.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    [DisplayName("Web/普通聊天保留 CHAT_ERROR 与 STREAM_ERROR，不把上游 429 变成新的协议错误")]
+    public async Task WebFlow_ApiException_KeepsGenericErrorCodes()
+    {
+        var core = new ChatFlowCore(new ThrowingApiChatClient(429, "upstream limited"));
+        var request = new ChatFlowRequest
+        {
+            Source = ChatFlowSource.Web,
+            Model = NewModel(),
+            Messages = Messages(),
+            Options = new ChatOptions(),
+        };
+
+        var result = await core.ChatAsync(request, CancellationToken.None);
+        Assert.True(result.HasError);
+        Assert.Equal("CHAT_ERROR", result.ErrorCode);
+
+        var events = new List<ChatStreamEvent>();
+        await foreach (var ev in core.StreamAsync(request, CancellationToken.None))
+            events.Add(ev);
+        var error = Assert.Single(events, e => e.Type == "error");
+        Assert.Equal("STREAM_ERROR", error.Code);
+    }
+
+    [Theory]
     [DisplayName("GW-1m JSON 输出：只把对象或数组视为合法 JSON 输出")]
     [InlineData("{}", true)]
     [InlineData("[]", true)]
@@ -360,6 +495,21 @@ public class GatewayReliabilityTests
         public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             await Task.CompletedTask;
+            yield break;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThrowingApiChatClient(Int32 statusCode, String message) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromException<IChatResponse>(new NewLife.Remoting.ApiException(statusCode, message));
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            if (statusCode > 0) throw new NewLife.Remoting.ApiException(statusCode, message);
             yield break;
         }
 

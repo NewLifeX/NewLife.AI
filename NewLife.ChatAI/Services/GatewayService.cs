@@ -497,11 +497,12 @@ public class GatewayService(UsageService usageService, ModelService modelService
     {
         var errorCode = code.IsNullOrEmpty() ? "STREAM_ERROR" : code;
         var errorMessage = message.IsNullOrEmpty() ? "Stream error" : message;
+        var statusCode = GatewayFlowException.ResolveStreamStatusCode(errorCode);
 
         return protocol switch
         {
             GatewayProtocol.OpenAI or GatewayProtocol.Gemini =>
-                $"data: {FormatError(protocol, 500, errorCode, errorMessage, requestId)}\n\n",
+                $"data: {FormatError(protocol, statusCode, errorCode, errorMessage, requestId)}\n\n",
             GatewayProtocol.Ollama or GatewayProtocol.OllamaGenerate =>
                 JsonSerializer.Serialize(new Dictionary<String, Object?> { ["error"] = errorMessage }, SnakeCaseOptions) + "\n",
             _ => null,

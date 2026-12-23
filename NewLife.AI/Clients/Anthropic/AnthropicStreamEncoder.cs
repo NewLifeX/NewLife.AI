@@ -162,9 +162,11 @@ public class AnthropicStreamEncoder
                 events.Add(Event("error", new Dictionary<String, Object?>
                 {
                     ["type"] = "error",
+                    ["code"] = ev.Code,
                     ["error"] = new Dictionary<String, Object?>
                     {
                         ["type"] = "api_error",
+                        ["code"] = ev.Code,
                         ["message"] = ev.Message,
                     },
                 }));

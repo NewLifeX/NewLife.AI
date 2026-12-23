@@ -1,8 +1,10 @@
 using System.Runtime.CompilerServices;
+using System.Net.Http;
 using NewLife.AI.Clients;
 using NewLife.AI.Interfaces;
 using NewLife.AI.Models;
 using NewLife.Log;
+using NewLife.Remoting;
 using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Services;
@@ -340,6 +342,26 @@ public class MessageFlowForGateway : MessageFlow
 /// <summary>网关非流式流程失败。携带协议层可直接输出的错误码与 HTTP 状态码</summary>
 public sealed class GatewayFlowException : Exception
 {
+    #region 上游错误码
+    /// <summary>上游 401：提供商标识无效。这是网关上游凭据问题，不能当成调用方 AppKey 鉴权失败</summary>
+    public const String UpstreamUnauthorized = "UPSTREAM_UNAUTHORIZED";
+
+    /// <summary>上游 403：提供商拒绝访问</summary>
+    public const String UpstreamForbidden = "UPSTREAM_FORBIDDEN";
+
+    /// <summary>上游 429：提供商限流</summary>
+    public const String UpstreamRateLimited = "UPSTREAM_RATE_LIMITED";
+
+    /// <summary>上游 5xx：提供商服务端异常</summary>
+    public const String UpstreamServerError = "UPSTREAM_SERVER_ERROR";
+
+    /// <summary>上游 503/529：提供商服务暂时不可用</summary>
+    public const String UpstreamUnavailable = "UPSTREAM_UNAVAILABLE";
+
+    /// <summary>上游 408/504 或非调用方取消的请求超时</summary>
+    public const String UpstreamTimeout = "UPSTREAM_TIMEOUT";
+    #endregion
+
     #region 属性
     /// <summary>错误码</summary>
     public String Code { get; }
@@ -381,6 +403,10 @@ public sealed class GatewayFlowException : Exception
         return code!.ToUpperInvariant() switch
         {
             "QUOTA_EXCEEDED" => 429,
+            UpstreamRateLimited => 429,
+            UpstreamUnauthorized or UpstreamForbidden or UpstreamServerError => 502,
+            UpstreamUnavailable => 503,
+            UpstreamTimeout => 504,
             "MODEL_INVALID" or "CONTEXT_TOO_LONG" or "CONTENT_BLOCKED" or "JAILBREAK_DETECTED" => 400,
             "MODEL_UNAVAILABLE" => 503,
             "GATE_REJECTED" => 403,
@@ -388,5 +414,45 @@ public sealed class GatewayFlowException : Exception
             _ => 502,
         };
     }
+
+    /// <summary>把上游 HTTP 状态码映射为网关可辨识的上游错误码；未列入的状态返回 null，交由默认错误处理</summary>
+    /// <param name="statusCode">上游 HTTP 状态码</param>
+    /// <returns>上游错误码或 null</returns>
+    public static String? MapUpstreamStatus(Int32 statusCode) => statusCode switch
+    {
+        401 => UpstreamUnauthorized,
+        403 => UpstreamForbidden,
+        408 or 504 => UpstreamTimeout,
+        429 => UpstreamRateLimited,
+        503 or 529 => UpstreamUnavailable,
+        >= 500 and <= 599 => UpstreamServerError,
+        _ => null,
+    };
+
+    /// <summary>从上游异常中提取可辨识的状态码并映射为网关错误码。仅对结构化异常尝试，不做脆弱的消息文本猜测</summary>
+    /// <param name="ex">上游异常</param>
+    /// <returns>上游错误码；非上游/非目标状态返回 null</returns>
+    public static String? TryMapUpstreamException(Exception? ex)
+    {
+        if (ex == null) return null;
+
+        if (ex is ApiException api) return MapUpstreamStatus(api.Code);
+        if (ex is HttpRequestException http && http.StatusCode is { } status) return MapUpstreamStatus((Int32)status);
+        if (ex is TimeoutException or OperationCanceledException) return UpstreamTimeout;
+
+        return null;
+    }
+
+    /// <summary>流内错误帧的状态码。保留旧有 STREAM_ERROR→500 兼容，仅为可辨识的上游错误映射对应状态</summary>
+    /// <param name="code">流内错误码</param>
+    /// <returns>用于错误帧的 HTTP 语义状态码</returns>
+    public static Int32 ResolveStreamStatusCode(String? code) => code?.ToUpperInvariant() switch
+    {
+        UpstreamRateLimited => 429,
+        UpstreamUnauthorized or UpstreamForbidden or UpstreamServerError => 502,
+        UpstreamUnavailable => 503,
+        UpstreamTimeout => 504,
+        _ => 500,
+    };
     #endregion
 }

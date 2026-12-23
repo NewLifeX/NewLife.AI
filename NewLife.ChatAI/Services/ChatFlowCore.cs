@@ -143,14 +143,16 @@ public class ChatFlowCore(
         catch (Exception ex)
         {
             context.HasError = true;
+            // 网关保留结构化上游异常的状态语义；Web/渠道仍用通用 CHAT_ERROR，由各自界面做可读错误解释。
+            var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
             if (ex is OperationCanceledException)
             {
-                context.CancelCode ??= "CANCELED";
+                context.CancelCode ??= upstreamCode ?? "CANCELED";
                 context.CancelMessage ??= ex.Message;
             }
             else
             {
-                context.CancelCode ??= "CHAT_ERROR";
+                context.CancelCode ??= upstreamCode ?? "CHAT_ERROR";
                 context.CancelMessage ??= ex.Message;
                 Log.Error("Chat generation failed: {0}", ex.Message);
             }
@@ -789,14 +791,16 @@ public class ChatFlowCore(
                     // 调用方未取消却收到取消异常，通常是 HttpClient 超时等内部失败，不能静默当作流结束
                     context.HasError = true;
                     Log.Error("Streaming generation cancelled by an internal timeout or downstream failure: {0}", ex.Message);
-                    errorEvent = ChatStreamEvent.ErrorEvent("STREAM_ERROR", ex.Message, ex);
+                    var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
+                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex);
                     moved = false;
                 }
                 catch (Exception ex)
                 {
                     context.HasError = true;
                     Log.Error("Streaming generation failed: {0}", ex.Message);
-                    errorEvent = ChatStreamEvent.ErrorEvent("STREAM_ERROR", ex.Message, ex);
+                    var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
+                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex);
                     moved = false;
                 }
 
