@@ -134,6 +134,46 @@ public class SuggestedCacheHandlerTests
         await handler.HandleAsync(new TurnCompleted());
     }
 
+    [Fact]
+    [DisplayName("缓存作用域—模型和思考模式相同才匹配")]
+    public void MatchesCacheScope_RequiresSameModelAndThinkingMode()
+    {
+        var source = new DbChatMessage { ModelName = "model-a", ThinkingMode = ThinkingMode.Think };
+
+        Assert.True(SuggestedCacheHandler.MatchesCacheScope(new MessageFlowContext
+        {
+            ThinkingMode = ThinkingMode.Think,
+            ModelConfig = new ModelConfig { Code = "model-a" },
+        }, source));
+        Assert.False(SuggestedCacheHandler.MatchesCacheScope(new MessageFlowContext
+        {
+            ThinkingMode = ThinkingMode.Think,
+            ModelConfig = new ModelConfig { Code = "model-b" },
+        }, source));
+        Assert.False(SuggestedCacheHandler.MatchesCacheScope(new MessageFlowContext
+        {
+            ThinkingMode = ThinkingMode.Auto,
+            ModelConfig = new ModelConfig { Code = "model-a" },
+        }, source));
+    }
+
+    [Fact]
+    [DisplayName("缓存作用域—带附件或开启联网的请求不参与缓存")]
+    public void HasUncacheableInput_DetectsAttachmentsOrWebSearch()
+    {
+        Assert.True(SuggestedCacheHandler.HasUncacheableInput(new MessageFlowContext
+        {
+            UserMessage = new DbChatMessage { Content = "问题", Attachments = "[1]" },
+        }));
+
+        var web = new MessageFlowContext { UserMessage = new DbChatMessage { Content = "问题" } };
+        web.Options.EnableWebSearch = true;
+        Assert.True(SuggestedCacheHandler.HasUncacheableInput(web));
+
+        var normal = new MessageFlowContext { UserMessage = new DbChatMessage { Content = "问题" } };
+        Assert.False(SuggestedCacheHandler.HasUncacheableInput(normal));
+    }
+
     private sealed class TestChatSetting : IChatSetting
     {
         private Boolean _enableSuggestedQuestionCache = true;

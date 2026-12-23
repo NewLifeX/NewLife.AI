@@ -7,7 +7,7 @@ namespace NewLife.ChatAI.Handlers;
 
 /// <summary>推荐问题缓存处理器。同时实现 <see cref="IAnswerSource"/>（直接回答）与 <see cref="ITurnCompletedHandler"/>（事后回写）</summary>
 /// <remarks>
-/// <para>直接回答 (<see cref="TryAnswerAsync"/>)：精确匹配当天缓存。命中则返回已保存的正文、思考与工具调用记录，跳过上下文贡献者与模型调用。</para>
+/// <para>直接回答 (<see cref="TryAnswerAsync"/>)：精确匹配当天缓存，并要求模型编码与思考模式一致；带附件或开启联网搜索的请求不参与缓存。命中则返回已保存的正文、思考与工具调用记录，跳过上下文贡献者与模型调用。</para>
 /// <para>事后 (<see cref="HandleAsync"/>)：仅在推荐列表中的问题回写本次回复，供下次命中回放缓存；推荐问题由人工维护。</para>
 /// <para>总开关 <see cref="IChatSetting.EnableSuggestedQuestionCache"/> 关闭时整个处理器直接透传：不读缓存、不回放、不回写。</para>
 /// </remarks>
@@ -43,6 +43,9 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
         // 重新生成和编辑重发必须真正回到模型；命中缓存会把上一次失败回复原样不断回放，用户永远无法恢复
         if (!CanReuseCachedReply(context.Kind)) return new((AnswerSourceResult?)null);
 
+        var chatContext = context.Context;
+        if (HasUncacheableInput(chatContext)) return new((AnswerSourceResult?)null);
+
         var content = context.Input;
         if (content.IsNullOrEmpty()) return new((AnswerSourceResult?)null);
 
@@ -51,6 +54,8 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
 
         var sourceMsg = DbChatMessage.FindById(cached.MessageId);
         if (sourceMsg == null) return new((AnswerSourceResult?)null);
+        // 不同模型、不同思考模式的回答不能互相回放；缺少当前模型信息的旧调用方仍沿用原有按问题命中行为。
+        if (!MatchesCacheScope(chatContext, sourceMsg)) return new((AnswerSourceResult?)null);
 
         var result = new AnswerSourceResult
         {
@@ -81,6 +86,32 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
     /// <param name="kind">消息流入口类型</param>
     /// <returns>允许命中缓存时返回 true</returns>
     internal static Boolean CanReuseCachedReply(FlowKind kind) => kind == FlowKind.Stream;
+
+    /// <summary>是否带附件或开启联网搜索。此类请求依赖当轮输入，不读取也不回写通用推荐缓存。</summary>
+    /// <param name="context">当前对话上下文</param>
+    /// <returns>不可使用缓存时返回 true</returns>
+    internal static Boolean HasUncacheableInput(IChatContext? context)
+    {
+        if (context == null) return false;
+        if (context.Options?.EnableWebSearch == true) return true;
+
+        var attachments = context.UserMessage?.Attachments;
+        return !attachments.IsNullOrEmpty();
+    }
+
+    /// <summary>判断源消息是否与当前请求的模型、思考模式一致。</summary>
+    /// <param name="context">当前对话上下文</param>
+    /// <param name="source">缓存绑定的源助手消息</param>
+    /// <returns>匹配时返回 true</returns>
+    internal static Boolean MatchesCacheScope(IChatContext? context, DbChatMessage source)
+    {
+        if (context == null) return true;
+        if (HasUncacheableInput(context)) return false;
+        if (context.ThinkingMode != source.ThinkingMode) return false;
+
+        var modelCode = context.ModelConfig?.Code;
+        return modelCode.IsNullOrEmpty() || String.Equals(modelCode, source.ModelName, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>解析缓存中的工具调用记录，忽略历史遗留的非法 JSON</summary>
     /// <param name="json">工具调用 JSON</param>
@@ -160,6 +191,8 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
         if (context.HasError || context.ContentBuilder.Length == 0) return Task.CompletedTask;
         // 等待人工审批只是本轮暂停，不是最终答案；恢复完成后会再次进入完成处理器，届时才允许回写缓存。
         if (String.Equals(context["ToolStopReason"] as String, "WaitingForApproval", StringComparison.Ordinal)) return Task.CompletedTask;
+        // 带附件或联网搜索的回答依赖当轮输入，不能成为其他请求的通用缓存。
+        if (HasUncacheableInput(context)) return Task.CompletedTask;
         if (context[HitKey] is SuggestedQuestion) return Task.CompletedTask; // 命中场景不回写
 
         var question = context.UserMessage?.Content;
