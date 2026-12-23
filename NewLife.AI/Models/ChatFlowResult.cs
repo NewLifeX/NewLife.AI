@@ -33,4 +33,7 @@ public class ChatFlowResult
 
     /// <summary>错误消息</summary>
     public String? ErrorMessage { get; set; }
+
+    /// <summary>上游 Retry-After 等待秒数（若上游错误响应提供）；无则 null</summary>
+    public Int32? RetryAfterSeconds { get; set; }
 }

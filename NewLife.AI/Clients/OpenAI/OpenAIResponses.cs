@@ -1113,6 +1113,7 @@ public class OpenAIResponsesStreamEncoder
                     type = "error",
                     code = ev.Code,
                     message = ev.Message,
+                    retry_after = ev.RetryAfterSeconds,
                     sequence_number = _sequence++,
                 }));
                 break;

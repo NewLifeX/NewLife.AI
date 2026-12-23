@@ -294,10 +294,24 @@ public class GatewayReliabilityTests
     }
 
     [Fact]
+    [DisplayName("非流式网关保留 AiApiException.RetryAfter 到 GatewayFlowException")]
+    public async Task CompletionGateway_AiApiException_CarriesRetryAfter()
+    {
+        var flow = new SequenceFlow(new ChatSetting(), new ThrowingApiChatClient(429, "upstream limited", 7));
+
+        var ex = await Assert.ThrowsAsync<GatewayFlowException>(() =>
+            flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, new ChatRequest { Model = "unit-test-model" }, CancellationToken.None));
+
+        Assert.Equal("UPSTREAM_RATE_LIMITED", ex.Code);
+        Assert.Equal(429, ex.StatusCode);
+        Assert.Equal(7, ex.RetryAfterSeconds);
+    }
+
+    [Fact]
     [DisplayName("网关流式保留 ApiException 上游错误码并可生成可辨识错误帧")]
     public async Task StreamGateway_ApiException_EmitsUpstreamErrorFrame()
     {
-        var flow = new SequenceFlow(new ChatSetting(), new ThrowingApiChatClient(429, "upstream limited"));
+        var flow = new SequenceFlow(new ChatSetting(), new ThrowingApiChatClient(429, "upstream limited", 7));
         var events = new List<ChatStreamEvent>();
         await foreach (var ev in flow.StreamGatewayAsync(Messages(), NewModel(), 0, 0, new ChatRequest { Model = "unit-test-model" }, CancellationToken.None))
             events.Add(ev);
@@ -305,21 +319,25 @@ public class GatewayReliabilityTests
         var error = Assert.Single(events, e => e.Type == "error");
         Assert.Equal("UPSTREAM_RATE_LIMITED", error.Code);
         Assert.Equal("upstream limited", error.Message);
+        Assert.Equal(7, error.RetryAfterSeconds);
 
-        var frame = GatewayService.FormatStreamError(GatewayProtocol.OpenAI, error.Code, error.Message);
+        var frame = GatewayService.FormatStreamError(GatewayProtocol.OpenAI, error.Code, error.Message, retryAfterSeconds: error.RetryAfterSeconds);
         Assert.NotNull(frame);
         using var doc = JsonDocument.Parse(frame!.TrimStart().Replace("data: ", "").Trim());
         Assert.Equal("UPSTREAM_RATE_LIMITED", doc.RootElement.GetProperty("code").GetString());
         var err = doc.RootElement.GetProperty("error");
         Assert.Equal("UPSTREAM_RATE_LIMITED", err.GetProperty("code").GetString());
         Assert.Equal("rate_limit_error", err.GetProperty("type").GetString());
+        Assert.Equal(7, err.GetProperty("retry_after").GetInt32());
+        Assert.Equal(7, doc.RootElement.GetProperty("retry_after").GetInt32());
 
-        var geminiFrame = GatewayService.FormatStreamError(GatewayProtocol.Gemini, error.Code, error.Message);
+        var geminiFrame = GatewayService.FormatStreamError(GatewayProtocol.Gemini, error.Code, error.Message, retryAfterSeconds: error.RetryAfterSeconds);
         Assert.NotNull(geminiFrame);
         using var geminiDoc = JsonDocument.Parse(geminiFrame!.TrimStart().Replace("data: ", "").Trim());
         var geminiError = geminiDoc.RootElement.GetProperty("error");
         Assert.Equal(429, geminiError.GetProperty("code").GetInt32());
         Assert.Equal("RESOURCE_EXHAUSTED", geminiError.GetProperty("status").GetString());
+        Assert.Equal(7, geminiError.GetProperty("retry_after").GetInt32());
     }
 
     [Theory]
@@ -352,7 +370,7 @@ public class GatewayReliabilityTests
     public void AnthropicStreamEncoder_ErrorFrame_CarriesUpstreamCode()
     {
         var encoder = new AnthropicStreamEncoder("msg_test", "unit-test-model");
-        var frames = encoder.OnEvent(ChatStreamEvent.ErrorEvent("UPSTREAM_RATE_LIMITED", "upstream limited"));
+        var frames = encoder.OnEvent(ChatStreamEvent.ErrorEvent("UPSTREAM_RATE_LIMITED", "upstream limited", retryAfterSeconds: 7));
         var frame = Assert.Single(frames);
         var dataLine = frame.Split('\n').First(line => line.StartsWith("data:", StringComparison.Ordinal)).Trim();
         using var doc = JsonDocument.Parse(dataLine["data:".Length..].Trim());
@@ -361,6 +379,8 @@ public class GatewayReliabilityTests
         Assert.Equal("UPSTREAM_RATE_LIMITED", root.GetProperty("code").GetString());
         Assert.Equal("UPSTREAM_RATE_LIMITED", root.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("upstream limited", root.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(7, root.GetProperty("retry_after").GetInt32());
+        Assert.Equal(7, root.GetProperty("error").GetProperty("retry_after").GetInt32());
     }
 
     [Fact]
@@ -501,15 +521,15 @@ public class GatewayReliabilityTests
         public void Dispose() { }
     }
 
-    private sealed class ThrowingApiChatClient(Int32 statusCode, String message) : IChatClient
+    private sealed class ThrowingApiChatClient(Int32 statusCode, String message, Int32? retryAfterSeconds = null) : IChatClient
     {
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
-            => Task.FromException<IChatResponse>(new NewLife.Remoting.ApiException(statusCode, message));
+            => Task.FromException<IChatResponse>(new NewLife.AI.Clients.AiApiException(statusCode, message, retryAfterSeconds));
 
         public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             await Task.CompletedTask;
-            if (statusCode > 0) throw new NewLife.Remoting.ApiException(statusCode, message);
+            if (statusCode > 0) throw new NewLife.AI.Clients.AiApiException(statusCode, message, retryAfterSeconds);
             yield break;
         }
 

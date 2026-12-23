@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -320,10 +320,32 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
     /// <param name="code">HTTP 状态码</param>
     /// <param name="body">服务商错误响应体</param>
     /// <returns>API 异常实例</returns>
-    private static ApiException CreateApiException(Int32 code, String body)
+    private static ApiException CreateApiException(Int32 code, String body, Int32? retryAfterSeconds = null)
         => ChatErrorHelper.IsContextLengthError(body)
             ? new ContextLengthExceededException(code, body)
-            : new ApiException(code, body);
+            : retryAfterSeconds != null
+                ? new AiApiException(code, body, retryAfterSeconds)
+                : new ApiException(code, body);
+
+    /// <summary>读取上游 429 等错误响应的 Retry-After 头并转为秒数；不解析非标准文本</summary>
+    /// <param name="response">HTTP 响应</param>
+    /// <returns>等待秒数；无有效值为 null</returns>
+    private static Int32? GetRetryAfterSeconds(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter?.Delta is { } delta)
+            return delta > TimeSpan.Zero ? (Int32)Math.Ceiling(delta.TotalSeconds) : 0;
+        if (retryAfter?.Date is { } date)
+        {
+            var remaining = date - DateTimeOffset.UtcNow;
+            return remaining > TimeSpan.Zero ? (Int32)Math.Ceiling(remaining.TotalSeconds) : 0;
+        }
+        if (response.Headers.TryGetValues("Retry-After", out var values)
+            && Int32.TryParse(values.FirstOrDefault()?.Trim(), out var seconds))
+            return Math.Max(0, seconds);
+
+        return null;
+    }
 
     /// <summary>检测流式 data 中的服务商错误对象。OpenAI 兼容协议错误格式为 {"error":{"message":"...","code":"..."}}，命中时抛 <see cref="HttpRequestException"/> 而非静默吞掉</summary>
     /// <remarks>
@@ -578,7 +600,7 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
         using var resp = await HttpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
         var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw CreateApiException((Int32)resp.StatusCode, json);
+            throw CreateApiException((Int32)resp.StatusCode, json, GetRetryAfterSeconds(resp));
         //throw new HttpRequestException($"AI 服务商[{Name}]返回错误 {(Int32)resp.StatusCode}: {json}");
         return json;
     }
@@ -634,7 +656,7 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
         using var resp = await HttpClient.SendAsync(req, cancellationToken).ConfigureAwait(false);
         var json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
         if (!resp.IsSuccessStatusCode)
-            throw CreateApiException((Int32)resp.StatusCode, json);
+            throw CreateApiException((Int32)resp.StatusCode, json, GetRetryAfterSeconds(resp));
         //throw new HttpRequestException($"AI 服务商[{Name}]返回错误 {(Int32)resp.StatusCode}: {json}");
         return json;
     }
@@ -699,7 +721,7 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
             {
                 var errBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                 if (errBody.IsNullOrEmpty()) errBody = resp.ReasonPhrase;
-                throw CreateApiException((Int32)resp.StatusCode, errBody);
+                throw CreateApiException((Int32)resp.StatusCode, errBody, GetRetryAfterSeconds(resp));
                 //throw new HttpRequestException($"AI 服务商[{Name}]返回错误 {(Int32)resp.StatusCode}: {errBody}");
             }
             finally
@@ -730,7 +752,7 @@ public abstract class AiClientBase : IChatClient, ILogFeature, ITracerFeature
         {
             var errBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
             if (errBody.IsNullOrEmpty()) errBody = resp.ReasonPhrase;
-            throw CreateApiException((Int32)resp.StatusCode, errBody);
+            throw CreateApiException((Int32)resp.StatusCode, errBody, GetRetryAfterSeconds(resp));
         }
         return await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
     }

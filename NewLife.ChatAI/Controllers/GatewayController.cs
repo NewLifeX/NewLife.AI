@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
@@ -1332,7 +1333,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                         }
                         else
                         {
-                            var errorFrame = GatewayService.FormatStreamError(protocol, ev.Code, ev.Error ?? ev.Message);
+                var errorFrame = GatewayService.FormatStreamError(protocol, ev.Code, ev.Error ?? ev.Message, retryAfterSeconds: ev.RetryAfterSeconds);
                             if (errorFrame != null)
                                 await WriteSseAsync(errorFrame, cancellationToken).ConfigureAwait(false);
                         }
@@ -1438,7 +1439,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         catch (GatewayFlowException ex)
         {
             // 非流式上游失败保留核心错误码与消息，按对应 HTTP 状态返回协议错误信封。
-            await WriteErrorAsync(ex.StatusCode, ex.Code, ex.Message, protocol).ConfigureAwait(false);
+            await WriteErrorAsync(ex.StatusCode, ex.Code, ex.Message, protocol, ex.RetryAfterSeconds).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("限流"))
         {
@@ -1481,16 +1482,19 @@ public class GatewayController(GatewayService gatewayService, ModelService model
     /// <param name="code">错误码</param>
     /// <param name="message">错误描述</param>
     /// <param name="protocol">目标协议，决定错误信封格式</param>
-    private async Task WriteErrorAsync(Int32 statusCode, String code, String message, GatewayProtocol protocol = GatewayProtocol.OpenAI)
+    /// <param name="retryAfterSeconds">上游 Retry-After 等待秒数；无则 null</param>
+    private async Task WriteErrorAsync(Int32 statusCode, String code, String message, GatewayProtocol protocol = GatewayProtocol.OpenAI, Int32? retryAfterSeconds = null)
     {
         // 流式响应已开始后既不能再改状态码，也不能把裸 JSON 追加进协议流；流内错误由 error 事件处理。
         if (Response.HasStarted) return;
 
         Response.StatusCode = statusCode;
         Response.ContentType = "application/json";
+        if (retryAfterSeconds is > 0)
+            Response.Headers["Retry-After"] = retryAfterSeconds.Value.ToString(CultureInfo.InvariantCulture);
 
         var traceId = HttpContext.TraceIdentifier;
-        var body = GatewayService.FormatError(protocol, statusCode, code, message, traceId);
+        var body = GatewayService.FormatError(protocol, statusCode, code, message, traceId, retryAfterSeconds);
 
         await Response.WriteAsync(body, Encoding.UTF8).ConfigureAwait(false);
     }

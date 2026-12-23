@@ -128,6 +128,7 @@ public class ChatFlowCore(
         ApplyRequestCapabilities(context);
         context.Profile ??= request.Profile;
 
+        Int32? retryAfterSeconds = null;
         try
         {
             await InvokeNonStreamAsync(context, request, cancellationToken).ConfigureAwait(false);
@@ -145,6 +146,7 @@ public class ChatFlowCore(
             context.HasError = true;
             // 网关保留结构化上游异常的状态语义；Web/渠道仍用通用 CHAT_ERROR，由各自界面做可读错误解释。
             var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
+            retryAfterSeconds = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryGetRetryAfterSeconds(ex) : null;
             if (ex is OperationCanceledException)
             {
                 context.CancelCode ??= upstreamCode ?? "CANCELED";
@@ -171,6 +173,7 @@ public class ChatFlowCore(
             HasError = context.HasError,
             ErrorCode = context.CancelCode,
             ErrorMessage = context.CancelMessage,
+            RetryAfterSeconds = retryAfterSeconds,
         };
     }
 
@@ -792,7 +795,8 @@ public class ChatFlowCore(
                     context.HasError = true;
                     Log.Error("Streaming generation cancelled by an internal timeout or downstream failure: {0}", ex.Message);
                     var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
-                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex);
+                    var retryAfter = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryGetRetryAfterSeconds(ex) : null;
+                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex, retryAfterSeconds: retryAfter);
                     moved = false;
                 }
                 catch (Exception ex)
@@ -800,7 +804,8 @@ public class ChatFlowCore(
                     context.HasError = true;
                     Log.Error("Streaming generation failed: {0}", ex.Message);
                     var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
-                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex);
+                    var retryAfter = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryGetRetryAfterSeconds(ex) : null;
+                    errorEvent = ChatStreamEvent.ErrorEvent(upstreamCode ?? "STREAM_ERROR", ex.Message, ex, retryAfterSeconds: retryAfter);
                     moved = false;
                 }
 

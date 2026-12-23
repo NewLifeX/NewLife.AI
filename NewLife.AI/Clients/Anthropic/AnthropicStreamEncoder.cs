@@ -159,17 +159,24 @@ public class AnthropicStreamEncoder
             case "error":
                 // 错误事件是失败终态：只发一次 error，不关闭内容块，也不伪造正常的 message_delta/message_stop。
                 _stopped = true;
-                events.Add(Event("error", new Dictionary<String, Object?>
+                var errorBody = new Dictionary<String, Object?>
+                {
+                    ["code"] = ev.Code,
+                    ["type"] = "api_error",
+                    ["message"] = ev.Message,
+                };
+                var errorEvent = new Dictionary<String, Object?>
                 {
                     ["type"] = "error",
                     ["code"] = ev.Code,
-                    ["error"] = new Dictionary<String, Object?>
-                    {
-                        ["type"] = "api_error",
-                        ["code"] = ev.Code,
-                        ["message"] = ev.Message,
-                    },
-                }));
+                    ["error"] = errorBody,
+                };
+                if (ev.RetryAfterSeconds is > 0)
+                {
+                    errorBody["retry_after"] = ev.RetryAfterSeconds.Value;
+                    errorEvent["retry_after"] = ev.RetryAfterSeconds.Value;
+                }
+                events.Add(Event("error", errorEvent));
                 break;
         }
         return events;

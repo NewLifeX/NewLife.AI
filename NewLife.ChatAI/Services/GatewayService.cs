@@ -492,8 +492,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="code">错误码</param>
     /// <param name="message">错误描述</param>
     /// <param name="requestId">可选请求编号</param>
+    /// <param name="retryAfterSeconds">上游 Retry-After 等待秒数；无则 null</param>
     /// <returns>错误帧；由专用编码器处理的协议返回 null</returns>
-    public static String? FormatStreamError(GatewayProtocol protocol, String? code, String? message, String? requestId = null)
+    public static String? FormatStreamError(GatewayProtocol protocol, String? code, String? message, String? requestId = null, Int32? retryAfterSeconds = null)
     {
         var errorCode = code.IsNullOrEmpty() ? "STREAM_ERROR" : code;
         var errorMessage = message.IsNullOrEmpty() ? "Stream error" : message;
@@ -502,7 +503,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
         return protocol switch
         {
             GatewayProtocol.OpenAI or GatewayProtocol.Gemini =>
-                $"data: {FormatError(protocol, statusCode, errorCode, errorMessage, requestId)}\n\n",
+                $"data: {FormatError(protocol, statusCode, errorCode, errorMessage, requestId, retryAfterSeconds)}\n\n",
             GatewayProtocol.Ollama or GatewayProtocol.OllamaGenerate =>
                 JsonSerializer.Serialize(new Dictionary<String, Object?> { ["error"] = errorMessage }, SnakeCaseOptions) + "\n",
             _ => null,
@@ -515,8 +516,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <param name="code">业务错误码</param>
     /// <param name="message">错误描述</param>
     /// <param name="requestId">请求编号，写入响应体便于排查</param>
+    /// <param name="retryAfterSeconds">上游 Retry-After 等待秒数；无则 null</param>
     /// <returns>JSON 字符串</returns>
-    public static String FormatError(GatewayProtocol protocol, Int32 statusCode, String code, String message, String? requestId = null)
+    public static String FormatError(GatewayProtocol protocol, Int32 statusCode, String code, String message, String? requestId = null, Int32? retryAfterSeconds = null)
     {
         var errorType = GetErrorType(protocol, statusCode);
 
@@ -527,6 +529,7 @@ public class GatewayService(UsageService usageService, ModelService modelService
             ["message"] = message,
         };
         if (!requestId.IsNullOrEmpty()) result["request_id"] = requestId;
+        if (retryAfterSeconds is > 0) result["retry_after"] = retryAfterSeconds.Value;
 
         switch (protocol)
         {
@@ -561,6 +564,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 };
                 break;
         }
+
+        if (retryAfterSeconds is > 0 && result["error"] is Dictionary<String, Object?> errorBody)
+            errorBody["retry_after"] = retryAfterSeconds.Value;
 
         return JsonSerializer.Serialize(result, SnakeCaseOptions);
     }

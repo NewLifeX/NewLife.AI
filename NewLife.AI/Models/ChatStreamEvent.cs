@@ -52,6 +52,9 @@ public class ChatStreamEvent
     /// 前端据此决定是否展示重试入口；仅 Web 来源的错误事件携带，网关保持协议原样不附加</summary>
     public Boolean? Retryable { get; set; }
 
+    /// <summary>上游 Retry-After 等待秒数（若上游错误响应提供）；仅错误事件可能有值</summary>
+    public Int32? RetryAfterSeconds { get; set; }
+
     /// <summary>令牌用量统计</summary>
     public UsageDetails? Usage { get; set; }
 
@@ -124,7 +127,7 @@ public class ChatStreamEvent
     /// <param name="ex">异常。可为 null，仅记录消息文本</param>
     /// <param name="retryable">是否值得重试。null 表示未判定，前端按默认展示重试入口</param>
     /// <returns></returns>
-    public static ChatStreamEvent ErrorEvent(String code, String message, Exception? ex = null, Boolean? retryable = null)
+    public static ChatStreamEvent ErrorEvent(String code, String message, Exception? ex = null, Boolean? retryable = null, Int32? retryAfterSeconds = null)
     {
         using var span = DefaultTracer.Instance?.NewSpan("ai:StreamError", $"[{code}]{message}");
 
@@ -133,7 +136,7 @@ public class ChatStreamEvent
         if (span != null && ex != null)
             span.SetError(ex);
 
-        return new() { Type = "error", Code = code, Message = message, Retryable = retryable };
+        return new() { Type = "error", Code = code, Message = message, Retryable = retryable, RetryAfterSeconds = retryAfterSeconds };
     }
 
     /// <summary>SSE 保活心跳事件。无正式事件推送时每隔一段时间发送，防止反向代理因连接静默而断连</summary>

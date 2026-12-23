@@ -368,6 +368,9 @@ public sealed class GatewayFlowException : Exception
 
     /// <summary>建议的 HTTP 状态码</summary>
     public Int32 StatusCode { get; }
+
+    /// <summary>上游要求的 Retry-After 等待秒数；无则 null</summary>
+    public Int32? RetryAfterSeconds { get; }
     #endregion
 
     #region 构造
@@ -375,10 +378,12 @@ public sealed class GatewayFlowException : Exception
     /// <param name="code">错误码</param>
     /// <param name="message">错误消息</param>
     /// <param name="statusCode">建议的 HTTP 状态码</param>
-    public GatewayFlowException(String code, String? message, Int32 statusCode) : base(message ?? code)
+    /// <param name="retryAfterSeconds">上游 Retry-After 等待秒数；无则 null</param>
+    public GatewayFlowException(String code, String? message, Int32 statusCode, Int32? retryAfterSeconds = null) : base(message ?? code)
     {
         Code = code;
         StatusCode = statusCode;
+        RetryAfterSeconds = retryAfterSeconds;
     }
     #endregion
 
@@ -390,7 +395,7 @@ public sealed class GatewayFlowException : Exception
     {
         var code = result.ErrorCode.IsNullOrEmpty() ? "CHAT_ERROR" : result.ErrorCode!;
         var message = result.ErrorMessage.IsNullOrEmpty() ? code : result.ErrorMessage!;
-        return new GatewayFlowException(code, message, ResolveStatusCode(code));
+        return new GatewayFlowException(code, message, ResolveStatusCode(code), result.RetryAfterSeconds);
     }
 
     /// <summary>把流程错误码映射为 HTTP 状态码</summary>
@@ -442,6 +447,12 @@ public sealed class GatewayFlowException : Exception
 
         return null;
     }
+
+    /// <summary>从结构化上游异常中提取 Retry-After 秒数</summary>
+    /// <param name="ex">上游异常</param>
+    /// <returns>等待秒数；无则 null</returns>
+    public static Int32? TryGetRetryAfterSeconds(Exception? ex)
+        => ex is AiApiException { RetryAfterSeconds: { } seconds } ? seconds : null;
 
     /// <summary>流内错误帧的状态码。保留旧有 STREAM_ERROR→500 兼容，仅为可辨识的上游错误映射对应状态</summary>
     /// <param name="code">流内错误码</param>

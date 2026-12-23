@@ -292,7 +292,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         {
             // 核心只产出原始错误事件；由适配器统一翻译成渠道可读文案，并写入 DeferredError 供持久化
             if (ev.Type == "error")
-                yield return await BuildErrorEventAsync(flow, ev.Code ?? "STREAM_ERROR", ev.Error ?? ev.Message, null, cancellationToken).ConfigureAwait(false);
+                yield return await BuildErrorEventAsync(flow, ev.Code ?? "STREAM_ERROR", ev.Error ?? ev.Message, null, cancellationToken, retryAfterSeconds: ev.RetryAfterSeconds).ConfigureAwait(false);
             else
                 yield return ev;
         }
@@ -1597,12 +1597,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="ex">异常。可为 null，仅记录消息文本</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <param name="knownCategory">已知错误类别。非空时跳过分类与模型分析，直接使用规则文案</param>
+    /// <param name="retryAfterSeconds">上游 Retry-After 秒数；无则 null</param>
     /// <returns>错误事件</returns>
-    protected virtual async Task<ChatStreamEvent> BuildErrorEventAsync(IChatContext context, String code, String? rawMessage, Exception? ex, CancellationToken cancellationToken, ChatErrorCategory? knownCategory = null)
+    protected virtual async Task<ChatStreamEvent> BuildErrorEventAsync(IChatContext context, String code, String? rawMessage, Exception? ex, CancellationToken cancellationToken, ChatErrorCategory? knownCategory = null, Int32? retryAfterSeconds = null)
     {
         // 网关场景保持原始错误：API 消费者按协议解析错误，不应收到本地化的界面文案
         if (context.Source.HasFlag(ChatFlowSource.Gateway))
-            return ChatStreamEvent.ErrorEvent(code, rawMessage ?? String.Empty, ex);
+            return ChatStreamEvent.ErrorEvent(code, rawMessage ?? String.Empty, ex, retryAfterSeconds: retryAfterSeconds);
 
         ChatErrorExplanation explanation;
         try
@@ -1638,6 +1639,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         var ev = ChatStreamEvent.ErrorEvent(explanation.Code, text, ex, explanation.Retryable);
         ev.Error = rawMessage;
+        ev.RetryAfterSeconds = retryAfterSeconds;
 
         context.HasError = true;
         context.FinishReason = "error";
