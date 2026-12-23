@@ -153,7 +153,7 @@ public sealed class OutboundMessage
     public String? Raw { get; set; }
 }
 
-/// <summary>回调处理结果。Reply 和 Message 二选一</summary>
+/// <summary>回调处理结果。Reply 和 Message 二选一；开启 AcknowledgeImmediately 时两者可同时使用</summary>
 public sealed class ChannelCallbackResult
 {
     /// <summary>直接返回给平台的原样应答。用于 challenge、GET 验证、纯 ACK</summary>
@@ -161,6 +161,9 @@ public sealed class ChannelCallbackResult
 
     /// <summary>标准化后的入站消息。由宿主交给统一消息流处理</summary>
     public ChannelInboundMessage? Message { get; set; }
+
+    /// <summary>立即返回 Reply 并在后台处理 Message。用于回调超时很短、必须快速应答的平台</summary>
+    public Boolean AcknowledgeImmediately { get; set; }
 
     /// <summary>创建"直接应答"结果</summary>
     /// <param name="statusCode">状态码</param>
@@ -172,8 +175,11 @@ public sealed class ChannelCallbackResult
 
     /// <summary>创建"转交消息流"结果</summary>
     /// <param name="message">入站消息</param>
+    /// <param name="acknowledgeImmediately">是否先应答再异步处理。为 true 时可同时传 reply</param>
+    /// <param name="reply">立即返回给平台的原样应答</param>
     /// <returns>回调结果</returns>
-    public static ChannelCallbackResult FromMessage(ChannelInboundMessage message) => new() { Message = message };
+    public static ChannelCallbackResult FromMessage(ChannelInboundMessage message, Boolean acknowledgeImmediately = false, ChannelHttpReply? reply = null)
+        => new() { Message = message, AcknowledgeImmediately = acknowledgeImmediately, Reply = reply };
 }
 
 /// <summary>平台原样应答</summary>
