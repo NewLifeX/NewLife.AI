@@ -186,6 +186,7 @@ public class SuggestedCacheHandlerTests
         public Int32 DefaultContextRounds => 40;
         public Int32 DefaultMaxOutputTokens => 8192;
         public Int32 ThinkingMaxOutputTokens => 65536;
+        public NewLife.AI.Models.WebSearchMode WebSearchMode => NewLife.AI.Models.WebSearchMode.Auto;
         public Int32 ToolMaxIterations => 10;
         public Int32 ToolResultMaxChars => 80000;
         public Int32 SkillBudgetChars => 150000;

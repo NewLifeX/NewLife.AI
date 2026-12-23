@@ -1,4 +1,6 @@
-﻿namespace NewLife.AI.Services;
+﻿using NewLife.AI.Models;
+
+namespace NewLife.AI.Services;
 
 /// <summary>AI 对话系统核心配置接口。NewLife.AI 通用编排层通过此接口取用配置项，
 /// 与具体实现解耦，由 ChatAI/StarChat 各自注册 &lt;IChatSetting, ChatSetting&gt; 实现注入</summary>
@@ -30,6 +32,9 @@ public interface IChatSetting
 
     /// <summary>思考模式默认最大输出 Token。开启思考且调用方未指定时使用；0 表示回退 <see cref="DefaultMaxOutputTokens"/></summary>
     Int32 ThinkingMaxOutputTokens { get; }
+
+    /// <summary>服务端联网搜索模式。Auto=自动，ForceOn=强制开启，Off=不开启</summary>
+    WebSearchMode WebSearchMode { get; }
     #endregion
 
     #region 工具与能力

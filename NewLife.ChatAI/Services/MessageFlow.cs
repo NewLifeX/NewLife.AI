@@ -172,6 +172,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>消息层核心</returns>
     protected virtual ChatFlowCore CreateCore(IChatClient rawClient, ChatFlowRequest request)
     {
+        request.Options.EnableWebSearch = ResolveWebSearchMode(setting.WebSearchMode, request.Options.EnableWebSearch);
+
         var profile = request.Profile ?? CreateTurnProfile(request.EnableTools);
         return new(
             rawClient,
@@ -196,6 +198,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             ResultStorage = ToolResultStorage,
         };
     }
+
+    /// <summary>按全局模式解析本轮联网搜索开关</summary>
+    /// <param name="mode">全局联网搜索模式</param>
+    /// <param name="enableWebSearch">请求显式指定的开关；null 表示自动</param>
+    /// <returns>传给模型客户端的开关；自动模式保留请求原值</returns>
+    protected static Boolean? ResolveWebSearchMode(WebSearchMode mode, Boolean? enableWebSearch) => mode switch
+    {
+        WebSearchMode.ForceOn => true,
+        WebSearchMode.Off => false,
+        _ => enableWebSearch,
+    };
 
     /// <summary>本入口的轮次来源，供 <see cref="CreateTurnProfile"/> 按入口筛选带来源范围的完成处理器</summary>
     protected virtual ChatFlowSource ProfileSource => ChatFlowSource.Web;

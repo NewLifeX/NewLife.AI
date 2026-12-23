@@ -94,6 +94,11 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("默认思考模式。Auto=自动，Think=深度思考，Fast=快速响应")]
     public ThinkingMode DefaultThinkingMode { get; set; } = ThinkingMode.Auto;
 
+    /// <summary>服务端联网搜索模式。自动=按用户输入关键词判断；强制开启=每次请求都声明内置联网工具；不开启=不声明</summary>
+    [Category("对话行为")]
+    [Description("联网搜索模式。自动=按用户输入关键词判断；强制开启=每次请求都声明服务商内置联网工具；不开启=不声明")]
+    public WebSearchMode WebSearchMode { get; set; } = WebSearchMode.Auto;
+
     /// <summary>轻量模型编码。简单任务（标题/摘要/蒸馏/记忆提取）使用，为空时自动选择</summary>
     /// <remarks>对应 ModelConfig.Code；自动选择策略：优先级最高的 flash/lite/mini/small 轻量文本模型，没有时回退到主模型。</remarks>
     [Category("对话行为")]

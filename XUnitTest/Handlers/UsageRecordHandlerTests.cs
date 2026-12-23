@@ -114,6 +114,7 @@ public class UsageRecordHandlerTests
         public Int32 DefaultContextRounds => 20;
         public Int32 DefaultMaxOutputTokens => 8192;
         public Int32 ThinkingMaxOutputTokens => 65536;
+        public NewLife.AI.Models.WebSearchMode WebSearchMode => NewLife.AI.Models.WebSearchMode.Auto;
         public Int32 ToolMaxIterations => 10;
         public Int32 ToolResultMaxChars => 0;
         public Int32 SkillBudgetChars => 8000;
