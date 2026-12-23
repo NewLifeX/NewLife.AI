@@ -73,6 +73,14 @@ public partial class SuggestedQuestion : Entity<SuggestedQuestion>
             if (Color.IsNullOrEmpty()) Color = _autoColors[(idx + 5) % _autoColors.Length];
         }
 
+        // 推荐问题文案改变或启停状态改变后，旧回答已经不属于当前问题/可见状态，必须解除缓存绑定。
+        // 回写缓存只更新 MessageId/ConversationId，不会把 Question/Enable 标脏，因此不会误清刚写入的缓存。
+        if (method == DataMethod.Update && (Dirtys[nameof(Question)] || Dirtys[nameof(Enable)]))
+        {
+            ConversationId = 0;
+            MessageId = 0;
+        }
+
         // 处理当前已登录用户信息，可以由UserFilter拦截器代劳
         /*var user = ManageProvider.User;
         if (user != null)

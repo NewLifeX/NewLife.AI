@@ -134,6 +134,34 @@ public class SuggestedCacheOwnershipTests : IClassFixture<ChatAIWebAppFactory>
         }
     }
 
+    [DatabaseFact]
+    [DisplayName("推荐问题缓存—修改问题文案后清空旧缓存绑定")]
+    public async Task EditingQuestion_ClearsCachedBinding()
+    {
+        var question = "EDIT_QUESTION_" + Guid.NewGuid().ToString("N");
+        var conversation = CreateConversation(1);
+        var source = MessageStore.CreateAssistant(conversation.Id, ThinkingMode.Auto);
+        source.Content = "OLD_QUESTION_ANSWER";
+        source.Update();
+        var cached = CreateCache(question, conversation.Id, source.Id);
+        try
+        {
+            cached.Question = question + "_NEW";
+            cached.Update();
+            SuggestedQuestion.Meta.Cache.Clear("SuggestedCacheOwnershipTests", true);
+
+            var reloaded = SuggestedQuestion.FindById(cached.Id);
+            Assert.NotNull(reloaded);
+            Assert.Equal(0, reloaded!.MessageId);
+            Assert.Equal(0, reloaded.ConversationId);
+            await Task.CompletedTask;
+        }
+        finally
+        {
+            Cleanup(cached, conversation.Id);
+        }
+    }
+
     private Conversation CreateConversation(Int32 userId)
     {
         _ = _factory.Services;

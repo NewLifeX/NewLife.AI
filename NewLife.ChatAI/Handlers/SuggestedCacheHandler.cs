@@ -59,7 +59,14 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
             ServerToolCalls = sourceMsg.ServerToolCalls,
             WebCitations = ExtractWebCitations(sourceMsg.ServerToolCalls),
         };
+#if STARCHAT
+        // StarChat 的消息表只保存工具调用摘要，完整入参/出参在 ChatToolCall 分片表。
+        // 回放必须解析完整记录，否则缓存命中后图表、Widget、检查点等依赖结果的卡片会丢失内容。
+        if (!sourceMsg.ToolCalls.IsNullOrEmpty())
+            result.ToolCalls.AddRange(NewLife.StarChat.Services.ToolCallStore.Resolve(sourceMsg.Id, sourceMsg.ToolCalls));
+#else
         result.ToolCalls.AddRange(ParseToolCalls(sourceMsg.ToolCalls));
+#endif
 
         // 本轮是缓存回放：完成处理器不再反写推荐问题
         context.Context?[HitKey] = cached;
@@ -151,6 +158,8 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
     {
         if (!setting.EnableSuggestedQuestionCache) return Task.CompletedTask;
         if (context.HasError || context.ContentBuilder.Length == 0) return Task.CompletedTask;
+        // 等待人工审批只是本轮暂停，不是最终答案；恢复完成后会再次进入完成处理器，届时才允许回写缓存。
+        if (String.Equals(context["ToolStopReason"] as String, "WaitingForApproval", StringComparison.Ordinal)) return Task.CompletedTask;
         if (context[HitKey] is SuggestedQuestion) return Task.CompletedTask; // 命中场景不回写
 
         var question = context.UserMessage?.Content;
