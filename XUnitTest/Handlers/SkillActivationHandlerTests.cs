@@ -164,6 +164,63 @@ public class SkillActivationHandlerTests
 
     #endregion
 
+    #region ExplicitOnly — 只注入显式技能，不重新启用自动触发
+
+    [Fact]
+    [DisplayName("显式模式—技能栏显式编码只注入所选技能，不按正文触发词自动召回")]
+    public async Task ExplicitOnly_RequestSkillCode_InjectsSelectedSkillOnly()
+    {
+        var selected = new Skill { Id = 10, Code = "explicit-code", Name = "显式技能", Content = "显式技能正文", IsSystem = false, Enable = true };
+        var automatic = new Skill { Id = 11, Code = "auto-skill", Name = "自动技能", Content = "自动技能正文", IsSystem = false, Enable = true, Triggers = "触发文本" };
+        var handler = new SkillActivationHandler(new TestableSkillService([selected, automatic])) { ExplicitOnly = true };
+        var context = BuildContext();
+        context.UserMessage = new DbChatMessage { Content = "请处理触发文本" };
+        context["RequestSkillCode"] = "explicit-code";
+
+        await RunContributeAsync(handler, context);
+
+        var prompt = String.Join("\n", context.SystemSegments);
+        Assert.Contains("显式技能正文", prompt);
+        Assert.DoesNotContain("自动技能正文", prompt);
+        Assert.Equal(selected.Id, context.SkillId);
+        Assert.Contains(context.ActivatedSkills, e => e.Id == selected.Id);
+    }
+
+    [Fact]
+    [DisplayName("显式模式—没有显式选择/默认技能时不按正文触发词自动激活")]
+    public async Task ExplicitOnly_AutoTriggerWithoutExplicitSelection_IsNotInjected()
+    {
+        var automatic = new Skill { Id = 11, Code = "auto-skill", Name = "自动技能", Content = "自动技能正文", IsSystem = false, Enable = true, Triggers = "触发文本" };
+        var handler = new SkillActivationHandler(new TestableSkillService([automatic])) { ExplicitOnly = true };
+        var context = BuildContext();
+        context.UserMessage = new DbChatMessage { Content = "请处理触发文本" };
+
+        await RunContributeAsync(handler, context);
+
+        Assert.Empty(context.SystemSegments);
+        Assert.Equal(0, context.SkillId);
+        Assert.Empty(context.ActivatedSkills);
+    }
+
+    [Fact]
+    [DisplayName("显式模式—技能栏传 none 清除会话绑定后不立刻回落到默认技能")]
+    public async Task ExplicitOnly_RequestSkillCodeNone_ClearsConversationSkill()
+    {
+        var skill = new Skill { Id = 10, Code = "explicit-code", Name = "显式技能", Content = "显式技能正文", IsSystem = false, Enable = true };
+        var handler = new SkillActivationHandler(new TestableSkillService([skill])) { ExplicitOnly = true };
+        var context = BuildContext();
+        context.UserMessage = new DbChatMessage { Content = "普通问题" };
+        context["RequestSkillCode"] = "none";
+        context.SkillId = skill.Id;
+
+        await RunContributeAsync(handler, context);
+
+        Assert.Empty(context.SystemSegments);
+        Assert.Equal(0, context.SkillId);
+    }
+
+    #endregion
+
     // ── 工厂方法 ──────────────────────────────────────────────────────────
 
     private static MessageFlowContext BuildContext() => new()
@@ -229,6 +286,9 @@ public class SkillActivationHandlerTests
 
         protected override IList<Skill> GetAllEnabledSkillsForTriggerMatch() =>
             skills.Where(e => e.Enable).OrderByDescending(e => e.Sort).ThenByDescending(e => e.Id).ToList();
+
+        protected override Skill? FindSkillByName(String name) =>
+            skills.FirstOrDefault(e => e.Enable && (e.Code == name || e.Name == name));
     }
 
     #region BuildSkillCatalog — 系统技能不入目录

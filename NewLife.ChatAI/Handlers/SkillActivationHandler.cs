@@ -1,6 +1,7 @@
 using NewLife.Collections;
 using NewLife.AI.Turns;
 using NewLife.Log;
+using System.Text.RegularExpressions;
 
 namespace NewLife.ChatAI.Handlers;
 
@@ -17,6 +18,9 @@ public class SkillActivationHandler(SkillService? skillService) : ITurnContribut
     /// <summary>派生类访问 <see cref="SkillService"/> 实例</summary>
     protected SkillService? SkillServiceInstance => skillService;
 
+    /// <summary>仅启用显式技能：跳过正文自动匹配、历史技能包和系统技能触发词，只注入技能栏/预设、@技能或用户默认技能。默认 false 保持原有入口行为。</summary>
+    public Boolean ExplicitOnly { get; set; }
+
     /// <inheritdoc/>
     public ValueTask ContributeAsync(TurnDraft draft, CancellationToken cancellationToken = default)
     {
@@ -26,6 +30,7 @@ public class SkillActivationHandler(SkillService? skillService) : ITurnContribut
         if (!MessageFlowForGateway.IsCapabilityEnabled(context, MessageFlowForGateway.EnableSkillItemKey)) return ValueTask.CompletedTask;
 
         if (skillService == null) return ValueTask.CompletedTask;
+        if (ExplicitOnly) return ContributeExplicitAsync(draft, context, skillService);
         //using var span = tracer?.NewSpan("handler:SkillActivation");
 
         // 1. 处理请求中显式指定的技能切换（"none" 清除；其它编码切换；未指定则不变）
@@ -192,6 +197,141 @@ public class SkillActivationHandler(SkillService? skillService) : ITurnContribut
             draft.SystemSegments.Add(catalog);
 
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>注入用户显式选择的技能。只认技能栏/预设、会话已绑定技能、本轮 @技能和用户默认技能；不按正文触发词自动召回。</summary>
+    /// <param name="draft">当前轮次草稿</param>
+    /// <param name="context">对话上下文</param>
+    /// <param name="skillService">技能服务</param>
+    /// <returns></returns>
+    private ValueTask ContributeExplicitAsync(TurnDraft draft, IChatContext context, SkillService skillService)
+    {
+        var flow = context as MessageFlowContext;
+        var lastUserContent = context.UserMessage?.Content
+            ?? context.ContextMessages?.LastOrDefault(m => m.Role.EqualIgnoreCase("user"))?.Content as String;
+        var mentionSkills = skillService.ResolveReferencedSkills(lastUserContent);
+        var selected = new List<Skill>();
+        Skill? primary = null;
+        var requestCleared = false;
+
+        // 1. 技能栏/预设的显式编码（none 表示清除会话技能）
+        if (flow != null && flow["RequestSkillCode"] is String requestCode && !requestCode.IsNullOrEmpty())
+        {
+            if (requestCode.EqualIgnoreCase("none"))
+            {
+                if (flow.Conversation != null && flow.Conversation.Id > 0 && flow.Conversation.SkillId != 0)
+                {
+                    flow.Conversation.SkillId = 0;
+                    flow.Conversation.SkillName = null;
+                    flow.Conversation.Update();
+                }
+                flow.SkillId = 0;
+                requestCleared = true;
+            }
+            else
+            {
+                var requested = skillService.ResolveSkill(requestCode);
+                if (requested != null && requested.Enable) primary = requested;
+            }
+        }
+
+        // 2. 会话已绑定的技能（技能栏选择后持久化，刷新页面后仍生效）
+        if (primary == null && context.SkillId > 0)
+        {
+            var bound = Skill.FindById(context.SkillId);
+            if (bound != null && bound.Enable) primary = bound;
+        }
+
+        // 3. 本轮消息中的 @技能 显式引用
+        if (primary == null && mentionSkills.Count > 0) primary = mentionSkills[0];
+
+        // 4. 用户默认技能仅在没有任何显式选择/绑定时兜底，不改变用户取消技能的选择
+        if (primary == null && !requestCleared && context.UserId > 0)
+        {
+            var defaultCode = UserSetting.FindByUserId(context.UserId)?.DefaultSkill;
+            if (!defaultCode.IsNullOrEmpty()
+                && !defaultCode.EqualIgnoreCase("general")
+                && !defaultCode.EqualIgnoreCase("none"))
+            {
+                var defaultSkill = skillService.ResolveSkill(defaultCode);
+                if (defaultSkill != null && defaultSkill.Enable) primary = defaultSkill;
+            }
+        }
+
+        if (primary != null)
+        {
+            context.SkillId = primary.Id;
+            if (flow?.Conversation != null && flow.Conversation.Id > 0 && flow.Conversation.SkillId != primary.Id)
+            {
+                flow.Conversation.SkillId = primary.Id;
+                flow.Conversation.SkillName = primary.Name;
+                flow.Conversation.Update();
+            }
+            selected.Add(primary);
+        }
+
+        foreach (var skill in mentionSkills)
+        {
+            if (primary == null || skill.Id != primary.Id) selected.Add(skill);
+        }
+
+        var unique = new List<Skill>();
+        var seen = new HashSet<Int32>();
+        foreach (var skill in selected)
+        {
+            if (skill.Id > 0 && seen.Add(skill.Id)) unique.Add(skill);
+        }
+        if (unique.Count == 0) return ValueTask.CompletedTask;
+
+        foreach (var skill in unique)
+        {
+            if (!context.ActivatedSkills.Any(e => e.Id == skill.Id)) context.ActivatedSkills.Add(skill);
+        }
+
+        // 用现有公开的 @引用构建器格式化正文并收集技能里的 @工具（复用递归引用展开和预算裁剪）。
+        // 这里不调用 BuildStableSkillPrompt：它会自动追加系统技能，不属于显式技能边界。
+        var skillTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        var tokens = new List<String>();
+        foreach (var skill in unique)
+        {
+            var token = BuildMentionToken(skill);
+            if (!token.IsNullOrEmpty()) tokens.Add("@" + token);
+        }
+        var injected = new HashSet<Int32>();
+        var prompt = tokens.Count > 0
+            ? skillService.BuildReferencedSkillPrompt(String.Join(" ", tokens), skillTools, null, injected)
+            : null;
+
+        var parts = new List<String>();
+        if (!prompt.IsNullOrWhiteSpace()) parts.Add(prompt.Trim());
+        foreach (var skill in unique)
+        {
+            if (injected.Contains(skill.Id) || skill.Content.IsNullOrWhiteSpace()) continue;
+            // 极少数技能编码/名称含空格等无法合成 @ 标识时，保证显式选中的技能仍注入正文。
+            parts.Add($"[技能: {skill.Name} (id={skill.Id}, code={skill.Code})]\n{skill.Content}");
+        }
+        if (parts.Count > 0) draft.SystemSegments.Add(String.Join("\n\n", parts));
+        if (skillTools.Count > 0) context["SkillToolNames"] = skillTools;
+
+        if (context.UserMessage is DbChatMessage userMessage)
+        {
+            userMessage.SkillNames = String.Join(",", unique.Select(e => e.Code.IsNullOrEmpty() ? e.Name : $"{e.Code}/{e.Name}"));
+            if (userMessage.Id > 0) userMessage.Update();
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>把技能转换为 @ 引用标识；优先编码，编码含非 \w 字符时退回名称。</summary>
+    /// <param name="skill">技能</param>
+    /// <returns>可匹配 @ 正则的标识；均不可用时返回空</returns>
+    private static String? BuildMentionToken(Skill skill)
+    {
+        foreach (var value in new[] { skill.Code, skill.Name })
+        {
+            if (!value.IsNullOrEmpty() && Regex.IsMatch(value, @"^[\w\u4e00-\u9fff]+$")) return value;
+        }
+        return null;
     }
 
     /// <inheritdoc/>
