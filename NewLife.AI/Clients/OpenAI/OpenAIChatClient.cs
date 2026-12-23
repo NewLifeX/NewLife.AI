@@ -1,4 +1,4 @@
-﻿using NewLife.AI.Embedding;
+using NewLife.AI.Embedding;
 using NewLife.Serialization;
 
 namespace NewLife.AI.Clients.OpenAI;
@@ -235,12 +235,14 @@ public partial class OpenAIChatClient : OpenAIClientBase,
         var dic = JsonParser.Decode(json);
         if (dic == null) return new VideoTaskSubmitResponse();
 
-        return new VideoTaskSubmitResponse
+        var resp = new VideoTaskSubmitResponse
         {
             TaskId = dic["id"] as String ?? dic["task_id"] as String,
             RequestId = dic["request_id"] as String,
             Status = dic["status"] as String,
         };
+        VideoResponseMetadata.Apply(dic, resp);
+        return resp;
     }
 
     /// <summary>解析视频任务状态响应</summary>
@@ -270,6 +272,8 @@ public partial class OpenAIChatClient : OpenAIClientBase,
 
         resp.ErrorCode = dic["error_code"] as String ?? dic["code"] as String;
         resp.ErrorMessage = dic["error_message"] as String ?? dic["message"] as String;
+        VideoResponseMetadata.Apply(dic, resp);
+        if (resp.VideoCount == null && resp.VideoUrls is { Length: > 0 } videoUrls) resp.VideoCount = videoUrls.Length;
 
         return resp;
     }

@@ -95,12 +95,14 @@ public partial class DashScopeChatClient
         if (dic == null) return new VideoTaskSubmitResponse();
 
         var output = dic["output"] as IDictionary<String, Object>;
-        return new VideoTaskSubmitResponse
+        var resp = new VideoTaskSubmitResponse
         {
             TaskId = output?["task_id"] as String,
             RequestId = dic["request_id"] as String,
             Status = output?["task_status"] as String,
         };
+        VideoResponseMetadata.Apply(dic, resp);
+        return resp;
     }
 
     /// <summary>解析 DashScope 视频任务状态响应</summary>
@@ -133,6 +135,8 @@ public partial class DashScopeChatClient
 
         resp.ErrorCode = output?["code"] as String ?? dic["code"] as String;
         resp.ErrorMessage = output?["message"] as String ?? dic["message"] as String;
+        VideoResponseMetadata.Apply(dic, resp);
+        if (resp.VideoCount == null && resp.VideoUrls is { Length: > 0 } urls) resp.VideoCount = urls.Length;
 
         return resp;
     }
