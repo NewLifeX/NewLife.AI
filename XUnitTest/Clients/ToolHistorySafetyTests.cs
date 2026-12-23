@@ -177,15 +177,16 @@ public class ToolHistorySafetyTests
     public async Task ToolStepLoop_ContextFold_MisplacesDeclaration_FallsBackToFullTools()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
+        inner.Enqueue(ToolRound(ToolDefinitionProvider.ToolName, "{\"names\":[\"beta\"]}"));
         inner.Enqueue(ToolRound("beta"));
         inner.Enqueue(ToolRound("alpha"));
         inner.Enqueue(Final("done"));
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("alpha"));
         provider.Tools.Add(Tool("beta"));
-        using var client = new ToolStepLoop(inner, provider)
+        using var client = new ToolStepLoop(inner, new ToolDefinitionProvider(), provider)
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { ToolDefinitionProvider.ToolName, "alpha" },
         };
         var request = new ChatRequest
         {
@@ -199,13 +200,13 @@ public class ToolHistorySafetyTests
         var response = await client.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(3, inner.Requests.Count);
-        // 第 2 次请求为原生追加：顶层仅 alpha，历史中含 beta 声明
-        Assert.Equal(["alpha"], Names(inner.Requests[1].Tools));
+        Assert.Equal(4, inner.Requests.Count);
+        // 第 2 次请求为原生追加：顶层仍是 loader+alpha，历史中含 beta 声明
+        Assert.Equal([ToolDefinitionProvider.ToolName, "alpha"], Names(inner.Requests[1].Tools));
         Assert.Contains(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         Assert.DoesNotContain(inner.MessageSnapshots[2], m => m.ToolAdditions is { Count: > 0 });
         // 折叠后声明被摘要隔开而失效，第 3 次请求立即回退顶层完整工具表并清理全部声明
-        Assert.Equal(["alpha", "beta"], Names(inner.Requests[2].Tools));
+        Assert.Equal([ToolDefinitionProvider.ToolName, "alpha", "beta"], Names(inner.Requests[2].Tools));
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[2]);
         Assert.Equal(ToolSetChange.Reset, update.Change);
         Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
@@ -222,7 +223,7 @@ public class ToolHistorySafetyTests
 
     private static String[] Names(IList<ChatTool>? tools) => tools == null ? [] : tools.Select(t => t.Function!.Name!).ToArray();
 
-    private static ChatResponse ToolRound(String toolName)
+    private static ChatResponse ToolRound(String toolName, String arguments = "{}")
     {
         var response = new ChatResponse { Object = "chat.completion" };
         var choice = response.Add(null, null, FinishReason.ToolCalls);
@@ -235,7 +236,7 @@ public class ToolHistorySafetyTests
                 {
                     Id = "c1",
                     Type = "function",
-                    Function = new FunctionCall { Name = toolName, Arguments = "{}" },
+                    Function = new FunctionCall { Name = toolName, Arguments = arguments },
                 }
             ],
         };

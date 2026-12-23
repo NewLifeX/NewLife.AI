@@ -11,10 +11,11 @@ internal sealed class ToolRequestPlan
     /// <summary>当前 SelectedTools 可见工具的路由表</summary>
     public Dictionary<String, IToolProvider> ToolMap { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>全部 Provider 注册的工具名（不受 SelectedTools 过滤）</summary>
+    /// <summary>允许的 Provider 工具名：已排除 HiddenToolNames 与仅客户端声明的同名工具（不受 SelectedTools 过滤，供按需装载）</summary>
     public HashSet<String> ProviderToolNames { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>入口声明隐藏的工具名集合。这些名字不算客户端工具，调用时走工具执行器返回不可用错误</summary>
+    /// <summary>入口声明隐藏的 Provider 工具名集合。这些名字不注入、不进入可装载范围，也不算客户端工具，调用时走工具执行器返回不可用错误；
+    /// 客户端在 options.Tools 中显式声明的同名工具按客户端工具透传，不计入本集合</summary>
     public ISet<String> HiddenToolNames { get; init; } = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>调用方通过 options.Tools 声明且没有服务端提供者的客户端工具名集合</summary>

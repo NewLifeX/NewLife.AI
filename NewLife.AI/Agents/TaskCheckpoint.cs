@@ -89,6 +89,18 @@ public class TaskCheckpoint
     /// <summary>累计耗时（毫秒）</summary>
     public Int64 ElapsedMs { get; set; }
 
+    /// <summary>任务级预算配置快照。恢复时若调用方未重新指定预算，则继续使用该上限</summary>
+    public RunBudget? Budget { get; set; }
+
+    /// <summary>任务级同名同参工具调用累计次数，跨外层轮次与审批恢复持久化</summary>
+    public IDictionary<String, Int32> ToolCallCounts { get; set; } = new Dictionary<String, Int32>(StringComparer.Ordinal);
+
+    /// <summary>任务级连续整轮失败次数（含已触发换思路提示后归零的计数）</summary>
+    public Int32 ConsecutiveFailureRounds { get; set; }
+
+    /// <summary>任务级连续错误轮次，仅在成功工具轮后归零</summary>
+    public Int32 ConsecutiveErrorRounds { get; set; }
+
     /// <summary>任务自定义状态（计划、待办、产物清单等）</summary>
     public IDictionary<String, Object?> State { get; set; } = new Dictionary<String, Object?>();
 

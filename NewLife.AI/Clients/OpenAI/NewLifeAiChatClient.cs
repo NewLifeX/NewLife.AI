@@ -156,13 +156,26 @@ public class NewLifeAIChatClient(AiClientOptions options) : OpenAIChatClient(opt
         if (dic["response"] is not IDictionary<String, Object> resp) return null;
         if (resp["usage"] is not IDictionary<String, Object> usage) return null;
 
+        // 与 CompletionUsage.ResolveCachedTokens 口径对齐：Responses 用 input_tokens_details，
+        // 同时兼容 Chat 字段、旧 DeepSeek prompt_cache_hit_tokens 与顶层 cached_tokens。
+        var inputDetails = usage.TryGetValue("input_tokens_details", out var ind) && ind is IDictionary<String, Object> inputDic
+            ? inputDic
+            : usage.TryGetValue("prompt_tokens_details", out var pnd) && pnd is IDictionary<String, Object> promptDic ? promptDic : null;
+        var outputDetails = usage.TryGetValue("output_tokens_details", out var outd) && outd is IDictionary<String, Object> outputDic
+            ? outputDic
+            : usage.TryGetValue("completion_tokens_details", out var cnd) && cnd is IDictionary<String, Object> completionDic ? completionDic : null;
+        var cached = inputDetails != null && inputDetails.TryGetValue("cached_tokens", out var ct) ? ct.ToInt() : 0;
+        if (cached <= 0 && usage.TryGetValue("prompt_cache_hit_tokens", out var hit)) cached = hit.ToInt();
+        if (cached <= 0 && usage.TryGetValue("cached_tokens", out var topCached)) cached = topCached.ToInt();
+
         return new UsageDetails
         {
             InputTokens = usage.TryGetValue("input_tokens", out var it) ? it.ToInt() : 0,
             OutputTokens = usage.TryGetValue("output_tokens", out var ot) ? ot.ToInt() : 0,
             TotalTokens = usage.TryGetValue("total_tokens", out var tt) ? tt.ToInt() : 0,
-            CachedInputTokens = usage.TryGetValue("input_tokens_details", out var ind) && ind is IDictionary<String, Object> inputDetails && inputDetails.TryGetValue("cached_tokens", out var ct) ? ct.ToInt() : 0,
-            ReasoningTokens = usage.TryGetValue("output_tokens_details", out var outd) && outd is IDictionary<String, Object> outputDetails && outputDetails.TryGetValue("reasoning_tokens", out var rt) ? rt.ToInt() : 0,
+            CachedInputTokens = cached,
+            CacheCreationTokens = inputDetails != null && inputDetails.TryGetValue("cache_creation_input_tokens", out var cc) ? cc.ToInt() : 0,
+            ReasoningTokens = outputDetails != null && outputDetails.TryGetValue("reasoning_tokens", out var rt) ? rt.ToInt() : 0,
         };
     }
     #endregion

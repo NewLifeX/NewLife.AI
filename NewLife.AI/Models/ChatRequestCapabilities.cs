@@ -24,7 +24,8 @@ public sealed record ChatRequestCapabilities
     /// <summary>是否支持把工具新增记录追加在历史中</summary>
     public Boolean ToolsInHistory { get; init; }
 
-    /// <summary>系统更新投递方式。未声明或未知时回退为顶部合并</summary>
+    /// <summary>系统更新投递方式（模型声明的请求意向）。未声明或未知时为顶部合并；
+    /// 是否真正历史内生效还必须由协议客户端通过 <see cref="ISystemHistorySupport"/> 确认，实际模式以核心的 <see cref="SystemSetUpdate"/> 记录为准</summary>
     public ChatSystemUpdateMode SystemMode => SystemInHistory ? ChatSystemUpdateMode.InHistory : ChatSystemUpdateMode.MergeAtTop;
 
     /// <summary>工具新增投递方式。优先历史内追加，其次仅新增；均未声明时发送全量工具表</summary>

@@ -220,9 +220,10 @@ public class AnthropicInlineToolHistoryTests
     [DisplayName("本地 Stub HTTP：两步工具循环保持顶层 tools 逐字节一致，线格式含 tool_addition，缓存用量累计正确")]
     public async Task ToolStepLoop_StubHttp_NativeAppend_WireFormatAndCacheUsage()
     {
-        const String firstJson = """{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5.5","content":[{"type":"tool_use","id":"toolu_1","name":"beta","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":5,"cache_read_input_tokens":40}}""";
-        const String finalJson = """{"id":"msg_2","type":"message","role":"assistant","model":"claude-sonnet-5.5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":120,"output_tokens":7,"cache_read_input_tokens":80}}""";
-        var handler = new RecordingHandler((_, index) => StubHttpMessageHandler.Json(index == 0 ? firstJson : finalJson));
+        const String firstJson = """{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5.5","content":[{"type":"tool_use","id":"toolu_1","name":"load_tool_definitions","input":{"names":["beta"]}}],"stop_reason":"tool_use","usage":{"input_tokens":100,"output_tokens":5,"cache_read_input_tokens":40}}""";
+        const String betaJson = """{"id":"msg_2","type":"message","role":"assistant","model":"claude-sonnet-5.5","content":[{"type":"tool_use","id":"toolu_2","name":"beta","input":{}}],"stop_reason":"tool_use","usage":{"input_tokens":110,"output_tokens":5,"cache_read_input_tokens":50}}""";
+        const String finalJson = """{"id":"msg_3","type":"message","role":"assistant","model":"claude-sonnet-5.5","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":120,"output_tokens":7,"cache_read_input_tokens":80}}""";
+        var handler = new RecordingHandler((_, index) => StubHttpMessageHandler.Json(index == 0 ? firstJson : index == 1 ? betaJson : finalJson));
         using var anthropic = new AnthropicChatClient(new AiClientOptions
         {
             Endpoint = "https://stub.local",
@@ -234,9 +235,9 @@ public class AnthropicInlineToolHistoryTests
         var provider = new DynamicProvider();
         provider.Tools.Add(Tool("alpha", "alpha desc", "x"));
         provider.Tools.Add(Tool("beta", "beta desc", "y"));
-        using var loop = new ToolStepLoop(step, provider)
+        using var loop = new ToolStepLoop(step, new ToolDefinitionProvider(), provider)
         {
-            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { "alpha" },
+            SelectedTools = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { ToolDefinitionProvider.ToolName, "alpha" },
             ToolSetting = new StubToolSetting(),
         };
         var request = new ChatRequest
@@ -249,7 +250,7 @@ public class AnthropicInlineToolHistoryTests
         var response = await loop.GetResponseAsync(request);
 
         Assert.Equal("done", response.Text);
-        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Equal(3, handler.Bodies.Count);
         Assert.Equal(["beta"], provider.Calls);
 
         using var firstDoc = JsonDocument.Parse(handler.Bodies[0]);
@@ -257,8 +258,10 @@ public class AnthropicInlineToolHistoryTests
         // 顶层 tools 在首步与追加步逐字节一致，且始终只有初始工具 alpha
         var firstTools = firstDoc.RootElement.GetProperty("tools").GetRawText();
         var secondTools = secondDoc.RootElement.GetProperty("tools").GetRawText();
+        using var thirdDoc = JsonDocument.Parse(handler.Bodies[2]);
         Assert.Equal(firstTools, secondTools);
-        Assert.Equal(["alpha"], firstDoc.RootElement.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray());
+        Assert.Equal(firstTools, thirdDoc.RootElement.GetProperty("tools").GetRawText());
+        Assert.Equal([ToolDefinitionProvider.ToolName, "alpha"], firstDoc.RootElement.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("name").GetString()).ToArray());
 
         // 首次请求没有系统消息块；追加步在工具结果之后出现 system + tool_addition + tool_definition
         Assert.Equal(["user"], firstDoc.RootElement.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("role").GetString()).ToArray());
@@ -285,9 +288,9 @@ public class AnthropicInlineToolHistoryTests
         // 两轮 cache_read_input_tokens 累计到最终 Usage.CachedInputTokens
         var chatResponse = Assert.IsAssignableFrom<ChatResponse>(response);
         Assert.NotNull(chatResponse.Usage);
-        Assert.Equal(120, chatResponse.Usage!.CachedInputTokens);
-        Assert.Equal(340, chatResponse.Usage.InputTokens);
-        Assert.Equal(352, chatResponse.Usage.TotalTokens);
+        Assert.Equal(170, chatResponse.Usage!.CachedInputTokens);
+        Assert.Equal(500, chatResponse.Usage.InputTokens);
+        Assert.Equal(517, chatResponse.Usage.TotalTokens);
     }
 
     private static String[] SplitBeta(String value)

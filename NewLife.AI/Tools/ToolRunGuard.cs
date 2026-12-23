@@ -35,7 +35,7 @@ internal sealed class ToolRunGuard
     /// <summary>模型调用前的预算检查。超限时把终止原因写进本次运行状态</summary>
     public Boolean IsModelBudgetExhausted(RunBudget? budget, ToolStepRunState state)
     {
-        if (!_getBudgetPolicy().IsModelBudgetExhausted(budget, state.ModelCalls, state.Watch.Elapsed)) return false;
+        if (!_getBudgetPolicy().IsModelBudgetExhausted(budget, state.InitialModelCalls + state.ModelCalls, state.InitialElapsed + state.Watch.Elapsed)) return false;
         state.StopReason = ToolLoopStopReason.BudgetExhausted;
         state.BudgetExhausted = true;
         return true;
@@ -44,7 +44,7 @@ internal sealed class ToolRunGuard
     /// <summary>工具调用前的预算检查。通过时累计工具调用数；超限时置终止原因并返回 false</summary>
     public Boolean TryReserveToolCall(RunBudget? budget, ToolStepRunState state)
     {
-        if (!_getBudgetPolicy().TryReserveToolCall(budget, state.ToolCalls, state.Watch.Elapsed))
+        if (!_getBudgetPolicy().TryReserveToolCall(budget, state.InitialToolCalls + state.ToolCalls, state.InitialElapsed + state.Watch.Elapsed))
         {
             state.StopReason = ToolLoopStopReason.BudgetExhausted;
             state.BudgetExhausted = true;

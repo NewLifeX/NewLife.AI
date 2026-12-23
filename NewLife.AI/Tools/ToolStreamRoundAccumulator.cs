@@ -28,11 +28,8 @@ internal sealed class ToolStreamRoundAccumulator
     /// <summary>本轮合并后的 Usage，可能为空</summary>
     public UsageDetails? Usage { get; private set; }
 
-    /// <summary>Anthropic 思考签名</summary>
-    public String? ThinkingSignature { get; private set; }
-
-    /// <summary>Anthropic redacted_thinking 数据</summary>
-    public List<String>? RedactedThinking { get; private set; }
+    /// <summary>本轮累积的协议回放字段（思考签名、redacted_thinking、Gemini 思考签名等白名单字段）</summary>
+    public IDictionary<String, Object?> ReplayItems { get; } = new Dictionary<String, Object?>(StringComparer.Ordinal);
 
     /// <summary>本轮聚合正文</summary>
     public String? Content { get; private set; }
@@ -58,7 +55,9 @@ internal sealed class ToolStreamRoundAccumulator
                 if (!FinishReason.EqualIgnoreCase("tool_calls", "stop"))
                     FinishReason = fr;
             }
-            var delta = choice.Delta;
+            // 多数协议用 delta 分片，但部分网关或适配器会在最后一块直接给完整 Message；
+            // 把它按同一轮内容读取，避免“用户看到了文字、工具循环却认为正文为空”而误触发空终局兜底。
+            var delta = choice.Delta ?? choice.Message;
             if (delta != null)
             {
                 // 累积正文内容（供追加 assistant 消息）
@@ -69,14 +68,8 @@ internal sealed class ToolStreamRoundAccumulator
                 if (!delta.ReasoningContent.IsNullOrEmpty())
                     _reasoningSb.Append(delta.ReasoningContent);
 
-                // 累积 Anthropic 思考签名与 redacted_thinking 数据（多轮/工具轮次原样回传必需）
-                if (delta["Signature"] is String sig && !sig.IsNullOrEmpty())
-                    ThinkingSignature = sig;
-                if (delta["RedactedThinking"] is IList<String> reds)
-                {
-                    RedactedThinking ??= [];
-                    RedactedThinking.AddRange(reds);
-                }
+                // 累积各协议需要原样回放的签名类字段；只保留白名单，展示字段不得进入历史
+                ToolReplayItems.Merge(ReplayItems, delta.Items);
 
                 // 合并流式 tool_calls 增量
                 if (delta.ToolCalls != null)
@@ -163,59 +156,12 @@ internal sealed class ToolStreamRoundAccumulator
             choice.Message ??= new ChatMessage { Role = "assistant" };
             choice.Message.ToolCalls = ToolCalls.ToList();
         }
+        if (choice.Message != null && ReplayItems.Count > 0)
+            choice.Message.Items = ToolReplayItems.CopyFrom(ReplayItems);
         return response;
     }
 
     /// <summary>合并流式 tool_call 增量到收集列表。OpenAI 流式协议中 tool_calls 分块到达</summary>
     private static void MergeToolCallDelta(List<ToolCall> collector, ToolCall delta)
-    {
-        if (delta == null) return;
-
-        ToolCall? existing = null;
-        if (!String.IsNullOrEmpty(delta.Id))
-            existing = collector.FirstOrDefault(t => t.Id == delta.Id);
-        if (existing == null && delta.Index != null)
-            existing = collector.FirstOrDefault(t => t.Index == delta.Index);
-        if (existing == null && !String.IsNullOrEmpty(delta.Id))
-            existing = collector.LastOrDefault(t => t.Id.IsNullOrEmpty()); // 首块无 Id、后续才补 Id 的网关
-        if (existing == null && String.IsNullOrEmpty(delta.Id) && delta.Index == null && collector.Count > 0)
-            existing = collector[^1];  // 兜底取最后一个（单工具调用时常见）
-
-        if (existing == null)
-        {
-            // 首块可能无 Id（部分网关只发 index 或两者都不带），无 Id 也需创建条目，
-            // 否则该工具调用的所有后续增量块都会因收集器为空而丢失（A-73）
-            collector.Add(new ToolCall
-            {
-                Index = delta.Index,
-                Id = delta.Id ?? String.Empty,
-                Type = delta.Type,
-                Function = new FunctionCall
-                {
-                    Name = delta.Function?.Name ?? String.Empty,
-                    Arguments = delta.Function?.Arguments ?? String.Empty,
-                },
-            });
-            return;
-        }
-
-        if (existing.Id.IsNullOrEmpty() && !String.IsNullOrEmpty(delta.Id))
-            existing.Id = delta.Id;
-        if (existing?.Function != null && delta.Function != null)
-        {
-            if (!String.IsNullOrEmpty(delta.Function.Name))
-            {
-                // 有些协议（Anthropic/Bedrock 流式）每个参数分片都重复完整工具名，不能直接追加；
-                // 同时兼容少数网关首块给前缀、后续给完整名或短分片的形态。
-                var name = existing.Function.Name;
-                var deltaName = delta.Function.Name;
-                if (String.IsNullOrEmpty(name) || deltaName.StartsWith(name, StringComparison.Ordinal))
-                    existing.Function.Name = deltaName;
-                else if (!name.EndsWith(deltaName, StringComparison.Ordinal) && !name.Contains(deltaName, StringComparison.Ordinal))
-                    existing.Function.Name = name + deltaName;
-            }
-            if (!String.IsNullOrEmpty(delta.Function.Arguments))
-                existing.Function.Arguments += delta.Function.Arguments;
-        }
-    }
+        => ToolCallDeltaMerger.Merge(collector, delta);
 }

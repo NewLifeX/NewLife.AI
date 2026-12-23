@@ -1016,6 +1016,8 @@ public class OpenAIResponsesStreamEncoder
         var events = new List<String>();
         // 成功完成或失败后都是终态，晚到事件不再输出，避免 terminal 事件之后再有帧。
         if (_completed || _failed) return events;
+        // 服务端工具循环已执行的内部工具事件只属于 Web 轨迹，不能编码成客户端 function_call 输出项。
+        if (ev.IsInternal && ev.Type is "tool_call_start" or "tool_call_done" or "tool_call_error") return events;
 
         if (ev.Usage != null) _usage = ev.Usage;
 

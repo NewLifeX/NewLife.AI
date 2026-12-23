@@ -19,6 +19,9 @@ public class ChatFlowResult
     /// <summary>工具调用记录</summary>
     public IList<ToolCallDto> ToolCalls { get; set; } = [];
 
+    /// <summary>待客户端执行的工具调用。仅包含本轮需要交给客户端执行的调用；服务端工具循环已执行/待审批的调用不在其中</summary>
+    public IList<ToolCallDto> ClientToolCalls { get; set; } = [];
+
     /// <summary>服务端工具调用原始 JSON。供网关等适配器原样透传</summary>
     public String? ServerToolCalls { get; set; }
 
@@ -36,4 +39,7 @@ public class ChatFlowResult
 
     /// <summary>上游 Retry-After 等待秒数（若上游错误响应提供）；无则 null</summary>
     public Int32? RetryAfterSeconds { get; set; }
+
+    /// <summary>本轮系统增量投递的能力契约与实际结果（requested/effective/fallbackReason）</summary>
+    public SystemSetUpdate? SystemSetUpdate { get; set; }
 }

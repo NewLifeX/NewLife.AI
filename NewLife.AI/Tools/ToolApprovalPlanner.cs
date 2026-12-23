@@ -56,6 +56,9 @@ internal static class ToolApprovalPlanner
             if (request.ToolName.IsNullOrEmpty()) request.ToolName = targetName;
             else request.ToolName = ToolNameHelper.Resolve(request.ToolName, providers);
             request.Arguments ??= targetArgs;
+            // 无参数工具在部分协议中以 null/空串到达；审批单统一记录空对象，避免恢复时把合法无参调用误判为缺少原参数。
+            // 旧检查点中仍然缺失 Arguments 的审批单不做兜底，恢复时按失败关闭处理。
+            if (request.Arguments.IsNullOrWhiteSpace()) request.Arguments = "{}";
             requests.Add(request);
         }
 

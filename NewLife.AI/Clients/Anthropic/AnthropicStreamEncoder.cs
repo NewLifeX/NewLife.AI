@@ -81,6 +81,8 @@ public class AnthropicStreamEncoder
         var events = new List<String>();
         // 成功或失败终态一旦产生，后续晚到事件全部忽略，避免终态之后继续下发流事件。
         if (_stopped) return events;
+        // 服务端工具循环已执行的内部工具事件只属于 Web 轨迹，不能编码成客户端 tool_use 块。
+        if (ev.IsInternal && ev.Type is "tool_call_start" or "tool_call_done" or "tool_call_error") return events;
 
         switch (ev.Type)
         {

@@ -89,6 +89,40 @@ data:[DONE]
     }
 
     [Fact]
+    [DisplayName("Responses 路径_流式_读取 input_tokens_details.cached_tokens 与旧缓存字段")]
+    public async Task ResponsesPath_Stream_ResolvesCachedInputTokens()
+    {
+        const String sse = """
+event: response.completed
+data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110,"input_tokens_details":{"cached_tokens":60}}}}
+
+""";
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(sse));
+        using var client = CreateClient(handler);
+
+        UsageDetails? usage = null;
+        await foreach (var chunk in client.ResponsesStreamAsync(CreateRequest()))
+            usage ??= chunk.Usage;
+
+        Assert.NotNull(usage);
+        Assert.Equal(100, usage!.InputTokens);
+        Assert.Equal(60, usage.CachedInputTokens);
+        Assert.Contains("/v1/responses", handler.LastRequestUrl!);
+
+        // 旧 DeepSeek prompt_cache_hit_tokens 回退映射
+        const String legacySse = """
+event: response.completed
+data: {"type":"response.completed","response":{"usage":{"input_tokens":50,"output_tokens":5,"total_tokens":55,"prompt_cache_hit_tokens":20}}}
+
+""";
+        using var legacyClient = CreateClient(new StubHttpMessageHandler(_ => StubHttpMessageHandler.Sse(legacySse)));
+        UsageDetails? legacyUsage = null;
+        await foreach (var chunk in legacyClient.ResponsesStreamAsync(CreateRequest()))
+            legacyUsage ??= chunk.Usage;
+        Assert.Equal(20, legacyUsage!.CachedInputTokens);
+    }
+
+    [Fact]
     [DisplayName("OpenAI路径_流式_错误对象_抛异常不静默")]
     public async Task OpenAiPath_Stream_ErrorObject_Throws()
     {

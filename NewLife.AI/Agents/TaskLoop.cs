@@ -47,6 +47,10 @@ public class TaskLoopOptions
     /// <summary>连续无进展轮数上限。默认 3；0 或负数表示不检测</summary>
     public Int32 MaxConsecutiveNoProgress { get; set; } = 3;
 
+    /// <summary>任务级运行预算，模型/工具调用数与耗时为整个任务累计。为 null 时沿用 <see cref="IToolSetting"/> 实现上的预算</summary>
+    /// <remarks>模型调用次数、工具调用总数、运行时长按任务累计；同名同参重复调用与连续错误状态跨外层轮次、审批恢复共享。</remarks>
+    public RunBudget? Budget { get; set; }
+
     /// <summary>反馈消息的角色。默认 user</summary>
     public String FeedbackRole { get; set; } = "user";
 
@@ -212,10 +216,15 @@ public class TaskLoop
     /// <summary>任务循环选项</summary>
     public TaskLoopOptions Options { get; set; } = new();
 
+    /// <summary>任务级运行预算的便捷入口。优先级低于 <see cref="TaskLoopOptions.Budget"/>，高于 <see cref="IToolRunBudgetSetting"/> 上的预算</summary>
+    public RunBudget? Budget { get; set; }
+
     /// <summary>工具审批提供者。需要配合 <see cref="TaskLoopOptions.DeferApprovals"/> 使用</summary>
     public IToolApprovalProvider? ApprovalProvider { get; set; }
 
     /// <summary>使用自定义 Agent 执行委托构造任务循环</summary>
+    /// <remarks>此入口只能按委托每次返回的响应计数（无 ToolRun 时记一次模型调用）；委托内部若自行进行多次模型/工具调用，
+    /// 预算与重复调用治理由该委托负责。需要完整的任务级模型、工具、时长预算时，请使用接收 <see cref="IChatClient"/> 的构造入口。</remarks>
     /// <param name="runAgent">执行一轮 Agent 的委托；返回本轮模型响应</param>
     public TaskLoop(Func<IList<ChatMessage>, CancellationToken, Task<IChatResponse>> runAgent)
     {
@@ -257,6 +266,15 @@ public class TaskLoop
             LeaveOpen = true,
         };
 
+        var budget = Options.Budget ?? Budget ?? (_toolSetting as IToolRunBudgetSetting)?.Budget;
+        var budgetLedger = new ToolBudgetLedger();
+        var budgetPolicy = new StepBudgetPolicy();
+        var watch = Stopwatch.StartNew();
+        var elapsedOffset = TimeSpan.Zero;
+        TimeSpan Elapsed() => elapsedOffset + watch.Elapsed;
+        var totalModelCalls = 0;
+        var totalToolCalls = 0;
+
         Task<IChatResponse> RunAgentAsync(IList<ChatMessage> messages, CancellationToken token)
         {
             if (toolClient == null) return _runAgent!(messages, token);
@@ -266,6 +284,16 @@ public class TaskLoop
             toolClient.DeferApprovals = Options.DeferApprovals;
             toolClient.PendingApprovals = Options.PendingApprovals;
             toolClient.ApprovalResponses = Options.ApprovalResponses;
+            // 把任务级预算与已消耗基线注入本轮工具循环，使模型/工具/耗时/重复调用都按任务剩余额度约束。
+            // 预算对象只读使用；0 仍表示该项不限制，因此不能把“剩余 0”折成 0 传给内层。
+            toolClient.Budget = budget;
+            toolClient.BudgetLedger = budget == null ? null : budgetLedger;
+            if (budget != null)
+            {
+                budgetLedger.ModelCallsBefore = totalModelCalls;
+                budgetLedger.ToolCallsBefore = totalToolCalls;
+                budgetLedger.ElapsedBefore = Elapsed();
+            }
             return toolClient.GetResponseAsync(ChatRequest.Create(messages, Options.ChatOptions), token);
         }
 
@@ -274,14 +302,8 @@ public class TaskLoop
             messages.Add(new ChatMessage { Role = "system", Content = systemPrompt });
         messages.Add(new ChatMessage { Role = "user", Content = goal });
 
-        var watch = Stopwatch.StartNew();
-        var elapsedOffset = TimeSpan.Zero;
-        TimeSpan Elapsed() => elapsedOffset + watch.Elapsed;
-
         var maxIterations = Options.MaxIterations > 0 ? Options.MaxIterations : 10;
         var maxNoProgress = Options.MaxConsecutiveNoProgress;
-        var totalModelCalls = 0;
-        var totalToolCalls = 0;
         var noProgress = 0;
         String? lastOutput = null;
         String? lastFeedback = null;
@@ -301,6 +323,15 @@ public class TaskLoop
                 lastOutput = checkpoint.LastOutput;
                 lastFeedback = checkpoint.LastEvaluation?.Feedback;
                 elapsedOffset = TimeSpan.FromMilliseconds(checkpoint.ElapsedMs);
+                if (budget == null) budget = CloneBudget(checkpoint.Budget);
+                if (checkpoint.ToolCallCounts is { Count: > 0 })
+                {
+                    budgetLedger.CallCounts.Clear();
+                    foreach (var item in checkpoint.ToolCallCounts)
+                        budgetLedger.CallCounts[item.Key] = item.Value;
+                }
+                budgetLedger.Failure.ConsecutiveFailureRounds = checkpoint.ConsecutiveFailureRounds;
+                budgetLedger.Failure.ConsecutiveErrorRounds = checkpoint.ConsecutiveErrorRounds;
                 if (checkpoint.State is { Count: > 0 })
                 {
                     Options.State.Clear();
@@ -348,6 +379,26 @@ public class TaskLoop
             yield break;
         }
 
+        Boolean IsBudgetExhausted()
+        {
+            if (budget == null) return false;
+            var elapsed = Elapsed();
+            return budgetPolicy.IsModelBudgetExhausted(budget, totalModelCalls, elapsed)
+                || !budgetPolicy.TryReserveToolCall(budget, totalToolCalls, elapsed);
+        }
+
+        Boolean CanResumeApprovals(Int32 iteration)
+        {
+            if (iteration != startIteration || Options.PendingApprovals.Count == 0 || budget == null) return false;
+
+            // 审批恢复执行的是上一轮已经由模型发起的挂起调用：只允许在模型额度恰好用尽时继续，
+            // 工具额度与时长仍必须有余量；进入内层后仍会重新检查同一套守卫。
+            return budget.MaxModelCalls > 0
+                && totalModelCalls >= budget.MaxModelCalls
+                && (budget.MaxDuration <= TimeSpan.Zero || Elapsed() < budget.MaxDuration)
+                && (budget.MaxToolCalls <= 0 || totalToolCalls < budget.MaxToolCalls);
+        }
+
         async Task SaveCheckpointAsync(Int32 current, TaskStep currentStep)
         {
             var store = Options.CheckpointStore;
@@ -373,6 +424,10 @@ public class TaskLoop
                     TotalModelCalls = totalModelCalls,
                     TotalToolCalls = totalToolCalls,
                     ElapsedMs = (Int64)Elapsed().TotalMilliseconds,
+                    Budget = CloneBudget(budget),
+                    ToolCallCounts = new Dictionary<String, Int32>(budgetLedger.CallCounts, StringComparer.Ordinal),
+                    ConsecutiveFailureRounds = budgetLedger.Failure.ConsecutiveFailureRounds,
+                    ConsecutiveErrorRounds = budgetLedger.Failure.ConsecutiveErrorRounds,
                     State = Options.State,
                     PendingApprovals = currentStep.ToolRun?.PendingApprovals?.ToList() ?? Options.PendingApprovals,
                 }, cancellationToken).ConfigureAwait(false);
@@ -401,6 +456,22 @@ public class TaskLoop
                 yield return timeoutStep;
                 yield break;
             }
+
+            if (IsBudgetExhausted() && !CanResumeApprovals(iteration))
+            {
+                var budgetStep = new TaskStep
+                {
+                    Iteration = iteration,
+                    StopReason = TaskLoopStopReason.BudgetExhausted,
+                    TotalModelCalls = totalModelCalls,
+                    TotalToolCalls = totalToolCalls,
+                    Elapsed = Elapsed(),
+                };
+                await SaveCheckpointAsync(iteration, budgetStep).ConfigureAwait(false);
+                yield return budgetStep;
+                yield break;
+            }
+
             async Task<(TaskStep Step, Boolean Stop)> RunIterationAsync(Int32 current)
             {
                 var response = await RunAgentAsync(messages, cancellationToken).ConfigureAwait(false);
@@ -414,6 +485,13 @@ public class TaskLoop
                     // 只保存外层消息会在恢复时找不到待审批调用所挂的 assistant 消息
                     if (toolRun.Messages is { Count: > 0 })
                         messages = toolRun.Messages.ToList();
+                    // 已消费的旧待审批单不能带入下一轮重复执行；保留本次工具循环新产生的待审批单
+                    Options.PendingApprovals = toolRun.PendingApprovals?.ToList() ?? [];
+                }
+                else
+                {
+                    // 自定义 RunAgent 或未进入工具循环的普通响应：一次返回视为一次模型调用
+                    totalModelCalls++;
                 }
 
                 if (!output.IsNullOrEmpty())
@@ -440,7 +518,14 @@ public class TaskLoop
                     currentStep.StopReason = TaskLoopStopReason.Cancelled;
                     return (currentStep, true);
                 }
-                if (toolRun?.StopReason == ToolLoopStopReason.BudgetExhausted)
+                if (toolRun?.StopReason is ToolLoopStopReason.BudgetExhausted or ToolLoopStopReason.MaxConsecutiveErrors)
+                {
+                    currentStep.StopReason = TaskLoopStopReason.BudgetExhausted;
+                    return (currentStep, true);
+                }
+
+                // 任务级预算在每轮返回后重新按累计值检查；达到上限即停止，不再发起下一轮或调用评估器
+                if (IsBudgetExhausted())
                 {
                     currentStep.StopReason = TaskLoopStopReason.BudgetExhausted;
                     return (currentStep, true);
@@ -528,6 +613,23 @@ public class TaskLoop
             yield return result.Step;
             if (result.Stop) yield break;
         }
+    }
+
+    /// <summary>复制运行预算，避免检查点与内层运行共享可变配置引用</summary>
+    /// <param name="budget">原预算，可为 null</param>
+    /// <returns>预算副本；原值为 null 时返回 null</returns>
+    private static RunBudget? CloneBudget(RunBudget? budget)
+    {
+        if (budget == null) return null;
+
+        return new RunBudget
+        {
+            MaxModelCalls = budget.MaxModelCalls,
+            MaxToolCalls = budget.MaxToolCalls,
+            MaxDuration = budget.MaxDuration,
+            MaxRepeatedCalls = budget.MaxRepeatedCalls,
+            MaxConsecutiveErrorRounds = budget.MaxConsecutiveErrorRounds,
+        };
     }
 }
 

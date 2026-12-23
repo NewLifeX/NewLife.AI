@@ -156,6 +156,15 @@ public static class ChatContextKeys
     /// <summary>步骤循环本步的工具集投影结果（<see cref="NewLife.AI.Tools.ToolSetUpdate"/>）。工具集发生变化时写入，供请求观察者记录 toolset.change</summary>
     public const String ToolSetUpdate = "ChatContext.ToolSetUpdate";
 
+    /// <summary>本轮系统增量投递的能力契约与实际结果（<see cref="SystemSetUpdate"/>）。由核心在合并系统段时写入，供请求观察者记录 requested/effective/fallbackReason</summary>
+    public const String SystemSetUpdate = "ChatContext.SystemSetUpdate";
+
+    /// <summary>显式全量工具模式。审批恢复保存的 SelectedTools 为 null 时用于恢复“不筛选”的原始语义，不能与空集合混淆</summary>
+    public const String FullToolSet = "ChatContext.FullToolSet";
+
+    /// <summary>系统增量能力的最终结果副本。请求观察者会清空待记录的 SystemSetUpdate，应用结果必须从这个稳定键读取</summary>
+    public const String SystemSetUpdateResult = "ChatContext.SystemSetUpdateResult";
+
     /// <summary>本轮隐藏的工具名称集合。用于入口在工具目录与选择阶段排除不适合当前场景的工具</summary>
     public const String HiddenToolNames = "ChatContext.HiddenToolNames";
 

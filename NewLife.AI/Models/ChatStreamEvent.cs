@@ -1,4 +1,4 @@
-using NewLife.Log;
+﻿using NewLife.Log;
 
 namespace NewLife.AI.Models;
 
@@ -76,6 +76,10 @@ public class ChatStreamEvent
 
     /// <summary>服务端工具调用链。server_tool_calls 事件专用，服务商返回的原始 JSON 数组（含 signature）</summary>
     public String? ServerToolCalls { get; set; }
+
+    /// <summary>是否服务端内部工具事件。服务端工具循环已执行完工具后产生的 tool_call_* 仅用于 Web 轨迹/进度展示，
+    /// 网关协议层不得把它们当作客户端待执行工具下发，也不得据此提前输出工具结束原因</summary>
+    public Boolean IsInternal { get; set; }
     #endregion
 
     #region 工厂方法

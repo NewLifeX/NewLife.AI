@@ -24,10 +24,13 @@ internal sealed class ToolRequestComposer
     /// <summary>聚合工具定义与路由；工具为空时只返回目录信息，不构造请求选项</summary>
     public ToolRequestPlan CreatePlan(IChatRequest request)
     {
-        var (mergedTools, toolMap, providerToolNames, clientToolNames) = GetMergedTools(request);
         var hiddenToolNames = request[ChatContextKeys.HiddenToolNames] is IEnumerable<String> hidden
             ? new HashSet<String>(hidden, StringComparer.OrdinalIgnoreCase)
             : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        var (mergedTools, toolMap, providerToolNames, clientToolNames) = GetMergedTools(request, hiddenToolNames);
+        // 客户端在 options.Tools 中显式声明的工具归客户端执行：这些名字不算入口隐藏项，整轮透传由客户端处理；
+        // 服务端注入/装载范围已经在 GetMergedTools 内按完整隐藏集合排除。
+        hiddenToolNames.ExceptWith(clientToolNames);
         if (mergedTools.Count == 0)
             return new ToolRequestPlan
             {
@@ -60,28 +63,36 @@ internal sealed class ToolRequestComposer
     }
 
     /// <summary>聚合所有提供者的工具定义，合并 options.Tools，同时建立工具名到 Provider 的路由字典与全部 Provider 工具名集合</summary>
-    private (List<ChatTool> tools, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames, HashSet<String> clientToolNames) GetMergedTools(IChatRequest? options)
+    private (List<ChatTool> tools, Dictionary<String, IToolProvider> toolMap, HashSet<String> providerToolNames, HashSet<String> clientToolNames) GetMergedTools(IChatRequest? options, HashSet<String> hiddenToolNames)
     {
         var tools = new List<ChatTool>();
         var toolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
         var clientToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-        // 全部 Provider 注册的工具路由（不受 SelectedTools 过滤），用于识别服务端工具与同名客户端工具
+        // 允许的 Provider 工具路由：先排除入口隐藏项（如网关白名单之外的工具），再补充指向允许目标的别名。
+        // 隐藏项既不能注入、也不能进入 ProviderToolNames 被按需装载，更不能路由到服务端执行。
         var providerNames = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in _providers)
         {
             foreach (var t in provider.GetTools(null))
             {
                 var n = t.Function?.Name;
-                if (!n.IsNullOrEmpty() && !providerNames.ContainsKey(n))
+                if (!n.IsNullOrEmpty() && !hiddenToolNames.Contains(n) && !providerNames.ContainsKey(n))
                     providerNames[n] = provider;
             }
-            // 服务端别名虽不进 tools Schema，仍是可路由的服务端工具；不能让模型在历史/旧名称中调用时被误判为客户端工具。
+        }
+        foreach (var provider in _providers)
+        {
+            // 服务端别名虽不进 tools Schema，仍是可路由的服务端工具；只有目标工具获准时才保留，
+            // 避免通过旧别名识别/装载/路由已隐藏的工具。
             if (provider is ToolRegistry registry)
             {
                 foreach (var alias in registry.Aliases.Keys)
                 {
-                    if (!alias.IsNullOrEmpty() && !providerNames.ContainsKey(alias))
+                    if (alias.IsNullOrEmpty() || hiddenToolNames.Contains(alias) || providerNames.ContainsKey(alias)) continue;
+
+                    var target = registry.ResolveName(alias);
+                    if (!target.IsNullOrEmpty() && providerNames.ContainsKey(target))
                         providerNames[alias] = provider;
                 }
             }
@@ -91,7 +102,7 @@ internal sealed class ToolRequestComposer
             foreach (var t in provider.GetTools(_getSelectedTools()))
             {
                 var name = t.Function?.Name;
-                if (name == null || !seen.Add(name)) continue;
+                if (name == null || hiddenToolNames.Contains(name) || !seen.Add(name)) continue;
 
                 tools.Add(t);
                 toolMap[name] = provider;
@@ -99,16 +110,17 @@ internal sealed class ToolRequestComposer
         }
         if (options?.Tools != null)
         {
-            // options.Tools 中的工具尝试按名字路由到已有 Provider（同名 StarChat 优先）；
-            // 路由不到且非 Provider 注册 → 客户端工具，整轮透传由客户端执行
+            // 已在允许的服务端工具表中（toolMap）才走服务端路由；否则一律按客户端工具整轮透传。
+            // 隐藏/未获准的 Provider 候选不会因客户端同名声明被重新路由到服务端执行；客户端已声明的同名工具仍保留在客户端侧。
             foreach (var t in options.Tools)
             {
                 var name = t.Function?.Name;
-                if (!name.IsNullOrEmpty() && !toolMap.ContainsKey(name) && providerNames.TryGetValue(name, out var owner))
-                    toolMap[name] = owner;
-                else if (!name.IsNullOrEmpty() && !providerNames.ContainsKey(name))
+                if (!name.IsNullOrEmpty() && !toolMap.ContainsKey(name))
                 {
-                    _writeLog("Tool {0} in options.Tools has no provider route; it will be passed through to the client", [name]);
+                    if (providerNames.ContainsKey(name))
+                        _writeLog("Tool {0} in options.Tools is not in the allowed server tool set; it will be passed through to the client", [name]);
+                    else
+                        _writeLog("Tool {0} in options.Tools has no provider route; it will be passed through to the client", [name]);
                     clientToolNames.Add(name!);
                 }
                 tools.Add(t);
@@ -124,7 +136,15 @@ internal sealed class ToolRequestComposer
         }
 
         // 工具描述按当前界面语言本地化后再提交 LLM（英文源文 + 词表，缺译文回退源文）
-        return (ToolSchemaLocalizer.Localize(tools), toolMap, [.. providerNames.Keys], clientToolNames);
+        // ProviderToolNames 只包含允许的服务端工具（排除入口隐藏项与客户端声明且未获服务端路由的同名工具），
+        // definitionRequests 的 available 因此也只含允许装载的定义。
+        var providerToolNames = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in providerNames.Keys)
+        {
+            if (!clientToolNames.Contains(name) || toolMap.ContainsKey(name))
+                providerToolNames.Add(name);
+        }
+        return (ToolSchemaLocalizer.Localize(tools), toolMap, providerToolNames, clientToolNames);
     }
 
     /// <summary>克隆 ChatOptions 并注入合并后的工具列表（不修改调用方的原始选项）</summary>

@@ -59,6 +59,21 @@ public class ToolRunResult
     /// <summary>等待人工审批的工具调用。非空时终止原因为 <see cref="ToolLoopStopReason.WaitingForApproval"/></summary>
     public IList<ToolApprovalRequest> PendingApprovals { get; set; } = [];
 
+    /// <summary>宿主任命的本轮所属任务标识。审批检查点据此只阻塞所属任务，普通对话不占用整个会话的任务闸门</summary>
+    public String? TaskId { get; set; }
+
+    /// <summary>是否已由宿主显式采集过 TaskId。新检查点的空值表示“确无归属”；只有 false 才是升级前未采集的旧数据，可从助手行兜底</summary>
+    public Boolean OwnerCaptured { get; set; }
+
+    /// <summary>本次运行实际使用的工具选择集合（含按需装载后加入的工具）。null 表示全量模式；宿主恢复审批时应原样带回，避免已装载工具在下一段变成不可用或把全量误收窄为空集合</summary>
+    public IList<String>? SelectedTools { get; set; }
+
+    /// <summary>本轮执行身份。宿主保存审批检查点时写入，恢复时复用，保证同一助手消息的审批前后属于同一轨迹 attempt</summary>
+    public Int64 TurnId { get; set; }
+
+    /// <summary>本轮执行首次采集时间，与 <see cref="TurnId"/> 配套用于恢复同一轨迹身份</summary>
+    public DateTime TurnTime { get; set; }
+
     /// <summary>出错时的错误摘要</summary>
     public String? Error { get; set; }
 }

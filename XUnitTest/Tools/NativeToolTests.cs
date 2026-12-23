@@ -132,16 +132,20 @@ public class NativeToolTests
         private readonly String _toolName;
         private readonly String _toolArgs;
         private readonly String _forcedReply;
+        private readonly CancellationTokenSource? _cancelOnEmpty;
         private Int32 _callCount;
 
         /// <summary>最近一次请求，供断言强制轮携带提示</summary>
         public IChatRequest LastRequest { get; private set; }
 
-        public ToolCallThenEmptyClient(String toolName, String toolArgs, String forcedReply)
+        public Int32 Calls => _callCount;
+
+        public ToolCallThenEmptyClient(String toolName, String toolArgs, String forcedReply, CancellationTokenSource? cancelOnEmpty = null)
         {
             _toolName = toolName;
             _toolArgs = toolArgs;
             _forcedReply = forcedReply;
+            _cancelOnEmpty = cancelOnEmpty;
         }
 
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken ct = default)
@@ -183,6 +187,7 @@ public class NativeToolTests
             }
             else if (_callCount == 2)
             {
+                _cancelOnEmpty?.Cancel();
                 // 第二次调用：模型放弃，返回空内容（无工具调用）
                 resp = new ChatResponse
                 {
@@ -417,6 +422,26 @@ public class NativeToolTests
             m.Role == "user" && (
                 (m.Content as String)?.Contains("最终回答") == true ||
                 (m.Content as String)?.Contains("final answer", StringComparison.OrdinalIgnoreCase) == true));
+    }
+
+    [Fact]
+    [DisplayName("ToolChatClient 空终局兜底：取消已请求时不得再发起强制回答调用")]
+    public async Task ToolChatClient_EmptyFinalReply_Cancelled_DoesNotForceAnotherCall()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools(new MathToolService());
+        using var cts = new CancellationTokenSource();
+        var innerClient = new ToolCallThenEmptyClient(
+            toolName: "add_numbers",
+            toolArgs: "{\"a\":10,\"b\":20}",
+            forcedReply: "不应被调用",
+            cancelOnEmpty: cts);
+        var nativeClient = new ToolChatClient(innerClient, (IToolProvider)registry);
+
+        var response = await nativeClient.GetResponseAsync("10 + 20 等于多少？", cancellationToken: cts.Token);
+
+        Assert.Equal(2, innerClient.Calls);
+        Assert.True(String.IsNullOrEmpty(response.Messages?.FirstOrDefault()?.Message?.Content as String));
     }
 
     [Fact]
