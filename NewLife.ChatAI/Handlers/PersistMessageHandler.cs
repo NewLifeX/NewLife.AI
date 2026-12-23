@@ -171,12 +171,30 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                 }
                 else
                 {
-                    userMessage.SystemHead = context[ChatContextKeys.SystemHead] as String;
-                    userMessage.SystemMiddle = context[ChatContextKeys.SystemMiddle] as String;
-                    userMessage.SystemTail = context[ChatContextKeys.SystemTail] as String;
-                    userMessage.Tools = context[ChatContextKeys.Tools] as String;
-                    userMessage.ContextMeta = BuildContextMeta(context).ToJson();
+                    var snapshotHead = context[ChatContextKeys.SystemHead] as String;
+                    var snapshotMiddle = context[ChatContextKeys.SystemMiddle] as String;
+                    var snapshotTail = context[ChatContextKeys.SystemTail] as String;
+                    var snapshotTools = context[ChatContextKeys.Tools] as String;
+                    var snapshotMeta = BuildContextMeta(context).ToJson();
+                    // 只有内容真的变化（或旧行未记录代次）时才推进代次。同内容的重复完成通知保持原代次，
+                    // 完成阶段才能用“代次+内容”判重；不能仅因又产生了新的执行编号就凭空追加重复快照。
+                    var snapshotChanged = userMessage.SnapshotGeneration <= 0
+                        || userMessage.SystemHead != snapshotHead
+                        || userMessage.SystemMiddle != snapshotMiddle
+                        || userMessage.SystemTail != snapshotTail
+                        || userMessage.Tools != snapshotTools
+                        || userMessage.ContextMeta != snapshotMeta;
+                    userMessage.SystemHead = snapshotHead;
+                    userMessage.SystemMiddle = snapshotMiddle;
+                    userMessage.SystemTail = snapshotTail;
+                    userMessage.Tools = snapshotTools;
+                    userMessage.ContextMeta = snapshotMeta;
                     userMessage.ToolNames = context.AvailableToolNames?.Join();
+                    // 快照代次与五列同时推进，先让主库可识别“列已更新、事件尚未写入”的崩溃窗口；
+                    // 若完成阶段事件写失败，Reader 会据列代次领先回到列并标降级，不会把上一代事件当真值。
+                    var (snapshotTurnId, _) = ChatContextSnapshotStore.ResolveTurn(context);
+                    if (snapshotChanged)
+                        userMessage.SnapshotGeneration = Math.Max(userMessage.SnapshotGeneration, snapshotTurnId);
                     userMessage.Update();
                     context[ChatContextSnapshotKeys.PersistedKey] = true;
                 }

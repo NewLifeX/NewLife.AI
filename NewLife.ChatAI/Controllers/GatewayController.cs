@@ -1314,6 +1314,7 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 // 并行工具调用的 OpenAI index：按首次出现顺序分配，避免多个调用挤在 index=0
                 var toolIndexes = new Dictionary<String, Int32>(StringComparer.Ordinal);
                 var streamState = new GatewayStreamState();
+                var usageRecorded = false;
                 await foreach (var ev in gatewayMessageFlow.StreamGatewayAsync(messages, config, appKey.UserId, convId, request, cancellationToken).ConfigureAwait(false))
                 {
                     // 终态只处理一次；之后继续消费（让上游完成保存等收尾），但不再写出任何帧。
@@ -1340,6 +1341,12 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                         continue;
                     }
 
+                    // 服务端已执行的内部工具事件只用于 Web 轨迹/进度，不能进入网关协议输出，也不能据此提前输出工具结束原因。
+                    if (ev.IsInternal) continue;
+                    // 客户端工具参数统一在 tool_call_done 的完整终态下发：start 可能只带首片分片或与 done 重复，
+                    // 清空后 Responses/Anthropic 编码器与 OpenAI/Gemini/Ollama 块转换都不会重复拼接或只剩分片。
+                    if (ev.Type == "tool_call_start") ev.Arguments = null;
+
                     if (enableRecording)
                     {
                         if (ev.Type == "content_delta")
@@ -1348,10 +1355,21 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                             thinkingBuilder!.Append(ev.Content);
                     }
                     if (ev.Usage != null) lastUsage = ev.Usage;
-                    if (ev.Type == "message_done" && !ev.FinishReason.IsNullOrEmpty()) lastFinishReason = ev.FinishReason;
+                    // 成功终态 usage 一旦确定就先幂等落账，再写消息终态/结束帧；写响应时取消也不会漏记，且整次请求只记一次。
+                    if (ev.Type == "message_done" && !usageRecorded)
+                    {
+                        gatewayService.RecordUsage(appKey, config, convId, lastUsage);
+                        usageRecorded = true;
+                    }
+                    if (ev.Type == "message_done" && !ev.FinishReason.IsNullOrEmpty())
+                        // 没有待客户端执行的工具时，不把服务端工具轮的 tool_calls 结束原因透给客户端（Anthropic stop_reason 同理）
+                        lastFinishReason = ev.FinishReason.EqualIgnoreCase("tool_calls") && !hasToolCalls ? "stop" : ev.FinishReason;
 
                     if (ev.Type == "tool_call_start" || ev.Type == "tool_call_done" || ev.Type == "tool_call_error")
                         hasToolCalls = true;
+                    // 没有待客户端执行的工具时，不把服务端工具轮的 tool_calls 结束原因透给客户端（Anthropic stop_reason 同理）
+                    if (ev.Type == "message_done" && !hasToolCalls && ev.FinishReason.EqualIgnoreCase("tool_calls"))
+                        ev.FinishReason = "stop";
 
                     if (responsesEncoder != null)
                     {
@@ -1408,8 +1426,13 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                     await Response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
                 }
 
-                // 用量记录 + 网关对话记录
-                gatewayService.RecordUsage(appKey, config, convId, lastUsage);
+                // 收尾兜底只在成功终态且尚未落账时执行；正常路径已在 message_done 写结束帧之前落账，不会重复计费。
+                if (!usageRecorded && streamState.ShouldCompleteSuccess)
+                {
+                    gatewayService.RecordUsage(appKey, config, convId, lastUsage);
+                    usageRecorded = true;
+                }
+                // 网关对话记录
                 if (enableRecording)
                     await gatewayService.RecordGatewayConversationAsync(request, config, appKey, contentBuilder!.ToString(), thinkingBuilder!.ToString(), lastUsage).ConfigureAwait(false);
             }
@@ -1421,10 +1444,11 @@ public class GatewayController(GatewayService gatewayService, ModelService model
                 var body = protocol == GatewayProtocol.OpenAIResponses
                     ? OpenAIResponsesResponse.From(result, responsesRequest).ToJson()
                     : GatewayService.FormatResponse(result, protocol);
+                // 成功 result.Usage 已确定：先落账再写响应，写响应被取消也不漏记；随后不再重复记录。
+                gatewayService.RecordUsage(appKey, config, convId, result.Usage);
                 await Response.WriteAsync(body, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
 
-                // 用量记录 + 网关对话记录
-                gatewayService.RecordUsage(appKey, config, convId, result.Usage);
+                // 网关对话记录
                 if (enableRecording)
                 {
                     var thinking = result.Messages?.FirstOrDefault()?.Message?.ReasoningContent;

@@ -85,6 +85,18 @@ public class ChatRequestCapabilityTests
         Assert.Equal(ChatToolUpdateMode.AdditionOnly, capabilities.ToolMode);
     }
 
+    [Fact]
+    [DisplayName("内置协议客户端均未确认支持历史内 system—真实协议路径一律合并顶部并回退")]
+    public void SystemHistory_NoBuiltinProtocolClientClaimsSupport()
+    {
+        var claimants = typeof(ChatRequestCapabilities).Assembly.GetTypes()
+            .Where(t => t.IsClass && !t.IsAbstract && typeof(ISystemHistorySupport).IsAssignableFrom(t))
+            .Select(t => t.FullName)
+            .ToList();
+
+        Assert.Empty(claimants);
+    }
+
     [Theory]
     [InlineData("test-model", null)]
     [InlineData("qwen3.6-plus", null)]
@@ -118,10 +130,10 @@ public class ChatRequestCapabilityTests
     }
 
     [Fact]
-    [DisplayName("系统更新_声明in-history_保留顶部system并追加到历史末尾")]
+    [DisplayName("系统更新_声明in-history且协议确认_保留顶部system并追加到历史末尾")]
     public async Task SystemUpdate_InHistory_AppendsSystemMessageAfterHistory()
     {
-        var client = new CapturingChatClient();
+        var client = new CapturingChatClient { ConfirmSystemHistory = true };
         var contributor = new DelegateTurnContributor(draft =>
         {
             draft.SystemSegments.Add("UPDATE");
@@ -147,13 +159,73 @@ public class ChatRequestCapabilityTests
         var appended = messages[^1];
         Assert.Equal("system", appended.Role);
         Assert.Equal("UPDATE", appended.Content as String);
+
+        var record = Assert.IsType<SystemSetUpdate>(chatRequest[ChatContextKeys.SystemSetUpdate]);
+        Assert.Equal(ChatSystemUpdateMode.InHistory, record.RequestedMode);
+        Assert.Equal(ChatSystemUpdateMode.InHistory, record.EffectiveMode);
+        Assert.Null(record.FallbackReason);
+        Assert.Equal(1, record.Segments);
+        Assert.True(record.Applied);
+    }
+
+    [Fact]
+    [DisplayName("系统更新_声明in-history但协议未确认_合并到顶部并记录降级原因")]
+    public async Task SystemUpdate_InHistory_WithoutProtocolSupport_FallsBackAndRecords()
+    {
+        var client = new CapturingChatClient();
+        var contributor = new DelegateTurnContributor(draft =>
+        {
+            draft.SystemSegments.Add("UPDATE");
+            draft.TailSegments.Add("TAIL");
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor]);
+        var request = CreateRequest("custom-model", "{\"SystemUpdateMode\":\"in-history\"}");
+        request.Messages.Insert(0, new AiChatMessage { Role = "system", Content = "BASE" });
+        request.Messages.Add(new AiChatMessage { Role = "assistant", Content = "a1" });
+        request.Messages.Add(new AiChatMessage { Role = "user", Content = "q2" });
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        var chatRequest = Assert.IsType<ChatRequest>(client.LastRequest);
+        var messages = chatRequest.Messages;
+        // 协议未确认支持：不得先把 system 追加到历史末尾再被协议层合并；实际就是顶部合并。
+        Assert.Equal(4, messages.Count);
+        Assert.Equal(1, messages.Count(m => m.Role == "system"));
+        Assert.Equal("BASE\n\nUPDATE", messages[0].Content as String);
+        Assert.Equal("q2\n\nTAIL", messages[^1].Content as String);
+
+        var record = Assert.IsType<SystemSetUpdate>(chatRequest[ChatContextKeys.SystemSetUpdate]);
+        Assert.Equal(ChatSystemUpdateMode.InHistory, record.RequestedMode);
+        Assert.Equal(ChatSystemUpdateMode.MergeAtTop, record.EffectiveMode);
+        Assert.Equal(SystemHistoryFallbackReasons.NotSupported, record.FallbackReason);
+        Assert.Equal(1, record.Segments);
+        Assert.True(record.Applied);
+    }
+
+    [Fact]
+    [DisplayName("系统更新_观察者清空待记录项后_结果仍保留实际降级模式")]
+    public async Task SystemUpdate_ResultSurvivesObserverConsumingEventRecord()
+    {
+        var client = new CapturingChatClient();
+        var contributor = new DelegateTurnContributor(draft => draft.SystemSegments.Add("UPDATE"));
+        var core = new ChatFlowCore(client, contributors: [contributor], requestObservers: [new ClearingObserver()]);
+        var request = CreateRequest("custom-model", "{\"SystemUpdateMode\":\"in-history\"}");
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        var record = Assert.IsType<SystemSetUpdate>(result.SystemSetUpdate);
+        Assert.Equal(ChatSystemUpdateMode.InHistory, record.RequestedMode);
+        Assert.Equal(ChatSystemUpdateMode.MergeAtTop, record.EffectiveMode);
+        Assert.Equal(SystemHistoryFallbackReasons.NotSupported, record.FallbackReason);
     }
 
     [Fact]
     [DisplayName("系统更新_调用方显式声明能力_优先于模型设置")]
     public async Task SystemUpdate_ExplicitCallerCapabilities_TakePrecedence()
     {
-        var client = new CapturingChatClient();
+        var client = new CapturingChatClient { ConfirmSystemHistory = true };
         var contributor = new DelegateTurnContributor(draft => draft.SystemSegments.Add("UPDATE"));
         var core = new ChatFlowCore(client, contributors: [contributor]);
         var request = CreateRequest("qwen3.6-plus", null, includeHead: true);
@@ -171,7 +243,7 @@ public class ChatRequestCapabilityTests
     [DisplayName("流式系统更新_声明in-history_同样追加到历史末尾")]
     public async Task StreamSystemUpdate_InHistory_AppendsSystemMessageAfterHistory()
     {
-        var client = new CapturingChatClient();
+        var client = new CapturingChatClient { ConfirmSystemHistory = true };
         var contributor = new DelegateTurnContributor(draft => draft.SystemSegments.Add("UPDATE"));
         var core = new ChatFlowCore(client, contributors: [contributor]);
         var request = CreateRequest("custom-model", "{\"SystemUpdateMode\":\"in-history\"}", includeHead: true);
@@ -258,9 +330,15 @@ public class ChatRequestCapabilityTests
         };
     }
 
-    private sealed class CapturingChatClient : IChatClient
+    private sealed class CapturingChatClient : IChatClient, ISystemHistorySupport
     {
         public IChatRequest? LastRequest { get; private set; }
+
+        /// <summary>模拟协议客户端明确确认支持历史内 system；默认不确认</summary>
+        public Boolean ConfirmSystemHistory { get; init; }
+
+        public SystemHistorySupport GetSystemHistorySupport(String? model)
+            => ConfirmSystemHistory ? SystemHistorySupport.Enabled : SystemHistorySupport.Unsupported(SystemHistoryFallbackReasons.NotSupported);
 
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
         {
@@ -308,5 +386,12 @@ public class ChatRequestCapabilityTests
             contribute(draft);
             return ValueTask.CompletedTask;
         }
+    }
+
+    /// <summary>模拟会话轨迹观察者消费待记录项，验证结果对象仍保留最终系统更新模式</summary>
+    private sealed class ClearingObserver : ITurnRequestObserver
+    {
+        public void Observe(IChatRequest request, IDictionary<String, Object?> items)
+            => items[ChatContextKeys.SystemSetUpdate] = null;
     }
 }

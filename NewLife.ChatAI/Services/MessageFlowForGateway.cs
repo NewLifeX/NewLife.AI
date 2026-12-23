@@ -177,7 +177,7 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="modelConfig">目标模型</param>
     /// <returns>网关响应</returns>
     private static ChatResponse BuildGatewayResponse(ChatFlowResult result, ModelConfig modelConfig)
-        => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ToolCalls, result.ServerToolCalls, result.WebCitations, result.FinishReason, modelConfig);
+        => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ClientToolCalls, result.ServerToolCalls, result.WebCitations, result.FinishReason, modelConfig);
 
     /// <summary>组装网关响应。工具回合透传 tool_calls，服务端工具与引用原样回传</summary>
     /// <param name="content">正文</param>
@@ -195,11 +195,14 @@ public class MessageFlowForGateway : MessageFlow
 
         // 优先保留上游真实 finish_reason（如 length/content_filter）；仅在上游未提供时按是否工具回合回退。
         // 非流式截断若写成 stop，客户端不会续写，Responses 也会把 incomplete 报成 completed。
+        // 只有待客户端执行的工具调用才组成工具回合；服务端工具循环已执行/待审批的调用不能回传给客户端重复执行。
         var isToolRound = toolCalls.Count > 0;
         var parsed = FinishReasonHelper.Parse(apiFinishReason);
         var finishReason = parsed switch
         {
             null => isToolRound ? FinishReason.ToolCalls : FinishReason.Stop,
+            // 上游可能为服务端工具轮返回 tool_calls，但本轮没有待客户端执行的调用：按普通文本结束，避免客户端误判。
+            FinishReason.ToolCalls when !isToolRound => FinishReason.Stop,
             // 工具回合一模型偶发返回 stop（工具调用仍存在于正文结构）时，仍优先标记 tool_calls，避免客户端不执行工具。
             FinishReason.Stop when isToolRound => FinishReason.ToolCalls,
             _ => parsed.Value,

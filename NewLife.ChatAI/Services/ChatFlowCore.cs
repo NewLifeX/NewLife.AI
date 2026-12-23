@@ -168,12 +168,17 @@ public class ChatFlowCore(
             Usage = context.Usage,
             FinishReason = context.FinishReason,
             ToolCalls = context.ToolCalls,
+            ClientToolCalls = context["ClientToolCallIds"] is IEnumerable<String> clientIds
+                ? context.ToolCalls.Where(tc => clientIds.Contains(tc.Id, StringComparer.Ordinal)).ToList()
+                : [],
             ServerToolCalls = context["ServerToolCalls"] as String,
             WebCitations = context["WebCitations"] as String,
             HasError = context.HasError,
             ErrorCode = context.CancelCode,
             ErrorMessage = context.CancelMessage,
             RetryAfterSeconds = retryAfterSeconds,
+            SystemSetUpdate = context[ChatContextKeys.SystemSetUpdateResult] as SystemSetUpdate
+                ?? context[ChatContextKeys.SystemSetUpdate] as SystemSetUpdate,
         };
     }
 
@@ -409,18 +414,23 @@ public class ChatFlowCore(
             {
                 if (tc.Id.IsNullOrEmpty()) continue;
 
-                yield return ChatStreamEvent.ToolCallStart(tc.Id, tc.Name, tc.Arguments);
+                // 回答来源回放的是服务端已保存的工具调用记录，不是待客户端执行的调用；网关不得把它们重新下发。
+                var startEvt = ChatStreamEvent.ToolCallStart(tc.Id, tc.Name, tc.Arguments);
+                startEvt.IsInternal = true;
+                yield return startEvt;
                 if (tc.Status == ToolCallStatus.Error || tc.IsError == true)
                 {
                     var error = tc.Result ?? tc.LlmResult ?? String.Empty;
                     var failed = ChatStreamEvent.ToolCallError(tc.Id, error);
                     failed.Name = tc.Name;
+                    failed.IsInternal = true;
                     yield return failed;
                 }
                 else
                 {
                     var done = ChatStreamEvent.ToolCallDone(tc.Id, tc.Result);
                     done.Name = tc.Name;
+                    done.IsInternal = true;
                     yield return done;
                 }
             }
@@ -984,6 +994,10 @@ public class ChatFlowCore(
         if (pipeline is DelegatingChatClient delegating) delegating.LeaveOpen = true;
         using var _ = pipeline;
 
+        // 工具循环接管本轮时，模型工具调用由 ToolStepLoop 统一转成 ToolCallEvents（内部已执行或整轮客户端透传），
+        // 不再把原始 chunk 的 tool_calls 增量当成客户端待执行工具；否则 early-start 被省略的调用（如 ask_user）会泄漏成客户端工具。
+        var hasToolLoop = pipeline.FindInner<ToolChatClient>() != null;
+
         var model = (ModelConfig)context.ModelConfig;
 
         // 上下文预算：输入预算 = 窗口 − 本次输出上限（调用方指定优先，其次系统默认）。
@@ -1024,8 +1038,12 @@ public class ChatFlowCore(
                     switch (evt.Type)
                     {
                         case "start":
-                            yield return ChatStreamEvent.ToolCallStart(evt.ToolCallId, evt.Name, evt.Value);
+                        {
+                            var sEvt = ChatStreamEvent.ToolCallStart(evt.ToolCallId, evt.Name, evt.Value);
+                            sEvt.IsInternal = evt.IsInternal;
+                            yield return sEvt;
                             break;
+                        }
                         case "done":
                         {
                             if (evt.LlmResult != null) context[$"ToolCallLlm/{evt.ToolCallId}"] = evt.LlmResult;
@@ -1034,6 +1052,7 @@ public class ChatFlowCore(
                             // done 事件补工具名：下游按名称选择渲染器，缺失名称的终态记录会被当成未知工具
                             var cEvt = ChatStreamEvent.ToolCallDone(evt.ToolCallId, evt.Value);
                             cEvt.Name = evt.Name;
+                            cEvt.IsInternal = evt.IsInternal;
                             yield return cEvt;
                             break;
                         }
@@ -1044,6 +1063,7 @@ public class ChatFlowCore(
                             inlineThink.Reset();
                             var cEvt = ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? "");
                             cEvt.Name = evt.Name;
+                            cEvt.IsInternal = evt.IsInternal;
                             yield return cEvt;
                             break;
                         }
@@ -1102,7 +1122,7 @@ public class ChatFlowCore(
             }
 
             // 无工具循环时，累积并透传模型返回的工具调用增量
-            if (!hasToolClient && delta.ToolCalls is { Count: > 0 } calls)
+            if (!hasToolClient && !hasToolLoop && delta.ToolCalls is { Count: > 0 } calls)
             {
                 foreach (var tc in calls)
                 {
@@ -1120,7 +1140,12 @@ public class ChatFlowCore(
         if (!hasToolClient && rawToolCalls.Count > 0)
         {
             foreach (var tc in rawToolCalls)
-                yield return ChatStreamEvent.ToolCallDone(tc.Id, tc.Function?.Arguments);
+            {
+                // 终态补工具名：Gemini/Ollama 会跳过空参数 start，只能从 done 取完整调用信息
+                var done = ChatStreamEvent.ToolCallDone(tc.Id, tc.Function?.Arguments);
+                done.Name = tc.Function?.Name;
+                yield return done;
+            }
         }
 
         // 释放因半截标签而暂存的尾巴，避免正文/思考末尾丢失
@@ -1285,10 +1310,18 @@ public class ChatFlowCore(
 
             if (message.ToolCalls is { Count: > 0 } calls)
             {
+                // 非流式区分“服务端已执行”与“客户端待执行”：只有没有工具循环，或本轮明确整轮透传时，
+                // 最终响应里的 tool_calls 才归客户端执行；其余都是服务端工具循环内部已执行/待审批的调用。
+                var clientPending = toolRun == null || toolRun.StopReason == ToolLoopStopReason.Passthrough;
+                // 部分网关/上游会省略调用编号；在过滤与回传前统一补齐，不能因空编号把客户端工具静默丢掉。
+                if (clientPending) ToolCallIdHelper.Ensure(calls);
+                var clientToolCallIds = clientPending ? new HashSet<String>(StringComparer.Ordinal) : null;
                 foreach (var tc in calls)
                 {
                     UpsertToolCall(context.ToolCalls, tc.Id, tc.Function?.Name, tc.Function?.Arguments, ToolCallStatus.Done, null, null);
+                    if (clientToolCallIds != null && !tc.Id.IsNullOrEmpty()) clientToolCallIds.Add(tc.Id!);
                 }
+                if (clientToolCallIds is { Count: > 0 }) context["ClientToolCallIds"] = clientToolCallIds;
             }
         }
 
@@ -1360,12 +1393,17 @@ public class ChatFlowCore(
         // 工具在 ToolChatClient 内部合并注入，发送前预算整形必须单独计入这部分
         if (request.EnableTools && ToolProviders.Length > 0 && ToolSetting != null)
         {
+            var hiddenNames = context[ChatContextKeys.HiddenToolNames] is IEnumerable<String> hidden
+                ? new HashSet<String>(hidden, StringComparer.OrdinalIgnoreCase)
+                : null;
+            var fullToolSet = context[ChatContextKeys.FullToolSet] is true;
+            var selectedTools = fullToolSet ? null : context.SelectedTools;
             var sendTools = new List<ChatTool>();
             foreach (var p in ToolProviders)
-                foreach (var t in p.GetTools(context.SelectedTools))
-                    if (t.Function?.Name != null)
+                foreach (var t in p.GetTools(selectedTools))
+                    if (t.Function?.Name is { } toolName && !(hiddenNames?.Contains(toolName) ?? false))
                     {
-                        context.AvailableToolNames.Add(t.Function.Name);
+                        context.AvailableToolNames.Add(toolName);
                         sendTools.Add(t);
                     }
             if (sendTools.Count > 0) context.Items[ChatContextKeys.SendToolsTokens] = TokenEstimator.EstimateTokens(sendTools);
@@ -1375,7 +1413,7 @@ public class ChatFlowCore(
         {
             ToolProviders = ToolProviders,
             ToolSetting = ToolSetting,
-            SelectedTools = context.SelectedTools,
+            SelectedTools = context[ChatContextKeys.FullToolSet] is true ? null : context.SelectedTools,
             EnableTools = request.EnableTools,
             EnableUsageByte = request.EnableUsageByte,
             ToolApprovalProvider = ApprovalProvider,
@@ -1569,41 +1607,11 @@ public class ChatFlowCore(
         Contents = message.Contents,
     };
 
-    /// <summary>合并流式工具调用增量。相同编号的 name 取首次，arguments 按增量拼接。</summary>
+    /// <summary>合并流式工具调用增量。与工具循环共用 <see cref="ToolCallDeltaMerger"/>：index 优先、id 兜底、再顺序兜底。</summary>
     /// <param name="collector">累积列表</param>
     /// <param name="delta">增量工具调用</param>
     private static void MergeToolCallDelta(List<ToolCall> collector, ToolCall delta)
-    {
-        if (delta == null) return;
-
-        var id = delta.Id;
-        var existing = id.IsNullOrEmpty() ? null : collector.FirstOrDefault(e => e.Id == id);
-        if (existing == null)
-        {
-            collector.Add(new ToolCall
-            {
-                Id = id,
-                Type = delta.Type,
-                Function = delta.Function == null ? null : new FunctionCall
-                {
-                    Name = delta.Function.Name,
-                    Arguments = delta.Function.Arguments,
-                },
-            });
-            return;
-        }
-
-        if (!String.IsNullOrEmpty(delta.Function?.Name))
-        {
-            existing.Function ??= new FunctionCall();
-            existing.Function.Name = delta.Function!.Name;
-        }
-        if (!String.IsNullOrEmpty(delta.Function?.Arguments))
-        {
-            existing.Function ??= new FunctionCall();
-            existing.Function.Arguments += delta.Function!.Arguments;
-        }
-    }
+        => ToolCallDeltaMerger.Merge(collector, delta);
 
     /// <summary>从请求创建消息流上下文。只复制数据，不访问数据库。</summary>
     private static MessageFlowContext CreateContext(ChatFlowRequest request)
@@ -1646,18 +1654,41 @@ public class ChatFlowCore(
     private static void ApplyRequestCapabilities(MessageFlowContext context)
         => context.Options.Capabilities ??= ChatModelCapabilities.Resolve(context.ModelConfig);
 
-    /// <summary>合并稳定段与动态段。未声明系统增量能力的路由将稳定段并入首条 system；
-    /// 声明 in-history 的路由保留初始 system，把稳定段追加为历史末尾的 system 消息；动态段始终追加到末尾 user。</summary>
-    private static void FlushSystemSegments(MessageFlowContext context)
+    /// <summary>合并稳定段与动态段。只有模型声明历史内能力且协议客户端明确确认支持时，才把稳定段追加为历史末尾的 system 消息；
+    /// 未声明或协议不支持时实际合并到首条 system，并记录 requested/effective/fallbackReason。动态段始终追加到末尾 user。</summary>
+    private void FlushSystemSegments(MessageFlowContext context)
     {
         var messages = context.ContextMessages;
         if (messages == null || messages.Count == 0) return;
 
+        var capabilities = context.Options.Capabilities ?? ChatRequestCapabilities.Conservative;
+        var requested = capabilities.SystemMode;
+        var effective = requested;
+        String? fallbackReason = null;
+        if (requested == ChatSystemUpdateMode.InHistory)
+        {
+            var support = ResolveSystemHistorySupport(context);
+            if (!support.Supported)
+            {
+                effective = ChatSystemUpdateMode.MergeAtTop;
+                fallbackReason = support.FallbackReason ?? SystemHistoryFallbackReasons.NotSupported;
+            }
+        }
+        var systemSetUpdate = new SystemSetUpdate
+        {
+            RequestedMode = requested,
+            EffectiveMode = effective,
+            FallbackReason = fallbackReason,
+            Segments = context.SystemSegments.Count,
+            Applied = context.SystemSegments.Count > 0,
+        };
+        context[ChatContextKeys.SystemSetUpdate] = systemSetUpdate;
+        context[ChatContextKeys.SystemSetUpdateResult] = systemSetUpdate;
+
         if (context.SystemSegments.Count > 0)
         {
             var head = String.Join("\n\n", context.SystemSegments);
-            var capabilities = context.Options.Capabilities ?? ChatRequestCapabilities.Conservative;
-            if (capabilities.SystemMode == ChatSystemUpdateMode.InHistory)
+            if (effective == ChatSystemUpdateMode.InHistory)
             {
                 messages.Add(new AiChatMessage { Role = "system", Content = head });
             }
@@ -1680,6 +1711,18 @@ public class ChatFlowCore(
             else
                 AppendContent(user, tail);
         }
+    }
+
+    /// <summary>沿委托链查找协议客户端的历史内系统更新能力；未确认支持的客户端一律回退合并顶部</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <returns>能力探测结果；未实现探测接口时返回不支持及原因</returns>
+    private SystemHistorySupport ResolveSystemHistorySupport(MessageFlowContext context)
+    {
+        var model = context.ModelConfig as ModelConfig;
+        var modelCode = model?.GetEffectiveModelCode() ?? context.ModelConfig?.Code;
+        var capability = Client.FindInner<ISystemHistorySupport>();
+        var support = capability?.GetSystemHistorySupport(modelCode);
+        return support ?? SystemHistorySupport.Unsupported(SystemHistoryFallbackReasons.NotSupported);
     }
 
     private static void AppendContent(AiChatMessage message, String text)

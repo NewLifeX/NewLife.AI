@@ -300,15 +300,26 @@ public class GatewayService(UsageService usageService, ModelService modelService
         }
 
         UsageDetails? lastUsage = null;
+        var usageRecorded = false;
         await foreach (var rawChunk in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             var chunk = ChatResponse.From(rawChunk);
             if (chunk.Usage != null) lastUsage = chunk.Usage;
+            // 终态 chunk（带 finish_reason 或 usage-only 空 choices）或任意带 usage 的块：成功 usage 已确定，
+            // 先幂等落账再交出该 chunk；消费方写响应时取消也不会漏记，整次流只记一次。
+            var choice = chunk.Messages?.FirstOrDefault();
+            if (!usageRecorded && lastUsage != null
+                && (choice?.FinishReason != null || chunk.Messages == null || chunk.Messages.Count == 0))
+            {
+                RecordUsage(appKey, config, request.ConversationId.ToLong(), lastUsage);
+                usageRecorded = true;
+            }
             yield return chunk;
         }
 
-        // 写入用量记录（费用与配额累加一起完成）
-        RecordUsage(appKey, config, request.ConversationId.ToLong(), lastUsage);
+        // 兜底：协议未携带可用终态标记时在正常结束时补记一次；已落账不重复
+        if (!usageRecorded)
+            RecordUsage(appKey, config, request.ConversationId.ToLong(), lastUsage);
     }
     #endregion
 
@@ -324,6 +335,9 @@ public class GatewayService(UsageService usageService, ModelService modelService
     /// <returns>ChatResponse；不需要输出的事件返回 null</returns>
     public static ChatResponse? ConvertEventToChunk(ChatStreamEvent evt, String? model, Boolean hasToolCalls, Int32 toolIndex)
     {
+        // 服务端工具循环已执行完的内部工具事件只留给 Web 轨迹/进度展示，绝不转换成网关协议工具调用。
+        if (evt.IsInternal) return null;
+
         var chunk = new ChatResponse
         {
             Object = "chat.completion.chunk",
@@ -340,13 +354,14 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 chunk.AddDelta(null, evt.Content);
                 return chunk;
             case "tool_call_start":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Arguments, null, toolIndex);
+                // 客户端待执行工具的参数统一在 tool_call_done 的完整终态里下发，中间 start 只声明 id/name，避免参数重复拼接。
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, null, null, toolIndex);
                 return chunk;
             case "tool_call_done":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, FinishReason.ToolCalls, toolIndex);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Result, null, toolIndex);
                 return chunk;
             case "tool_call_error":
-                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, FinishReason.ToolCalls, toolIndex);
+                chunk.AddToolCallDelta(evt.ToolCallId, evt.Name, evt.Error, null, toolIndex);
                 return chunk;
             case "server_tool_calls":
                 {
@@ -370,6 +385,8 @@ public class GatewayService(UsageService usageService, ModelService modelService
                 // 彻底解决两类问题：①工具回合被后续 stop 覆盖（工具永不执行）；②服务端工具多轮循环后 finish_reason 缺失
                 // 无事件值时（手动构造的 message_done）回退：工具回合输出 tool_calls，否则 stop
                 var fr = evt.FinishReason ?? (hasToolCalls ? FinishReason.ToolCalls.ToApiString() : FinishReason.Stop.ToApiString());
+                // 上游在服务端工具轮可能仍给 tool_calls，但本轮没有待客户端执行的工具时按普通文本收尾，避免客户端误判或重复执行。
+                if (!hasToolCalls && fr.EqualIgnoreCase("tool_calls")) fr = FinishReason.Stop.ToApiString();
                 chunk.AddDelta(null, finishReason: FinishReasonHelper.Parse(fr));
                 if (evt.Usage != null) chunk.Usage = evt.Usage;
                 return chunk;

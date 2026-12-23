@@ -589,7 +589,7 @@ public class GatewayTests
     }
 
     [Fact]
-    [DisplayName("ConvertEventToChunk tool_call_done 输出 tool_calls 及完整参数")]
+    [DisplayName("ConvertEventToChunk tool_call_done 输出完整参数但不提前发 finish_reason")]
     public void ConvertEventToChunk_ToolCallDone_OutputsToolCalls()
     {
         var evt = ChatStreamEvent.ToolCallDone("call_001", "{\"temp\":25}");
@@ -598,11 +598,25 @@ public class GatewayTests
         Assert.NotNull(chunk);
         var choice = chunk!.Messages!.FirstOrDefault();
         Assert.NotNull(choice);
-        Assert.Equal(FinishReason.ToolCalls, choice!.FinishReason);
+        // 工具结束原因只在唯一的 message_done 终态输出；中间 done 分片不得提前发 finish_reason
+        Assert.Null(choice!.FinishReason);
         Assert.NotNull(choice!.Delta?.ToolCalls);
         Assert.Single(choice.Delta.ToolCalls);
         Assert.Equal("call_001", choice.Delta.ToolCalls[0].Id);
         Assert.Equal("{\"temp\":25}", choice.Delta.ToolCalls[0].Function?.Arguments);
+    }
+
+    [Fact]
+    [DisplayName("ConvertEventToChunk 内部工具事件不进入网关协议输出")]
+    public void ConvertEventToChunk_InternalToolEvent_IsSkipped()
+    {
+        var start = ChatStreamEvent.ToolCallStart("call_001", "get_weather", "{}");
+        start.IsInternal = true;
+        var done = ChatStreamEvent.ToolCallDone("call_001", "{\"temp\":25}");
+        done.IsInternal = true;
+
+        Assert.Null(GatewayService.ConvertEventToChunk(start, "gpt-4o"));
+        Assert.Null(GatewayService.ConvertEventToChunk(done, "gpt-4o"));
     }
 
     [Fact]
