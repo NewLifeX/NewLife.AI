@@ -2,6 +2,7 @@ using NewLife.AI.Turns;
 using NewLife;
 using NewLife.Log;
 using NewLife.Serialization;
+using System.Text.RegularExpressions;
 
 namespace NewLife.ChatAI.Handlers;
 
@@ -65,6 +66,16 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
             WebCitations = ExtractWebCitations(sourceMsg.ServerToolCalls),
         };
 #if STARCHAT
+        // 展示元数据存于会话事件账本；旧消息没有该事件时继续使用上面的 ServerToolCalls 回退。
+        var view = NewLife.StarChat.Services.MessageViewStore.ReadForMessage(sourceMsg.ConversationId, sourceMsg);
+        if (view != null)
+        {
+            if (!view.WebCitations.IsNullOrEmpty()) result.WebCitations = view.WebCitations;
+            result.ThinkingTime = view.ThinkingTime;
+            if (view.ThinkingSegments is { Count: > 0 }) result.ThinkingSegments.AddRange(view.ThinkingSegments);
+        }
+#endif
+#if STARCHAT
         // StarChat 的消息表只保存工具调用摘要，完整入参/出参在 ChatToolCall 分片表。
         // 回放必须解析完整记录，否则缓存命中后图表、Widget、检查点等依赖结果的卡片会丢失内容。
         if (!sourceMsg.ToolCalls.IsNullOrEmpty())
@@ -95,9 +106,50 @@ public class SuggestedCacheHandler(IChatSetting setting) : IAnswerSource, ITurnC
         if (context == null) return false;
         if (context.Options?.EnableWebSearch == true) return true;
 
-        var attachments = context.UserMessage?.Attachments;
-        return !attachments.IsNullOrEmpty();
+        if (!context.UserMessage?.Attachments.IsNullOrEmpty() == true) return true;
+        if (HasAttachmentReference(context.UserMessage?.Content)) return true;
+
+        // 当前会话历史中的附件对虚拟文件系统可见；即使本轮未保存 Attachments，也不能把
+        // 依赖附件内容的推荐答案当作通用答案回放。
+        if (context is MessageFlowContext flow)
+        {
+            foreach (var message in flow.HistoryMessages)
+            {
+                if (message.Role.EqualIgnoreCase("user") && !message.Attachments.IsNullOrEmpty()) return true;
+                if (HasAttachmentReference(message.Content)) return true;
+            }
+        }
+
+        // 附件也可能只进入本轮构造出的 user 多模态内容（内联图片、文档展开后的路径提示），
+        // 而不出现在 UserMessage.Attachments 里。这里检查送去模型的最后一条 user 内容。
+        var lastUser = context.ContextMessages?.LastOrDefault(e => e.Role.EqualIgnoreCase("user"));
+        if (lastUser != null)
+        {
+            if (lastUser.Contents is { Count: > 0 })
+            {
+                foreach (var part in lastUser.Contents)
+                {
+                    if (part is ImageContent or AudioContent or DataContent or FileContent) return true;
+                    if (part is TextContent text && HasAttachmentReference(text.Text)) return true;
+                }
+            }
+            if (lastUser.Content is String textContent && HasAttachmentReference(textContent)) return true;
+        }
+
+        return false;
     }
+
+    private static readonly Regex AttachmentPathRegex = new(@"(?i)(?:^|[\s""'`(\[{:/\\])attachments[\\/]", RegexOptions.Compiled);
+
+    /// <summary>判断文本是否引用附件虚拟路径、附件下载地址或内联图片。命中时保守地不参与推荐缓存。</summary>
+    /// <param name="text">待判断文本</param>
+    /// <returns>含有附件引用时返回 true</returns>
+    internal static Boolean HasAttachmentReference(String? text)
+        => !text.IsNullOrEmpty()
+           && (AttachmentPathRegex.IsMatch(text!)
+               || text.Contains("/api/attachments/", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("data:image/", StringComparison.OrdinalIgnoreCase)
+               || text.Contains("【附件：", StringComparison.Ordinal));
 
     /// <summary>判断源消息是否与当前请求的模型、思考模式一致。</summary>
     /// <param name="context">当前对话上下文</param>

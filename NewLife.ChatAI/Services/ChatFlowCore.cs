@@ -219,6 +219,57 @@ public class ChatFlowCore(
     #region 编排
 
     private const String CompletionNotifiedKey = "__TurnCompletedNotified";
+    private const String ThinkingSegmentClosedKey = "__ThinkingSegmentClosed";
+
+    /// <summary>按前端相同的 thinking_done 边界采集思考段，供消息展示元数据持久化。</summary>
+    /// <param name="context">当前上下文</param>
+    /// <param name="content">本次下发的思考增量</param>
+    private static void AppendThinkingSegment(IChatContext context, String? content)
+    {
+        if (content.IsNullOrEmpty()) return;
+
+        var segments = context[ChatContextKeys.ThinkingSegments] as List<ThinkingSegmentDto>;
+        if (segments == null)
+        {
+            segments = [];
+            context[ChatContextKeys.ThinkingSegments] = segments;
+        }
+
+        if (segments.Count == 0 || context[ThinkingSegmentClosedKey] is true)
+        {
+            segments.Add(new ThinkingSegmentDto { Content = content });
+            context[ThinkingSegmentClosedKey] = false;
+        }
+        else
+        {
+            segments[^1].Content += content;
+        }
+    }
+
+    /// <summary>完成当前思考段并记录耗时。</summary>
+    /// <param name="context">当前上下文</param>
+    /// <param name="thinkingTime">思考耗时（毫秒）</param>
+    private static void CompleteThinkingSegment(IChatContext context, Int32 thinkingTime)
+    {
+        if (context[ChatContextKeys.ThinkingSegments] is List<ThinkingSegmentDto> { Count: > 0 } segments)
+            segments[^1].ThinkingTime = thinkingTime > 0 ? thinkingTime : null;
+        context[ChatContextKeys.ThinkingTime] = thinkingTime;
+        context[ThinkingSegmentClosedKey] = true;
+    }
+
+    /// <summary>把回答来源携带的思考耗时与分段写入上下文；旧来源无元数据时不写。</summary>
+    /// <param name="context">当前上下文</param>
+    /// <param name="result">回答来源结果</param>
+    private static void ApplyAnswerSourceThinking(IChatContext context, AnswerSourceResult result)
+    {
+        if (result.ThinkingTime is { } thinkingTime) context[ChatContextKeys.ThinkingTime] = thinkingTime;
+        if (result.ThinkingSegments.Count > 0)
+        {
+            context[ChatContextKeys.ThinkingSegments] = result.ThinkingSegments
+                .Select(e => new ThinkingSegmentDto { Content = e.Content, ThinkingTime = e.ThinkingTime })
+                .ToList();
+        }
+    }
 
     /// <summary>依次执行准入检查。任一拒绝或抛异常时写入错误状态并返回 true。</summary>
     /// <param name="context">消息流上下文</param>
@@ -334,6 +385,7 @@ public class ChatFlowCore(
     /// <returns>流式事件</returns>
     private async IAsyncEnumerable<ChatStreamEvent> EmitAnswerResultAsync(MessageFlowContext context, AnswerSourceResult result, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        ApplyAnswerSourceThinking(context, result);
         if (!result.ThinkingContent.IsNullOrEmpty())
         {
             var (guardedThinking, thinkingError, thinkingCancelled) = await GuardOutputAsync(context, ChatStreamEvent.ThinkingDelta(result.ThinkingContent), cancellationToken).ConfigureAwait(false);
@@ -404,6 +456,7 @@ public class ChatFlowCore(
     /// <param name="result">回答来源返回的直接结果</param>
     private static void ApplyAnswerResult(MessageFlowContext context, AnswerSourceResult result)
     {
+        ApplyAnswerSourceThinking(context, result);
         if (!result.ThinkingContent.IsNullOrEmpty())
             context.ThinkingBuilder.Append(result.ThinkingContent);
         if (result.ToolCalls.Count > 0)
@@ -830,6 +883,11 @@ public class ChatFlowCore(
                 {
                     case "thinking_delta":
                         context.ThinkingBuilder.Append(ev.Content);
+                        AppendThinkingSegment(context, ev.Content);
+                        yield return ev;
+                        break;
+                    case "thinking_done":
+                        CompleteThinkingSegment(context, ev.ThinkingTime);
                         yield return ev;
                         break;
                     case "content_delta":

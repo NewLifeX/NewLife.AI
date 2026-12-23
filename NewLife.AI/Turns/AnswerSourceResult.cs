@@ -20,6 +20,12 @@ public sealed class AnswerSourceResult
     /// <summary>网页引用 JSON</summary>
     public String? WebCitations { get; set; }
 
+    /// <summary>思考总耗时（毫秒）</summary>
+    public Int32? ThinkingTime { get; set; }
+
+    /// <summary>思考分段；缓存回放时原样恢复用户可见的分段与耗时</summary>
+    public List<ThinkingSegmentDto> ThinkingSegments { get; } = [];
+
     /// <summary>创建只含正文的直接回答</summary>
     /// <param name="content">完整正文</param>
     /// <returns>回答来源结果</returns>

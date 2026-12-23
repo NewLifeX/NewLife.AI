@@ -158,4 +158,10 @@ public static class ChatContextKeys
 
     /// <summary>本轮隐藏的工具名称集合。用于入口在工具目录与选择阶段排除不适合当前场景的工具</summary>
     public const String HiddenToolNames = "ChatContext.HiddenToolNames";
+
+    /// <summary>本轮思考总耗时（毫秒）。由流式 thinking_done 采集，或回答来源回放元数据写入</summary>
+    public const String ThinkingTime = "ChatContext.ThinkingTime";
+
+    /// <summary>本轮思考分段列表（<see cref="ThinkingSegmentDto"/>）。仅包含用户可见的推理文本与耗时</summary>
+    public const String ThinkingSegments = "ChatContext.ThinkingSegments";
 }

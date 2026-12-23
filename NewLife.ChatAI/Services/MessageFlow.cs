@@ -90,6 +90,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
     /// <summary>前台轮次运行记录。只服务当前进程内正在执行的流式请求</summary>
     private readonly ITurnHost _turnHost = services?.GetService<ITurnHost>() ?? new InMemoryTurnHost();
+    private readonly ITurnLiveness? _turnLiveness = services?.GetService<ITurnLiveness>();
 
     /// <summary>同一会话、同一客户端请求编号的发送在进程内串行化，避免并发重复创建助手消息</summary>
     private static readonly KeyedAsyncLock _requestGates = new();
@@ -222,6 +223,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>事件序列</returns>
     private async IAsyncEnumerable<ChatStreamEvent> ExecuteBackgroundStreamAsync(MessageFlowContext flow, Int64 messageId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        using var liveness = _turnLiveness?.Begin(messageId);
         var hasError = false;
         await foreach (var ev in ExecuteStreamAsync(flow, cancellationToken).ConfigureAwait(false))
         {
@@ -969,6 +971,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="run">本轮运行记录</param>
     private async Task ProduceForegroundAsync(MessageFlowContext flow, TurnRun run)
     {
+        using var liveness = _turnLiveness?.Begin(run.MessageId);
         var token = run.CancellationToken;
         try
         {

@@ -61,6 +61,16 @@ public record SendMessageRequest(String Content, ThinkingMode ThinkingMode, IRea
     public Double? TtsPitch { get; init; }
 }
 
+/// <summary>思考分段。按流式 thinking_done 边界切分的可见推理文本与耗时</summary>
+public sealed class ThinkingSegmentDto
+{
+    /// <summary>该段思考文本</summary>
+    public String Content { get; set; } = String.Empty;
+
+    /// <summary>该段思考耗时（毫秒）；旧数据或未完成段为空</summary>
+    public Int32? ThinkingTime { get; set; }
+}
+
 /// <summary>消息数据。向前端返回的消息 DTO，包含内容、思考、工具调用、用量统计与反馈</summary>
 /// <param name="Id">消息编号</param>
 /// <param name="ConversationId">会话编号</param>
@@ -110,6 +120,15 @@ public record MessageDto(Int64 Id, Int64 ConversationId, String Role, String Con
 
     /// <summary>知识引用列表。knowledge_refs 事件同款 JSON 数组 [{"id":1,"title":"xxx"}]，历史消息加载时由后端根据 ArticleIds 解析填充</summary>
     public String? KnowledgeRefs { get; set; }
+
+    /// <summary>本轮网页引用 JSON。优先来自流式 annotations/web_citation，缺失时前端可回退 server_tool_calls</summary>
+    public String? WebCitations { get; set; }
+
+    /// <summary>思考总耗时（毫秒）；旧消息无记录为空</summary>
+    public Int32? ThinkingTime { get; set; }
+
+    /// <summary>按 thinking_done 边界保存的思考段；旧消息无记录为空，前端退化为整段 ThinkingContent</summary>
+    public IReadOnlyList<ThinkingSegmentDto>? ThinkingSegments { get; set; }
 
     /// <summary>任务标识。任务模式续跑消息所属任务，非任务消息为空</summary>
     public String? TaskId { get; set; }

@@ -626,6 +626,26 @@ public class ChatFlowCoreTests
     }
 
     [Fact]
+    [DisplayName("流式思考—下发分段与耗时写入上下文，供消息展示元数据持久化")]
+    public async Task StreamAsync_ThinkingCapture_RecordsSegmentAndTime()
+    {
+        var completed = new DelegateTurnCompletedHandler(_ => { });
+        var core = new ChatFlowCore(new ThinkingStreamClient(), completedHandlers: [completed]);
+
+        await foreach (var _ in core.StreamAsync(CreateRequest()))
+        {
+        }
+
+        var context = completed.Last!.Context!;
+        var segments = Assert.IsType<List<ThinkingSegmentDto>>(context[ChatContextKeys.ThinkingSegments]);
+        var segment = Assert.Single(segments);
+        Assert.Equal("第一段思考第二段思考", segment.Content);
+        Assert.True(segment.ThinkingTime is > 0);
+        var thinkingTime = Assert.IsType<Int32>(context[ChatContextKeys.ThinkingTime]);
+        Assert.True(thinkingTime > 0);
+    }
+
+    [Fact]
     [DisplayName("轮次校验器_异常只追加告警且不影响正常完成")]
     public async Task StreamAsync_TurnValidator_ExceptionDoesNotFailTurn()
     {
@@ -1159,6 +1179,30 @@ public class ChatFlowCoreTests
             yield return first;
             yield return second;
             await Task.CompletedTask;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class ThinkingStreamClient : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var first = new ChatResponse();
+            first.AddDelta(null)!.Delta = new AiChatMessage { ReasoningContent = "第一段思考" };
+            yield return first;
+
+            await Task.Delay(20, cancellationToken);
+            var second = new ChatResponse();
+            second.AddDelta(null)!.Delta = new AiChatMessage { ReasoningContent = "第二段思考" };
+            yield return second;
+
+            var last = new ChatResponse { Usage = new UsageDetails { TotalTokens = 3 } };
+            last.AddDelta("答", finishReason: FinishReason.Stop);
+            yield return last;
         }
 
         public void Dispose() { }
