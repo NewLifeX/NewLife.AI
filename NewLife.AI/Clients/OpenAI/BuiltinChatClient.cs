@@ -1,10 +1,10 @@
-﻿namespace NewLife.AI.Clients.OpenAI;
+namespace NewLife.AI.Clients.OpenAI;
 
 // ── 国内外兼容 OpenAI 协议的服务商 ────────────────────────────────────────────────────
 [AiClient("VolcEngine", "字节豆包", "https://ark.cn-beijing.volces.com/api/v3",
     Description = "字节跳动火山方舟平台，支持豆包等大模型", ChatPath = "/chat/completions", Order = 4)]
 [AiClientModel("doubao-seed-evolving", "豆包 Seed Evolving", Code = "VolcEngine", Thinking = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 262144, InputPrice = 6, OutputPrice = 30, CachedInputPrice = 1.2)]
-[AiClientModel("doubao-seed-2.1-pro", "豆包 Seed 2.1 Pro", Code = "VolcEngine", Thinking = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 262144, InputPrice = 6, OutputPrice = 30, CachedInputPrice = 1.2)]
+[AiClientModel("doubao-seed-2-1-pro-260915", "豆包 Seed 2.1 Pro", Code = "VolcEngine", Thinking = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 262144, InputPrice = 6, OutputPrice = 30, CachedInputPrice = 1.2)]
 [AiClientModel("doubao-1.5-pro-32k", "豆包 1.5 Pro", Code = "VolcEngine", Thinking = true, Vision = true)]
 [AiClient("Zhipu", "智谱AI", "https://open.bigmodel.cn/api/paas/v4",
     Description = "智谱 AI，支持 GLM-5 系列模型", ChatPath = "/chat/completions", Order = 5)]

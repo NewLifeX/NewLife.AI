@@ -613,7 +613,7 @@ public class ModelFamilyTests
         // [AiClientModel] 精确注册：显示名、最大输出与四档价格
         var volc = AiClientRegistry.Default.GetDescriptor("VolcEngine");
         Assert.NotNull(volc);
-        var info = volc!.FindModelInfo("doubao-seed-2.1-pro");
+        var info = volc!.FindModelInfo("doubao-seed-2-1-pro-260915");
         Assert.NotNull(info);
         Assert.Equal(6m, info!.Pricing!.InputPrice);
         Assert.Equal(30m, info.Pricing.OutputPrice);

@@ -286,8 +286,10 @@ public class ModelService(IChatSetting chatSetting, UsageService? usageService, 
     {
         if (String.IsNullOrWhiteSpace(modelCode)) return [];
 
+        // 官方 API ID 是当前编码；历史别名同时匹配，已有调用和保存的设置无需迁移字符串字段
+        var candidates = ModelIdAliases.GetCandidateIds(modelCode);
         return ModelConfig.FindAllWithCache()
-            .Where(e => e.Enable && e.Code.EqualIgnoreCase(modelCode) && e.ProviderInfo?.Enable == true)
+            .Where(e => e.Enable && e.ProviderInfo?.Enable == true && candidates.Any(code => e.Code.EqualIgnoreCase(code)))
             .OrderByDescending(e => e.Sort)
             .ThenByDescending(e => e.Id)
             .ToList();

@@ -1,4 +1,4 @@
-﻿using System.Net.Http.Headers;
+using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using NewLife.AI.Models;
@@ -439,12 +439,15 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(103.5m, 414m, 10.35m, 0);
         // Claude 系列（非 Bedrock）
         else if (modelId.StartsWith("claude-opus-5.5", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("claude-opus-5-5", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("claude-opus-5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(27.6m, 138m, 1.38m, 34.5m);
         else if (modelId.StartsWith("claude-sonnet-5.5", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("claude-sonnet-5-5", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("claude-sonnet-5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(13.8m, 69m, 0.69m, 17.25m);
         else if (modelId.StartsWith("claude-haiku-5.5", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("claude-haiku-5-5", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("claude-haiku-5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.69m, 3.45m, 0.069m, 0.86m);
         else if (modelId.StartsWith("claude-fable", StringComparison.OrdinalIgnoreCase) ||
@@ -461,6 +464,7 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
         // DeepSeek 系列（V4.1 时代：Flash 高峰 2/8、缓存命中 0.04；空闲半价由部署侧时段档位处理）
         else if (modelId.StartsWith("deepseek-v4-flash", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("deepseek-v4.1-flash", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("deepseek-v4-1-flash", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("deepseek-flash", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(2m, 8m, 0.04m, 0);
         else if (modelId.StartsWith("deepseek-chat", StringComparison.OrdinalIgnoreCase) ||
@@ -474,9 +478,11 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
         else if (modelId.StartsWith("qwen4-max", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(10m, 30m, 0.5m, 12.5m);
         // Kimi K3 系列（官方 13/68、缓存 1.3、写缓存 13）
-        else if (modelId.StartsWith("kimi-k3.1-pro-highspeed", StringComparison.OrdinalIgnoreCase))
+        else if (modelId.StartsWith("kimi-k3.1-pro-highspeed", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("kimi-k3-1-pro-highspeed", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(26m, 136m, 1.3m, 26m);
-        else if (modelId.StartsWith("kimi-k3.1-pro", StringComparison.OrdinalIgnoreCase))
+        else if (modelId.StartsWith("kimi-k3.1-pro", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("kimi-k3-1-pro", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(13m, 68m, 1.3m, 13m);
         else if (modelId.StartsWith("kimi-k3", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(20m, 100m, 2m, 20m);
@@ -485,7 +491,8 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(19.32m, 60.72m, 3.864m, 0);
         else if (modelId.StartsWith("glm-5.3-flashx", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(2m, 7m, 0.57m, 0);
-        else if (modelId.StartsWith("glm-5.3-flash", StringComparison.OrdinalIgnoreCase))
+        else if (modelId.StartsWith("glm-5.3-flash", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("glm-5-3-flash", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.8m, 2.8m, 0.23m, 0);
         else if (modelId.StartsWith("glm-5.3", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(8m, 28m, 2m, 0);
@@ -498,9 +505,11 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
         else if (modelId.StartsWith("ernie-5.5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(2m, 8m, 0.2m, 0);
         // 字节豆包 Seed 系列（火山方舟）
-        else if (modelId.StartsWith("doubao-seed-2.1", StringComparison.OrdinalIgnoreCase))
+        else if (modelId.StartsWith("doubao-seed-2.1", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("doubao-seed-2-1", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(6m, 30m, 1.2m, 0);
-        else if (modelId.StartsWith("doubao-seed-2.0", StringComparison.OrdinalIgnoreCase))
+        else if (modelId.StartsWith("doubao-seed-2.0", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("doubao-seed-2-0", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(3.2m, 16m, 0.64m, 0);
         else if (modelId.StartsWith("doubao-1.5-pro-32k", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.8m, 2m, 0.16m, 0);

@@ -146,6 +146,8 @@ public static class ModelFamilies
             R("deepseek-v4-flash*", thinking: true, func: true, context: 1_048_576, efforts: "low,high,max"),
             // V4.1 快速版（百炼托管 ID deepseek-v4.1-flash 点号命名）：思考 + 工具 + 1M，仅文本（托管平台不支持图片输入）
             R("deepseek-v4.1-flash*", thinking: true, func: true, context: 1_048_576, vision: false, efforts: "low,high,max"),
+            // 火山方舟官方 V4.1 使用连字符和日期后缀（deepseek-v4-1-flash-261017）
+            R("deepseek-v4-1-flash*", thinking: true, func: true, context: 1_048_576, vision: false, efforts: "low,high,max"),
             // 官方新命名 deepseek-flash（DeepSeek V4.1 Flash）：思考 + 工具 + 1M + 图像理解（视觉输入）
             R("deepseek-flash*", thinking: true, func: true, context: 1_048_576, vision: true, efforts: "low,high,max"),
             // V4 视觉版：思考 + 工具调用 + 视觉输入（deepseek-v4-flash-vision-exp 等），后规则覆盖先规则
@@ -207,6 +209,8 @@ public static class ModelFamilies
             R("glm-5*-flash*", thinking: false),
             // glm-5.3-flash/flashx：首个原生多模态 Flash，始终思考（版本阈值覆盖后续 5.x flash）
             R("glm-5.3-flash*", thinking: true, vision: true, context: 1_048_576),
+            // 火山方舟托管的官方连字符 ID（glm-5-3-flash-260828）
+            R("glm-5-3-flash*", thinking: true, vision: true, context: 1_048_576),
             // glm-4 老档：默认视觉 + 128K（-4v/-flash/-air/-plus 等子型号后续覆盖）
             R("glm-4*", vision: true, context: 131_072),
             // glm-4.7 主档：256K（flash 快速档后覆盖）
@@ -328,6 +332,8 @@ public static class ModelFamilies
             R("doubao-seed*", thinking: true, vision: true, context: 262_144),
             // Seed 2.1 Pro/Lite 与 Seed Evolving：1M 上下文（官方输入长度 [0,1024K]）
             R("doubao-seed-2.1-pro*|doubao-seed-2.1-lite*|doubao-seed-evolving*", context: 1_048_576),
+            // 火山方舟官方连字符与日期后缀（doubao-seed-2-1-pro-260915 等）
+            R("doubao-seed-2-1-pro*|doubao-seed-2-1-lite*|doubao-seed-evolving*", context: 1_048_576),
             // Seed 2.1 Turbo：256K
             R("doubao-seed-2.1-turbo*", context: 262_144),
             // Seed 3+：新一代默认 1M（版本阈值规则）

@@ -257,7 +257,8 @@ public partial class ModelConfig : Entity<ModelConfig>, IModelConfig
     {
         if (code.IsNullOrEmpty()) return null;
 
-        return FindAllWithCache().FirstOrDefault(e => e.Enable && e.Code.EqualIgnoreCase(code) && e.ProviderInfo?.Enable == true);
+        var candidates = NewLife.AI.Clients.ModelIdAliases.GetCandidateIds(code);
+        return FindAllWithCache().FirstOrDefault(e => e.Enable && e.ProviderInfo?.Enable == true && candidates.Any(id => e.Code.EqualIgnoreCase(id)));
     }
 
     /// <summary>根据编码或名称查找启用的模型配置。优先按Code匹配，再按Name匹配</summary>
@@ -268,8 +269,14 @@ public partial class ModelConfig : Entity<ModelConfig>, IModelConfig
         if (name.IsNullOrEmpty()) return null;
 
         var list = FindAllWithCache().Where(e => e.Enable && e.ProviderInfo?.Enable == true).ToList();
-        return list.FirstOrDefault(e => e.Code.EqualIgnoreCase(name))
-            ?? list.FirstOrDefault(e => e.Name.EqualIgnoreCase(name));
+        var candidates = NewLife.AI.Clients.ModelIdAliases.GetCandidateIds(name);
+        foreach (var id in candidates)
+        {
+            var match = list.FirstOrDefault(e => e.Code.EqualIgnoreCase(id));
+            if (match != null) return match;
+        }
+
+        return list.FirstOrDefault(e => e.Name.EqualIgnoreCase(name));
     }
 
     /// <summary>根据提供商与模型编码查找模型配置。优先按上游模型匹配，未命中再按内部编码匹配。
