@@ -1435,6 +1435,11 @@ public class GatewayController(GatewayService gatewayService, ModelService model
         {
             // 客户端/宿主取消：不再补任何成功或错误收尾，由连接关闭结束流。
         }
+        catch (GatewayFlowException ex)
+        {
+            // 非流式上游失败保留核心错误码与消息，按对应 HTTP 状态返回协议错误信封。
+            await WriteErrorAsync(ex.StatusCode, ex.Code, ex.Message, protocol).ConfigureAwait(false);
+        }
         catch (InvalidOperationException ex) when (ex.Message.Contains("限流"))
         {
             await WriteErrorAsync(429, "RATE_LIMITED", ex.Message, protocol).ConfigureAwait(false);

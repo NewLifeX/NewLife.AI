@@ -58,6 +58,9 @@ public class KestrelFailureWebAppFactory : ChatAIWebAppFactory
         }
 
         /// <inheritdoc/>
+        protected override IChatClient? CreateClient(ModelConfig model) => new ThrowingChatClient();
+
+        /// <inheritdoc/>
         public override async IAsyncEnumerable<ChatStreamEvent> StreamGatewayAsync(IList<AiChatMessage> messages, ModelConfig modelConfig, Int32 userId, Int64 conversationId, IChatRequest? request, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await Task.Yield();
@@ -67,6 +70,21 @@ public class KestrelFailureWebAppFactory : ChatAIWebAppFactory
             yield return ChatStreamEvent.ErrorEvent(ErrorCode, ErrorMessage);
             yield return ChatStreamEvent.ContentDelta(LateContent);
             yield return ChatStreamEvent.MessageDone(finishReason: "stop");
+        }
+
+        /// <summary>非流式路径模拟上游异常，验证控制器不会伪装 200 成功。</summary>
+        private sealed class ThrowingChatClient : IChatClient
+        {
+            public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+                => throw new InvalidOperationException(ErrorMessage);
+
+            public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            {
+                await Task.CompletedTask;
+                yield break;
+            }
+
+            public void Dispose() { }
         }
     }
 }

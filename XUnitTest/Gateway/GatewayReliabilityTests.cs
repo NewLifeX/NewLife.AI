@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using NewLife.AI.Clients;
+using NewLife.AI.Clients.OpenAI;
 using NewLife.AI.Models;
 using NewLife.ChatAI.Controllers;
 using NewLife.ChatAI.Entity;
@@ -125,6 +126,47 @@ public class GatewayReliabilityTests
     }
 
     [Fact]
+    [DisplayName("GW-1m JSON 输出：重试成功时累加两次调用的 Usage")]
+    public async Task CompletionGateway_JsonRetry_AccumulatesUsageFromBothAttempts()
+    {
+        var client = new SequenceChatClient("not json", """{"answer":"ok"}""");
+        var flow = new SequenceFlow(new ChatSetting(), client);
+        var request = JsonRequest(new Dictionary<String, Object> { ["type"] = "json_object" });
+
+        var result = await flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, request, CancellationToken.None);
+
+        Assert.Equal(2, client.Calls);
+        Assert.NotNull(result.Usage);
+        Assert.Equal(2, result.Usage!.TotalTokens);
+    }
+
+    [Theory]
+    [DisplayName("GW-1m 非流式 FinishReason：各协议保留真实完成原因，Responses 为 incomplete")]
+    [InlineData(FinishReason.Length, "length", "max_tokens", "MAX_TOKENS", "max_output_tokens")]
+    [InlineData(FinishReason.ContentFilter, "content_filter", "refusal", "SAFETY", "content_filter")]
+    public async Task CompletionGateway_FinishReason_PropagatesToAllProtocols(FinishReason finishReason, String openaiValue, String anthropicStop, String geminiFinish, String responsesReason)
+    {
+        var client = new FinishReasonChatClient(finishReason);
+        var flow = new SequenceFlow(new ChatSetting(), client);
+        var result = await flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, new ChatRequest { Model = "unit-test-model" }, CancellationToken.None);
+
+        var choice = Assert.Single(result.Messages!);
+        Assert.Equal(finishReason, choice.FinishReason);
+
+        var openai = GatewayService.FormatResponse(result, GatewayProtocol.OpenAI);
+        Assert.Contains($"\"finish_reason\":\"{openaiValue}\"", openai);
+        var anthropic = GatewayService.FormatResponse(result, GatewayProtocol.Anthropic);
+        Assert.Contains($"\"stop_reason\":\"{anthropicStop}\"", anthropic);
+        var gemini = GatewayService.FormatResponse(result, GatewayProtocol.Gemini);
+        Assert.Contains($"\"finishReason\":\"{geminiFinish}\"", gemini);
+
+        var responses = OpenAIResponsesResponse.From(result);
+        Assert.Equal("incomplete", responses.Status);
+        var incompleteDetails = Assert.IsAssignableFrom<IDictionary<String, Object?>>(responses.IncompleteDetails);
+        Assert.Equal(responsesReason, incompleteDetails["reason"]?.ToString());
+    }
+
+    [Fact]
     [DisplayName("GW-1m JSON 输出：json_schema 首次空白，重试一次返回合法数组")]
     public async Task CompletionGateway_JsonSchema_EmptyThenArray_RetriesOnce()
     {
@@ -187,10 +229,27 @@ public class GatewayReliabilityTests
         var flow = new SequenceFlow(new ChatSetting(), client);
         var request = JsonRequest(new Dictionary<String, Object> { ["type"] = "json_object" });
 
-        var result = await flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, request, CancellationToken.None);
+        var ex = await Assert.ThrowsAsync<GatewayFlowException>(() => flow.CompletionGatewayAsync(Messages(), NewModel(), 0, 0, request, CancellationToken.None));
 
         Assert.Equal(1, client.Calls);
-        Assert.Empty(GetContent(result) ?? "");
+        Assert.Equal("CHAT_ERROR", ex.Code);
+        Assert.Equal("provider unavailable", ex.Message);
+        Assert.Equal(502, ex.StatusCode);
+    }
+
+    [Theory]
+    [DisplayName("非流式流程错误码映射对应 HTTP 状态码")]
+    [InlineData("quota_exceeded", 429)]
+    [InlineData("CONTEXT_TOO_LONG", 400)]
+    [InlineData("content_blocked", 400)]
+    [InlineData("MODEL_INVALID", 400)]
+    [InlineData("MODEL_UNAVAILABLE", 503)]
+    [InlineData("GATE_REJECTED", 403)]
+    [InlineData("CHAT_ERROR", 502)]
+    [InlineData("", 502)]
+    public void GatewayFlowException_MapsStatusCode(String code, Int32 expected)
+    {
+        Assert.Equal(expected, GatewayFlowException.ResolveStatusCode(code));
     }
 
     [Theory]
@@ -296,6 +355,24 @@ public class GatewayReliabilityTests
         {
             Calls++;
             throw new InvalidOperationException("provider unavailable");
+        }
+
+        public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class FinishReasonChatClient(FinishReason finishReason) : IChatClient
+    {
+        public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
+        {
+            var response = new ChatResponse();
+            response.Add("部分内容", finishReason: finishReason);
+            return Task.FromResult<IChatResponse>(response);
         }
 
         public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

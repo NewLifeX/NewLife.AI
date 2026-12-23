@@ -107,6 +107,28 @@ public class GatewayStreamTerminationTests
     }
 
     [Fact]
+    [DisplayName("Anthropic 流式成功封口—message_delta 补回 input_tokens 且扣除缓存")]
+    public void Anthropic_Complete_ReportsInputTokens()
+    {
+        var encoder = new AnthropicStreamEncoder("msg_1", "claude");
+        var frames = new List<String>();
+        frames.AddRange(encoder.Start());
+        frames.AddRange(encoder.OnEvent(Content()));
+        frames.AddRange(encoder.OnEvent(ChatStreamEvent.MessageDone(
+            usage: new UsageDetails { InputTokens = 100, OutputTokens = 20, CachedInputTokens = 30, CacheCreationTokens = 10 },
+            finishReason: "stop")));
+
+        var frame = frames.Single(e => e.StartsWith("event: message_delta\n", StringComparison.Ordinal));
+        var json = frame[(frame.IndexOf("\ndata: ", StringComparison.Ordinal) + 7)..].Trim();
+        using var doc = JsonDocument.Parse(json);
+        var usage = doc.RootElement.GetProperty("usage");
+        Assert.Equal(60, usage.GetProperty("input_tokens").GetInt32());
+        Assert.Equal(20, usage.GetProperty("output_tokens").GetInt32());
+        Assert.Equal(30, usage.GetProperty("cache_read_input_tokens").GetInt32());
+        Assert.Equal(10, usage.GetProperty("cache_creation_input_tokens").GetInt32());
+    }
+
+    [Fact]
     [DisplayName("Anthropic流式_成功message_done只封口一次且晚到error被忽略")]
     public void Anthropic_MessageDone_IsSingleTerminal()
     {

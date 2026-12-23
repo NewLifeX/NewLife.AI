@@ -115,7 +115,21 @@ public class MessageFlowForGateway : MessageFlow
             _log.Warn("JSON output is empty or invalid; retrying once");
             // 使用新的上下文与发送副本，避免上一轮累积的正文/工具/状态污染重试；messages 本身不被修改。
             var retryFlow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
-            result = await ChatWithContextAsync(retryFlow, CreateThinRequest(retryFlow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+            var retryResult = await ChatWithContextAsync(retryFlow, CreateThinRequest(retryFlow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false);
+
+            // 两次调用都会被上游计费；重试成功时把首次尝试的用量并入最终结果，避免只记第二次的 Token/费用。
+            if (result.Usage != null)
+                retryResult.Usage = retryResult.Usage == null ? result.Usage : result.Usage.Add(retryResult.Usage);
+
+            result = retryResult;
+        }
+
+        if (result.HasError)
+        {
+            if (cancellationToken.IsCancellationRequested) throw new OperationCanceledException(cancellationToken);
+
+            // 非流式上游失败不能伪装成 HTTP 200 空回复；把错误码与消息交给协议层，由控制器按状态码输出错误信封。
+            throw GatewayFlowException.FromResult(result);
         }
 
         return BuildGatewayResponse(result, modelConfig);
@@ -161,7 +175,7 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="modelConfig">目标模型</param>
     /// <returns>网关响应</returns>
     private static ChatResponse BuildGatewayResponse(ChatFlowResult result, ModelConfig modelConfig)
-        => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ToolCalls, result.ServerToolCalls, result.WebCitations, modelConfig);
+        => BuildGatewayResponse(result.Content ?? "", result.Thinking ?? "", result.Usage, result.ToolCalls, result.ServerToolCalls, result.WebCitations, result.FinishReason, modelConfig);
 
     /// <summary>组装网关响应。工具回合透传 tool_calls，服务端工具与引用原样回传</summary>
     /// <param name="content">正文</param>
@@ -170,15 +184,25 @@ public class MessageFlowForGateway : MessageFlow
     /// <param name="toolCalls">工具调用</param>
     /// <param name="serverToolCalls">服务端工具调用 JSON</param>
     /// <param name="webCitations">网页引用 JSON</param>
+    /// <param name="apiFinishReason">上游返回的原始完成原因</param>
     /// <param name="modelConfig">目标模型</param>
     /// <returns>网关响应</returns>
-    private static ChatResponse BuildGatewayResponse(String content, String thinking, UsageDetails? usage, IList<ToolCallDto> toolCalls, String? serverToolCalls, String? webCitations, ModelConfig modelConfig)
+    private static ChatResponse BuildGatewayResponse(String content, String thinking, UsageDetails? usage, IList<ToolCallDto> toolCalls, String? serverToolCalls, String? webCitations, String? apiFinishReason, ModelConfig modelConfig)
     {
         var result = new ChatResponse { Model = modelConfig.Code, Created = DateTimeOffset.UtcNow, Usage = usage };
 
-        // 工具回合：透传 LLM 返回的 tool_calls，finish_reason 用 tool_calls（不再硬编码 Stop 丢弃工具调用）
+        // 优先保留上游真实 finish_reason（如 length/content_filter）；仅在上游未提供时按是否工具回合回退。
+        // 非流式截断若写成 stop，客户端不会续写，Responses 也会把 incomplete 报成 completed。
         var isToolRound = toolCalls.Count > 0;
-        var choice = result.Add(content, thinking.IsNullOrEmpty() ? null : thinking, isToolRound ? FinishReason.ToolCalls : FinishReason.Stop);
+        var parsed = FinishReasonHelper.Parse(apiFinishReason);
+        var finishReason = parsed switch
+        {
+            null => isToolRound ? FinishReason.ToolCalls : FinishReason.Stop,
+            // 工具回合一模型偶发返回 stop（工具调用仍存在于正文结构）时，仍优先标记 tool_calls，避免客户端不执行工具。
+            FinishReason.Stop when isToolRound => FinishReason.ToolCalls,
+            _ => parsed.Value,
+        };
+        var choice = result.Add(content, thinking.IsNullOrEmpty() ? null : thinking, finishReason);
         if (choice?.Message != null)
         {
             if (isToolRound)
@@ -310,5 +334,59 @@ public class MessageFlowForGateway : MessageFlow
         }
     }
 
+    #endregion
+}
+
+/// <summary>网关非流式流程失败。携带协议层可直接输出的错误码与 HTTP 状态码</summary>
+public sealed class GatewayFlowException : Exception
+{
+    #region 属性
+    /// <summary>错误码</summary>
+    public String Code { get; }
+
+    /// <summary>建议的 HTTP 状态码</summary>
+    public Int32 StatusCode { get; }
+    #endregion
+
+    #region 构造
+    /// <summary>使用错误码、错误消息与 HTTP 状态码初始化</summary>
+    /// <param name="code">错误码</param>
+    /// <param name="message">错误消息</param>
+    /// <param name="statusCode">建议的 HTTP 状态码</param>
+    public GatewayFlowException(String code, String? message, Int32 statusCode) : base(message ?? code)
+    {
+        Code = code;
+        StatusCode = statusCode;
+    }
+    #endregion
+
+    #region 方法
+    /// <summary>由非流式核心结果创建异常。错误码为空时按 CHAT_ERROR 处理</summary>
+    /// <param name="result">非流式核心结果</param>
+    /// <returns>网关流程异常</returns>
+    public static GatewayFlowException FromResult(ChatFlowResult result)
+    {
+        var code = result.ErrorCode.IsNullOrEmpty() ? "CHAT_ERROR" : result.ErrorCode!;
+        var message = result.ErrorMessage.IsNullOrEmpty() ? code : result.ErrorMessage!;
+        return new GatewayFlowException(code, message, ResolveStatusCode(code));
+    }
+
+    /// <summary>把流程错误码映射为 HTTP 状态码</summary>
+    /// <param name="code">流程错误码</param>
+    /// <returns>HTTP 状态码</returns>
+    public static Int32 ResolveStatusCode(String? code)
+    {
+        if (code.IsNullOrEmpty()) return 502;
+
+        return code!.ToUpperInvariant() switch
+        {
+            "QUOTA_EXCEEDED" => 429,
+            "MODEL_INVALID" or "CONTEXT_TOO_LONG" or "CONTENT_BLOCKED" or "JAILBREAK_DETECTED" => 400,
+            "MODEL_UNAVAILABLE" => 503,
+            "GATE_REJECTED" => 403,
+            "TURN_IN_PROGRESS" => 409,
+            _ => 502,
+        };
+    }
     #endregion
 }

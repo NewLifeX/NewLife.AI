@@ -274,6 +274,103 @@ public class GatewayKestrelStreamFailureTests : IDisposable, IClassFixture<Kestr
 
     #endregion
 
+    #region 非流式失败测试
+
+    [Fact]
+    [DisplayName("OpenAI Chat 非流式上游异常：返回 502 与真实错误码/消息")]
+    public async Task OpenAIChat_NonStream_UpstreamError_ReturnsErrorEnvelope()
+    {
+        var body = new
+        {
+            model = TestModel,
+            messages = new[] { new { role = "user", content = "测试非流式失败" } },
+        };
+        var root = await PostExpectErrorAsync("v1/chat/completions", body, HttpStatusCode.BadGateway);
+
+        Assert.Equal("CHAT_ERROR", root["code"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["message"]?.GetValue<String>());
+        Assert.Equal("CHAT_ERROR", root["error"]?["code"]?.GetValue<String>());
+        Assert.Equal("api_error", root["error"]?["type"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["error"]?["message"]?.GetValue<String>());
+        Assert.Null(root["choices"]);
+    }
+
+    [Fact]
+    [DisplayName("OpenAI Responses 非流式上游异常：返回 502 与真实错误码/消息")]
+    public async Task OpenAIResponses_NonStream_UpstreamError_ReturnsErrorEnvelope()
+    {
+        var body = new
+        {
+            model = TestModel,
+            input = "测试非流式失败",
+            max_output_tokens = 64,
+        };
+        var root = await PostExpectErrorAsync("v1/responses", body, HttpStatusCode.BadGateway);
+
+        Assert.Equal("CHAT_ERROR", root["code"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["message"]?.GetValue<String>());
+        Assert.Equal("CHAT_ERROR", root["error"]?["code"]?.GetValue<String>());
+        Assert.Equal("api_error", root["error"]?["type"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["error"]?["message"]?.GetValue<String>());
+        Assert.Null(root["output"]);
+    }
+
+    [Fact]
+    [DisplayName("Anthropic 非流式上游异常：返回 502 与 Anthropic 错误信封")]
+    public async Task AnthropicMessages_NonStream_UpstreamError_ReturnsErrorEnvelope()
+    {
+        var body = new
+        {
+            model = TestModel,
+            messages = new[] { new { role = "user", content = "测试非流式失败" } },
+            max_tokens = 64,
+        };
+        var root = await PostExpectErrorAsync("v1/messages", body, HttpStatusCode.BadGateway);
+
+        Assert.Equal("CHAT_ERROR", root["code"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["message"]?.GetValue<String>());
+        Assert.Equal("error", root["type"]?.GetValue<String>());
+        Assert.Equal("api_error", root["error"]?["type"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["error"]?["message"]?.GetValue<String>());
+    }
+
+    [Fact]
+    [DisplayName("Gemini 非流式上游异常：返回 502 与 Gemini 错误对象")]
+    public async Task GeminiGenerate_NonStream_UpstreamError_ReturnsErrorEnvelope()
+    {
+        var body = new
+        {
+            contents = new[] { new { role = "user", parts = new[] { new { text = "测试非流式失败" } } } },
+        };
+        var root = await PostExpectErrorAsync($"v1beta/models/{TestModel}:generateContent", body, HttpStatusCode.BadGateway);
+
+        Assert.Equal("CHAT_ERROR", root["code"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["message"]?.GetValue<String>());
+        Assert.Equal(502, root["error"]?["code"]?.GetValue<Int32>() ?? -1);
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["error"]?["message"]?.GetValue<String>());
+        Assert.Equal("INTERNAL", root["error"]?["status"]?.GetValue<String>());
+        Assert.Null(root["candidates"]);
+    }
+
+    [Fact]
+    [DisplayName("Ollama Chat 非流式上游异常：返回 502 与 error 字段")]
+    public async Task OllamaChat_NonStream_UpstreamError_ReturnsErrorEnvelope()
+    {
+        var body = new
+        {
+            model = TestModel,
+            messages = new[] { new { role = "user", content = "测试非流式失败" } },
+            stream = false,
+        };
+        var root = await PostExpectErrorAsync("api/chat", body, HttpStatusCode.BadGateway);
+
+        Assert.Equal("CHAT_ERROR", root["code"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["message"]?.GetValue<String>());
+        Assert.Equal(KestrelFailureWebAppFactory.ErrorMessage, root["error"]?.GetValue<String>());
+    }
+
+    #endregion
+
     #region 辅助方法
 
     /// <summary>发送流式 POST，校验真实 HTTP 状态码与协议 Content-Type，并读取完整响应。</summary>
@@ -289,6 +386,21 @@ public class GatewayKestrelStreamFailureTests : IDisposable, IClassFixture<Kestr
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"POST {path} 返回 {(Int32)response.StatusCode}：{text[..Math.Min(text.Length, 500)]}");
         Assert.Equal(expectedMediaType, response.Content.Headers.ContentType?.MediaType);
         return text;
+    }
+
+    /// <summary>发送非流式 POST，断言预期错误状态码与 JSON 信封后返回响应对象。</summary>
+    private async Task<JsonNode> PostExpectErrorAsync(String path, Object body, HttpStatusCode expectedStatus)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonBody(body),
+        };
+        using var response = await _http.SendAsync(request, cts.Token);
+        var text = await response.Content.ReadAsStringAsync(cts.Token);
+        Assert.True(response.StatusCode == expectedStatus, $"POST {path} 返回 {(Int32)response.StatusCode}，期望 {(Int32)expectedStatus}：{text[..Math.Min(text.Length, 500)]}");
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        return ParseJson(text);
     }
 
     /// <summary>构建 application/json 请求体。</summary>

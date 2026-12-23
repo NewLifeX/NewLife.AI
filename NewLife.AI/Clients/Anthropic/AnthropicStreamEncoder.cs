@@ -192,6 +192,9 @@ public class AnthropicStreamEncoder
         {
             ["output_tokens"] = usage?.OutputTokens ?? 0,
         };
+        // Anthropic 的 input_tokens 不含缓存读写；message_start 已在流开始时写死 0，最终用量必须在 message_delta 补回。
+        if (usage != null)
+            usageDic["input_tokens"] = Math.Max(0, usage.InputTokens - usage.CachedInputTokens - usage.CacheCreationTokens);
         if (usage is { CachedInputTokens: > 0 }) usageDic["cache_read_input_tokens"] = usage.CachedInputTokens;
         if (usage is { CacheCreationTokens: > 0 }) usageDic["cache_creation_input_tokens"] = usage.CacheCreationTokens;
 
