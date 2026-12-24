@@ -89,6 +89,61 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
     }
     #endregion
 
+    /// <summary>按表名获取指定连接下的表结构，供管理端按表生成工具</summary>
+    /// <param name="connName">连接名</param>
+    /// <param name="tableNames">表名集合；为空时返回连接下全部表</param>
+    /// <param name="failures">连接或元数据读取失败信息收集列表</param>
+    /// <returns>按输入顺序返回匹配的 XCode 表结构</returns>
+    public IList<TableSchemaInfo> GetTableSchemas(String connName, IEnumerable<String>? tableNames = null, IList<String>? failures = null)
+    {
+        if (connName.IsNullOrWhiteSpace()) return [];
+
+        var names = tableNames?
+            .Where(e => !e.IsNullOrWhiteSpace())
+            .Select(e => e.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList() ?? [];
+
+        var cfg = DbAccessConfig.FindEnabledByConnName(connName);
+        if (cfg == null)
+        {
+            failures?.Add($"连接 [{connName}] 未配置或未启用");
+            return [];
+        }
+        if (cfg.OpenMode == DbOpenModes.Closed)
+        {
+            failures?.Add($"连接 [{connName}] 已关闭，请先在数据库连接中开启");
+            return [];
+        }
+
+        var tables = GetTableInfos(connName, cfg, failures);
+        foreach (var info in tables)
+        {
+            if (info.Table.TableName.IsNullOrEmpty())
+                info.Table.TableName = info.Table.Name;
+            if (info.Table.ConnName.IsNullOrEmpty())
+                info.Table.ConnName = connName;
+        }
+
+        if (names.Count == 0) return tables;
+
+        var lookup = new Dictionary<String, IDataTable>(StringComparer.OrdinalIgnoreCase);
+        foreach (var info in tables)
+        {
+            var name = info.Table.TableName ?? info.Table.Name;
+            if (!name.IsNullOrEmpty()) lookup[name] = info.Table;
+        }
+
+        var result = new List<TableSchemaInfo>();
+        foreach (var name in names)
+        {
+            if (lookup.TryGetValue(name, out var table))
+                result.Add(new TableSchemaInfo { Table = table, Source = tables.First(e => ReferenceEquals(e.Table, table)).Source });
+        }
+
+        return result;
+    }
+
     #region 表来源
 
     /// <summary>收集可搜索连接的名称列表。只取启用的配置，关闭的连接不参与扫描</summary>
