@@ -1,6 +1,8 @@
 using NewLife.ChatAI.Models;
 using NewLife.Collections;
 using NewLife.Office.Excel;
+using System.IO.Compression;
+using System.Text.RegularExpressions;
 
 namespace NewLife.ChatAI.Helpers;
 
@@ -27,7 +29,7 @@ public static class OfficeStyleKit
         var sb = Pool.StringBuilder.Get();
         sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
         sb.Append($"<w:styles xmlns:w=\"{W}\">");
-        // 默认排版：西文与中文字体分离，五号字（10.5pt），1.3 倍行距，段后 6pt，正文用纸面适配色
+        // 默认排版：西文与中文字体分离，五号字（10.5pt），1.45 倍行距，段后 7pt，正文用纸面适配色
         sb.Append("<w:docDefaults><w:rPrDefault><w:rPr>");
         var latin = EscapeXml(palette.LatinFont);
         var chinese = EscapeXml(palette.ChineseFont);
@@ -35,17 +37,22 @@ public static class OfficeStyleKit
         sb.Append("<w:sz w:val=\"21\"/>");
         sb.Append($"<w:color w:val=\"{palette.PaperForeground}\"/>");
         sb.Append("</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>");
-        sb.Append("<w:spacing w:line=\"312\" w:lineRule=\"auto\" w:after=\"120\"/>");
+        sb.Append("<w:spacing w:line=\"348\" w:lineRule=\"auto\" w:after=\"140\"/>");
         sb.Append("</w:pPr></w:pPrDefault></w:docDefaults>");
-        sb.Append("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>");
-        // 标题阶梯：1~3 级品牌主色、4~6 级正文深灰；段前段后递减间距 + keepNext 防孤行
-        var colors = new[] { palette.Primary, palette.Primary, palette.Primary, palette.PaperForeground, palette.PaperForeground, palette.PaperMutedForeground };
-        var sizes = new[] { 40, 32, 28, 26, 24, 22 };
-        var befores = new[] { 340, 300, 260, 240, 200, 160 };
-        var afters = new[] { 140, 120, 100, 80, 60, 60 };
+        sb.Append("<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/><w:qFormat/></w:style>");
+        // 标题阶梯：H1/H2 用墨色压住版面，H3 用品牌主色；H1 底部分隔线、H2 左侧品牌竖线，形成统一章节识别
+        var colors = new[] { palette.Ink, palette.Ink, palette.Primary, palette.PaperForeground, palette.PaperForeground, palette.PaperMutedForeground };
+        var sizes = new[] { 36, 28, 24, 22, 21, 21 };
+        var befores = new[] { 360, 300, 260, 220, 180, 160 };
+        var afters = new[] { 140, 100, 80, 60, 60, 60 };
         for (var i = 1; i <= 6; i++)
         {
-            sb.Append($"<w:style w:type=\"paragraph\" w:styleId=\"Heading{i}\"><w:name w:val=\"heading {i}\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/><w:spacing w:before=\"{befores[i - 1]}\" w:after=\"{afters[i - 1]}\"/><w:outlineLvl w:val=\"{i - 1}\"/></w:pPr><w:rPr><w:b/><w:color w:val=\"{colors[i - 1]}\"/><w:sz w:val=\"{sizes[i - 1]}\"/></w:rPr></w:style>");
+            var border = i == 1
+                ? $"<w:pBdr><w:bottom w:val=\"single\" w:sz=\"8\" w:space=\"6\" w:color=\"{palette.Primary}\"/></w:pBdr>"
+                : i == 2
+                    ? $"<w:pBdr><w:left w:val=\"single\" w:sz=\"20\" w:space=\"8\" w:color=\"{palette.Primary}\"/></w:pBdr>"
+                    : String.Empty;
+            sb.Append($"<w:style w:type=\"paragraph\" w:styleId=\"Heading{i}\"><w:name w:val=\"heading {i}\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:keepNext/>{border}<w:spacing w:before=\"{befores[i - 1]}\" w:after=\"{afters[i - 1]}\"/><w:outlineLvl w:val=\"{i - 1}\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"{latin}\" w:hAnsi=\"{latin}\" w:eastAsia=\"{chinese}\"/><w:b/><w:color w:val=\"{colors[i - 1]}\"/><w:sz w:val=\"{sizes[i - 1]}\"/></w:rPr></w:style>");
         }
         sb.Append("<w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/>");
         sb.Append("<w:tblPr><w:tblBorders>");
@@ -63,12 +70,12 @@ public static class OfficeStyleKit
     /// <returns>Word 表格样式</returns>
     public static NewLife.Office.Word.TableStyle CreateWordTableStyle(OfficePalette palette) => new()
     {
-        BorderColor = palette.PaperBorder,
+        BorderColor = palette.Hairline,
         BorderSize = 4,
-        HeaderBgColor = palette.Primary,
-        HeaderFontColor = palette.OnPrimary,
+        HeaderBgColor = palette.Ink,
+        HeaderFontColor = "FFFFFF",
         HeaderBold = true,
-        StripeColor = palette.PaperMuted,
+        StripeColor = palette.RowStripe,
     };
     #endregion
 
@@ -80,49 +87,123 @@ public static class OfficeStyleKit
     {
         Bold = true,
         FontName = palette.ChineseFont,
-        FontSize = 11,
-        FontColor = palette.OnPrimary,
-        BackgroundColor = palette.Primary,
+        FontSize = 10.5,
+        FontColor = palette.Ink,
+        BackgroundColor = palette.SurfaceTint,
         HAlign = HorizontalAlignment.Center,
         VAlign = VerticalAlignment.Center,
-        Border = BorderStyle.Thin,
+        Border = BorderStyle.None,
         BorderColor = palette.PaperBorder,
+        BottomBorder = BorderStyle.Medium,
+        BottomBorderColor = palette.Primary,
     };
 
-    /// <summary>创建 Excel 标题行样式（品牌主色加深底 + 白色大字居中，用于跨列合并的报表标题带）</summary>
+    /// <summary>创建 Excel 标题行样式（墨色底 + 白色大字左对齐，用于跨列合并的报表标题带）</summary>
     /// <param name="palette">办公文档调色板</param>
     /// <returns>标题行样式</returns>
     public static CellFormat CreateExcelTitleFormat(OfficePalette palette) => new()
     {
         Bold = true,
         FontName = palette.ChineseFont,
-        FontSize = 14,
+        FontSize = 16,
         FontColor = "FFFFFF",
-        BackgroundColor = Shade(palette.Primary, 0.5),
-        HAlign = HorizontalAlignment.Center,
+        BackgroundColor = palette.Ink,
+        HAlign = HorizontalAlignment.Left,
         VAlign = VerticalAlignment.Center,
+        Indent = 1,
+        Border = BorderStyle.None,
     };
 
-    /// <summary>创建 Excel 数据单元格样式（垂直居中 + 浅色边框；stripe=true 时叠加主色淡染斑马纹）</summary>
+    /// <summary>创建 Excel 数据单元格样式（垂直居中 + 仅底部发丝线；stripe=true 时叠加极淡品牌行纹）</summary>
     /// <param name="palette">办公文档调色板</param>
     /// <param name="stripe">是否斑马纹行</param>
     /// <param name="numberFormat">数字格式（可选）</param>
     /// <param name="wrap">是否自动换行（长文本行交给 Excel 自适应行高）</param>
+    /// <param name="align">水平对齐（可选；空表示 General）</param>
     /// <returns>数据单元格样式</returns>
-    public static CellFormat CreateExcelDataFormat(OfficePalette palette, Boolean stripe = false, String? numberFormat = null, Boolean wrap = false)
+    public static CellFormat CreateExcelDataFormat(OfficePalette palette, Boolean stripe = false, String? numberFormat = null, Boolean wrap = false, HorizontalAlignment? align = null)
     {
         var fmt = new CellFormat
         {
             FontName = palette.ChineseFont,
             FontSize = 10.5,
+            FontColor = palette.PaperForeground,
             VAlign = VerticalAlignment.Center,
             WrapText = wrap,
-            Border = BorderStyle.Thin,
-            BorderColor = palette.PaperBorder,
+            Border = BorderStyle.None,
+            BottomBorder = BorderStyle.Thin,
+            BottomBorderColor = palette.Hairline,
+            HAlign = align ?? HorizontalAlignment.General,
             NumberFormat = numberFormat,
         };
-        if (stripe) fmt.BackgroundColor = Tint(palette.Primary, 0.08);
+        if (stripe) fmt.BackgroundColor = palette.RowStripe;
         return fmt;
+    }
+
+    /// <summary>创建 Excel 汇总行样式（浅品牌底 + 墨色粗体 + 顶部品牌细线）</summary>
+    /// <param name="palette">办公文档调色板</param>
+    /// <returns>汇总行样式</returns>
+    public static CellFormat CreateExcelSummaryFormat(OfficePalette palette) => new()
+    {
+        Bold = true,
+        FontName = palette.ChineseFont,
+        FontSize = 10.5,
+        FontColor = palette.Ink,
+        BackgroundColor = palette.SurfaceTint,
+        VAlign = VerticalAlignment.Center,
+        Border = BorderStyle.None,
+        TopBorder = BorderStyle.Thin,
+        TopBorderColor = palette.Primary,
+        BottomBorder = BorderStyle.Thin,
+        BottomBorderColor = palette.Hairline,
+    };
+
+    /// <summary>按涨跌语义返回文字颜色（up=正向、down=负向，其余次要文字色）</summary>
+    /// <param name="palette">办公文档调色板</param>
+    /// <param name="trend">趋势：up/down/flat 或 null</param>
+    /// <returns>颜色值（无 # 前缀）</returns>
+    public static String GetTrendColor(OfficePalette palette, String? trend) => trend?.Trim().ToLowerInvariant() switch
+    {
+        "up" or "positive" or "increase" or "▲" or "+" => palette.Positive,
+        "down" or "negative" or "decrease" or "▼" or "-" => palette.Negative,
+        _ => palette.PaperMutedForeground,
+    };
+
+    /// <summary>把 ExcelWriter 默认的 Office 图表旧色（4F81BD/C0504D/...）替换为主题系列色，返回新的 xlsx 字节</summary>
+    /// <param name="xlsxBytes">ExcelWriter.Save 生成的 xlsx 字节</param>
+    /// <param name="palette">办公文档调色板</param>
+    /// <returns>图表颜色已品牌化的 xlsx 字节</returns>
+    public static Byte[] RecolorExcelCharts(Byte[] xlsxBytes, OfficePalette palette)
+    {
+        if (xlsxBytes == null || xlsxBytes.Length == 0 || palette == null) return xlsxBytes ?? [];
+        var oldColors = new[] { "4F81BD", "C0504D", "9BBB59", "8064A2", "4BACC6", "F79646" };
+        var newColors = palette.SeriesColors;
+        if (newColors == null || newColors.Length == 0) return xlsxBytes;
+        var replacement = new Dictionary<String, String>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < oldColors.Length; i++)
+            replacement[oldColors[i]] = NormalizeColor(newColors[i % newColors.Length], oldColors[i]);
+        var pattern = String.Join("|", oldColors);
+
+        using var source = new MemoryStream(xlsxBytes, writable: false);
+        using var copy = new MemoryStream();
+        source.CopyTo(copy);
+        copy.Position = 0;
+        using (var zip = new ZipArchive(copy, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            foreach (var entry in zip.Entries.Where(e => e.FullName.StartsWith("xl/charts/chart", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)).ToArray())
+            {
+                String xml;
+                using (var reader = new StreamReader(entry.Open()))
+                    xml = reader.ReadToEnd();
+                var updated = Regex.Replace(xml, pattern, m => replacement.TryGetValue(m.Value, out var value) ? value : m.Value, RegexOptions.IgnoreCase);
+                if (updated == xml) continue;
+                using var target = entry.Open();
+                target.SetLength(0);
+                using var writer = new StreamWriter(target);
+                writer.Write(updated);
+            }
+        }
+        return copy.ToArray();
     }
 
     /// <summary>估算列宽（字符数）。综合表头与数据行的最大显示宽度，中文/全角按 2 字符计，限制在 8~60</summary>

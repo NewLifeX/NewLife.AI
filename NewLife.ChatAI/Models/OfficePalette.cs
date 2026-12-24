@@ -50,6 +50,18 @@ public class OfficePalette
 
     /// <summary>边框色</summary>
     public String Border { get; set; } = "D1D5DB";
+
+    /// <summary>正向语义色（增长/达成，用于涨跌标签和图表）</summary>
+    public String Positive { get; set; } = "0F766E";
+
+    /// <summary>负向语义色（下降/风险，用于涨跌标签和图表）</summary>
+    public String Negative { get; set; } = "B42318";
+
+    /// <summary>警示语义色（需关注事项）</summary>
+    public String Warning { get; set; } = "B45309";
+
+    /// <summary>中性数据色（辅助系列/次要说明）</summary>
+    public String Neutral { get; set; } = "64748B";
     #endregion
 
     #region 字体
@@ -91,6 +103,42 @@ public class OfficePalette
 
     /// <summary>纸面卡片底色。深色卡片映射为白色</summary>
     public String PaperCard => OfficeStyleKit.Luma(Card) < 150 ? "FFFFFF" : Card;
+
+    /// <summary>墨色。由品牌主色与深墨混合得到，用于封面、收尾页和大标题，避免纯黑压迫感</summary>
+    public String Ink => OfficeStyleKit.BlendColor(Primary, "0B1220", 0.32);
+
+    /// <summary>浅墨色。用于封面装饰面、图表深色系列和深底上的次级色块</summary>
+    public String InkSoft => OfficeStyleKit.BlendColor(Primary, "0B1220", 0.58);
+
+    /// <summary>墨色上的文字色</summary>
+    public String OnInk => "FFFFFF";
+
+    /// <summary>墨色上的次级文字色。白与主色混合，保证深底可读又带品牌倾向</summary>
+    public String OnInkMuted => OfficeStyleKit.BlendColor("FFFFFF", Primary, 0.72);
+
+    /// <summary>浅色内容画布（PPT 页面底/卡片容器底），带极淡品牌色温</summary>
+    public String Canvas => OfficeStyleKit.Tint(Primary, 0.035);
+
+    /// <summary>纸面纯白表面（卡片、图表底）</summary>
+    public String Surface => "FFFFFF";
+
+    /// <summary>柔和表面色。用于表头、提示框、卡片色块</summary>
+    public String SurfaceTint => OfficeStyleKit.Tint(Primary, 0.07);
+
+    /// <summary>极浅行纹色。用于斑马纹和容器分区，不能盖过正文</summary>
+    public String RowStripe => OfficeStyleKit.Tint(Primary, 0.035);
+
+    /// <summary>细分隔线。比边框更轻，用于表格横线与页眉分隔</summary>
+    public String Hairline => OfficeStyleKit.BlendColor(PaperBorder, "FFFFFF", 0.55);
+
+    /// <summary>正向语义浅底</summary>
+    public String PositiveSoft => OfficeStyleKit.Tint(Positive, 0.10);
+
+    /// <summary>负向语义浅底</summary>
+    public String NegativeSoft => OfficeStyleKit.Tint(Negative, 0.09);
+
+    /// <summary>警示语义浅底</summary>
+    public String WarningSoft => OfficeStyleKit.Tint(Warning, 0.12);
     #endregion
 
     #region 解析
@@ -131,7 +179,7 @@ public class OfficePalette
         }
 
         if (palette.SeriesColors.Length == 0)
-            palette.SeriesColors = [palette.Primary, palette.Accent, palette.Secondary, "8B5CF6", "10B981", "F59E0B"];
+            palette.SeriesColors = [palette.Primary, palette.Accent, palette.Secondary, palette.Neutral, palette.Positive, palette.Warning];
 
         palette.IsDark = OfficeStyleKit.Luma(palette.Background) < 128;
 
@@ -202,6 +250,13 @@ public class OfficePalette
         {
             using var doc = JsonDocument.Parse(json!);
             var root = doc.RootElement;
+            var positive = root.TryGetProperty("positive", out var pv) && pv.ValueKind == JsonValueKind.String ? pv.GetString() : null;
+            var negative = root.TryGetProperty("negative", out var nv) && nv.ValueKind == JsonValueKind.String ? nv.GetString() : null;
+            var neutral = root.TryGetProperty("neutral", out var uv) && uv.ValueKind == JsonValueKind.String ? uv.GetString() : null;
+            if (positive != null) Positive = OfficeStyleKit.NormalizeColor(positive, Positive);
+            if (negative != null) Negative = OfficeStyleKit.NormalizeColor(negative, Negative);
+            if (neutral != null) Neutral = OfficeStyleKit.NormalizeColor(neutral, Neutral);
+
             if (root.TryGetProperty("series", out var series) && series.ValueKind == JsonValueKind.Array)
             {
                 var list = new List<String>();

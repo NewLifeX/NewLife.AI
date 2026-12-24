@@ -1,5 +1,9 @@
 using System;
 using System.ComponentModel;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
 using System.Xml;
 using NewLife.ChatAI.Helpers;
 using NewLife.ChatAI.Models;
@@ -25,8 +29,9 @@ public class OfficeStyleKitTests
 
         // 默认字体与行距/段后
         Assert.Contains("微软雅黑", xml);
-        Assert.Contains("<w:spacing w:line=\"312\" w:lineRule=\"auto\" w:after=\"120\"/>", xml);
-        // 标题品牌主色、表格纸面边框
+        Assert.Contains("<w:spacing w:line=\"348\" w:lineRule=\"auto\" w:after=\"140\"/>", xml);
+        // 标题墨色/品牌主色、表格纸面边框
+        Assert.Contains($"<w:color w:val=\"{palette.Ink}\"/>", xml);
         Assert.Contains($"<w:color w:val=\"{palette.Primary}\"/>", xml);
         Assert.Contains($"w:color=\"{palette.PaperBorder}\"", xml);
         // 全部被引用 styleId 齐备（缺失会导致段落样式引用断裂）
@@ -44,35 +49,39 @@ public class OfficeStyleKitTests
     }
 
     [Fact]
-    [DisplayName("CreateExcelHeaderFormat—品牌底配反色字并居中")]
+    [DisplayName("CreateExcelHeaderFormat—浅品牌底配墨色字与品牌底线")]
     public void CreateExcelHeaderFormat_UsesBrandColors()
     {
         var palette = OfficePalette.Resolve("blue");
         var fmt = OfficeStyleKit.CreateExcelHeaderFormat(palette);
 
-        Assert.Equal(palette.Primary, fmt.BackgroundColor);
-        Assert.Equal(palette.OnPrimary, fmt.FontColor);
+        Assert.Equal(palette.SurfaceTint, fmt.BackgroundColor);
+        Assert.Equal(palette.Ink, fmt.FontColor);
         Assert.True(fmt.Bold);
         Assert.Equal(HorizontalAlignment.Center, fmt.HAlign);
         Assert.Equal(VerticalAlignment.Center, fmt.VAlign);
+        Assert.Equal(BorderStyle.None, fmt.Border);
+        Assert.Equal(BorderStyle.Medium, fmt.BottomBorder);
+        Assert.Equal(palette.Primary, fmt.BottomBorderColor);
     }
 
     [Fact]
-    [DisplayName("CreateExcelTitleFormat—深色标题带底配白色居中大字")]
+    [DisplayName("CreateExcelTitleFormat—墨色标题带底配白色左对齐大字")]
     public void CreateExcelTitleFormat_BrandShade()
     {
         var palette = OfficePalette.Resolve("blue");
         var fmt = OfficeStyleKit.CreateExcelTitleFormat(palette);
 
-        Assert.Equal(OfficeStyleKit.Shade(palette.Primary, 0.5), fmt.BackgroundColor);
+        Assert.Equal(palette.Ink, fmt.BackgroundColor);
         Assert.Equal("FFFFFF", fmt.FontColor);
         Assert.True(fmt.Bold);
-        Assert.Equal(14d, fmt.FontSize);
-        Assert.Equal(HorizontalAlignment.Center, fmt.HAlign);
+        Assert.Equal(16d, fmt.FontSize);
+        Assert.Equal(HorizontalAlignment.Left, fmt.HAlign);
+        Assert.Equal(1, fmt.Indent);
     }
 
     [Fact]
-    [DisplayName("CreateExcelDataFormat—斑马纹叠加主色淡染且数字格式透传")]
+    [DisplayName("CreateExcelDataFormat—极浅行纹、仅底部发丝线且数字格式透传")]
     public void CreateExcelDataFormat_StripeAndFormat()
     {
         var palette = OfficePalette.Resolve("blue");
@@ -81,9 +90,12 @@ public class OfficeStyleKitTests
         Assert.Null(normal.BackgroundColor);
         Assert.Equal("#,##0.00", normal.NumberFormat);
         Assert.False(normal.WrapText);
+        Assert.Equal(BorderStyle.None, normal.Border);
+        Assert.Equal(BorderStyle.Thin, normal.BottomBorder);
+        Assert.Equal(palette.Hairline, normal.BottomBorderColor);
 
         var stripe = OfficeStyleKit.CreateExcelDataFormat(palette, true);
-        Assert.Equal(OfficeStyleKit.Tint(palette.Primary, 0.08), stripe.BackgroundColor);
+        Assert.Equal(palette.RowStripe, stripe.BackgroundColor);
 
         var wrap = OfficeStyleKit.CreateExcelDataFormat(palette, false, null, true);
         Assert.True(wrap.WrapText);
@@ -174,5 +186,30 @@ public class OfficeStyleKitTests
         Assert.Equal("enterprise-blue", OfficeStyleKit.ResolveTheme("enterprise-blue", "12345"));
         Assert.Null(OfficeStyleKit.ResolveTheme(null, "12345"));
         Assert.Null(OfficeStyleKit.ResolveTheme(null, null));
+    }
+
+    [Fact]
+    [DisplayName("RecolorExcelCharts—替换 ExcelWriter 旧图表色为主题系列色")]
+    public void RecolorExcelCharts_ReplacesLegacyColors()
+    {
+        var palette = OfficePalette.Resolve("blue");
+        using var ms = new MemoryStream();
+        using (var writer = new ExcelWriter(ms))
+        {
+            writer.WriteHeader("S", ["季度", "营收"]);
+            writer.WriteRow("S", ["Q1", 100]);
+            var chart = new ExcelChart { Type = "bar", Title = "营收", Categories = ["Q1", "Q2"], AnchorRow = 3, AnchorCol = 0, WidthPx = 500, HeightPx = 300 };
+            chart.Series.Add(new ExcelChartSeries { Name = "营收", Data = [100d, 120d] });
+            writer.AddChart("S", chart);
+            writer.Save();
+        }
+
+        var updated = OfficeStyleKit.RecolorExcelCharts(ms.ToArray(), palette);
+        using var zip = new ZipArchive(new MemoryStream(updated), ZipArchiveMode.Read);
+        var entry = zip.Entries.First(e => e.FullName.StartsWith("xl/charts/chart", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+        using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+        var xml = reader.ReadToEnd();
+        Assert.DoesNotContain("4F81BD", xml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(palette.SeriesColors[0], xml, StringComparison.OrdinalIgnoreCase);
     }
 }

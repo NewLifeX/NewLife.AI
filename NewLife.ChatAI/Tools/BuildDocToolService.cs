@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text.Json;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Helpers;
@@ -27,11 +27,13 @@ public class BuildDocToolService(ILog log)
         AssistantTriggers = "word,docx,document,report,proposal,minutes,build_doc",
         ReadOnly = false)]
     [DisplayName("Word Document")]
-    [Description("Generate a Word document (.docx) and return a download link. Supports headings, paragraphs, lists, tables, images, page breaks, dividers, callouts, KPIs, quotes, and code blocks. The sections JSON array describes each section, with heading, content, and elements")]
+    [Description("Generate a polished Word report (.docx) and return a download link. The backend owns the paper-card visual system: designed cover (title/subtitle/meta), numbered section headings, brand tables with right-aligned numbers, KPI cards, callouts, lists, images, quotes and code blocks. Prefer semantic elements (metrics, table with caption, callout with title) and let the theme control colors")]
     public async Task<ToolResult> BuildDoc(
         [Description("Document title (up to 30 characters), e.g. Q2 Quarterly Report")] String title,
-        [Description(@"Section array (JSON). Fields of each section: heading (section title), headingLevel (1-3, default 1), content (body paragraph, optional), elements (element array, optional). Element types: paragraph ({type,text, optional bold/italic/underline/fontSize/color/alignment/backgroundColor}), bullet_list ({type,items}), ordered_list ({type,items}), table ({type,headers,rows, optional tableStyle}; rows is a 2-D array where each row is an array of cell values, e.g. [[""Alice"",""85""],[""Bob"",""92""]]), image ({type,src,widthCm?,heightCm?}), page_break ({type}), divider ({type}), callout ({type,text,variant?=info/success/warning/danger}), kpi ({type,kpiValue,kpiLabel?,kpiTrend?=up/down/flat}), quote ({type,text,quoteSource?}), code ({type,text,codeLanguage?})")] DocSectionModel[]? sections,
+        [Description(@"Section array (JSON). Each section: heading (e.g. ""01 年度摘要""), headingLevel (1-3, default 1), content (optional lead paragraph), elements (optional). Element types: paragraph ({type,text, optional bold/italic/underline/fontSize/color/alignment/backgroundColor}), bullet_list ({type,items}), ordered_list ({type,items}), metrics ({type:'metrics',metrics:[{value:'6,840 万元',label:'年度营收',delta:'同比 +32.4%',trend:'up'}]}) for 3-4 KPI cards, table ({type,headers,rows,caption?,tableStyle?}; rows is a 2-D array), image ({type,src,widthCm?,heightCm?}), callout ({type,title?,text,variant?=info/success/warning/danger}), kpi ({type,kpiValue,kpiLabel?,kpiTrend?}), quote ({type,text,quoteSource?}), code ({type,text,codeLanguage?}), page_break, divider. Keep one clear idea per section; tables should have <=6 columns and a caption/source when data is factual")] DocSectionModel[]? sections,
         [Description("Theme (optional): a card style key (e.g. enterprise-blue) or a built-in name (blue/dark/corporate/warm/green/minimal); when omitted, the conversation style or brand default is used")] String? theme = null,
+        [Description("Optional cover subtitle, one sentence stating the report's focus or core conclusion")] String? subtitle = null,
+        [Description(@"Optional cover meta lines, e.g. [""报告期间：2026 年度"",""编制：战略与经营分析组"",""数据说明：示例数据""]")] String[]? meta = null,
         ToolCallContext? context = null)
     {
         if (title.IsNullOrEmpty())
@@ -45,7 +47,7 @@ public class BuildDocToolService(ILog log)
         var themeKey = OfficeStyleKit.ResolveTheme(theme, context?.Request?.ConversationId);
         log.Info("[BuildDoc] Generating: {0}, {1} sections, theme: {2}", title, sectionList.Length, themeKey ?? "default");
 
-        var docxBytes = await BuildDocxAsync(sectionList, title, themeKey);
+        var docxBytes = await BuildDocxAsync(sectionList, title, themeKey, subtitle, meta);
         var archiveResult = await ArchiveFileAsync(docxBytes, title,
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx", "Word");
 
@@ -64,11 +66,11 @@ public class BuildDocToolService(ILog log)
 
     #region Word 构建
 
-    private async Task<Byte[]> BuildDocxAsync(DocSectionModel[] sectionList, String title, String? theme)
+    internal async Task<Byte[]> BuildDocxAsync(DocSectionModel[] sectionList, String title, String? theme, String? subtitle, String[]? meta)
     {
         using var ms = new MemoryStream();
         var writer = new WordWriter();
-        writer.DocumentProperties = new DocumentProperties { Title = title };
+        writer.DocumentProperties = new DocumentProperties { Title = title, Author = "星语 StarChat" };
 
         // 品牌视觉：卡片风格主题 → 完整调色板 → 样式表注入（字体/行距/标题配色/表格边框）
         var palette = OfficePalette.Resolve(theme);
@@ -78,7 +80,15 @@ public class BuildDocToolService(ILog log)
         var page = writer.PageSettings;
         page.MarginTop = page.MarginBottom = 1417;
         page.MarginLeft = page.MarginRight = 1417;
+        page.TitlePage = true;
         page.FooterText = title;
+
+        // 设计封面：品牌标识 + 大标题 + 副标题 + 品牌细线 + 元信息；正文另起一页
+        WriteCover(writer, title, subtitle, meta, palette);
+        writer.AppendPageBreak();
+
+        var tablePlans = new List<WordTablePlan>();
+        var contentWidth = writer.PageSettings.PageWidth - writer.PageSettings.MarginLeft - writer.PageSettings.MarginRight;
 
         foreach (var section in sectionList)
         {
@@ -113,7 +123,10 @@ public class BuildDocToolService(ILog log)
                             writer.AppendOrderedList(elem.Items);
                         break;
                     case "table":
-                        WriteTable(writer, elem, palette);
+                        WriteTable(writer, elem, palette, contentWidth, tablePlans);
+                        break;
+                    case "metrics":
+                        WriteMetrics(writer, elem.Metrics, palette, contentWidth, tablePlans);
                         break;
                     case "image":
                         if (!elem.Src.IsNullOrEmpty())
@@ -139,13 +152,13 @@ public class BuildDocToolService(ILog log)
                         writer.AppendHorizontalRule(palette.PaperBorder);
                         break;
                     case "callout":
-                        WriteCallout(writer, elem, runProps);
+                        WriteCallout(writer, elem, runProps, palette, contentWidth, tablePlans);
                         break;
                     case "kpi":
                         WriteKpi(writer, elem, palette);
                         break;
                     case "quote":
-                        WriteQuote(writer, elem, palette);
+                        WriteQuote(writer, elem, palette, contentWidth, tablePlans);
                         break;
                     case "code":
                         WriteCodeBlock(writer, elem, palette);
@@ -155,7 +168,7 @@ public class BuildDocToolService(ILog log)
         }
 
         writer.Save(ms);
-        return ms.ToArray();
+        return OfficeWordKit.Polish(ms.ToArray(), tablePlans, palette);
     }
 
     /// <summary>从 DocElement 构建 RunProperties（文本格式）</summary>
@@ -185,8 +198,63 @@ public class BuildDocToolService(ILog log)
             para.BackgroundColor = elem.BackgroundColor;
     }
 
-    /// <summary>渲染表格（AI 显式样式优先，缺项用品牌默认补齐）</summary>
-    private static void WriteTable(WordWriter writer, DocElement elem, OfficePalette palette)
+    /// <summary>渲染封面（品牌标识、大标题、副标题、品牌细线和元信息）</summary>
+    private static void WriteCover(WordWriter writer, String title, String? subtitle, String[]? meta, OfficePalette palette)
+    {
+        var brand = new Paragraph { Alignment = "left", SpaceBefore = 0, SpaceAfter = 80 };
+        brand.Runs.Add(new Run
+        {
+            Text = "星语 STARLIGHT",
+            Properties = new RunProperties { Bold = true, FontSize = 9, ForeColor = palette.Primary, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+        });
+        writer.AppendParagraph(brand);
+
+        var kicker = new Paragraph { Alignment = "left", SpaceBefore = 3300, SpaceAfter = 140 };
+        kicker.Runs.Add(new Run
+        {
+            Text = "STARLIGHT · 年度报告",
+            Properties = new RunProperties { Bold = true, FontSize = 10, ForeColor = palette.Primary, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+        });
+        writer.AppendParagraph(kicker);
+
+        var titlePara = new Paragraph { Alignment = "left", SpaceBefore = 40, SpaceAfter = 220, LineSpacingPct = 112 };
+        titlePara.Runs.Add(new Run
+        {
+            Text = title,
+            Properties = new RunProperties { Bold = true, FontSize = 32, ForeColor = palette.Ink, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+        });
+        writer.AppendParagraph(titlePara);
+
+        if (!subtitle.IsNullOrEmpty())
+        {
+            var subPara = new Paragraph { Alignment = "left", SpaceBefore = 0, SpaceAfter = 260, LineSpacingPct = 140 };
+            subPara.Runs.Add(new Run
+            {
+                Text = subtitle!,
+                Properties = new RunProperties { FontSize = 14, ForeColor = palette.PaperMutedForeground, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+            });
+            writer.AppendParagraph(subPara);
+        }
+
+        // 品牌细线：贯穿版心的短色带，作为封面与正文之间的视觉锚点
+        writer.AppendHorizontalRule(palette.Primary, 12);
+
+        var metaLines = meta is { Length: > 0 } ? meta : [$"生成时间：{DateTime.Now:yyyy年M月d日}"];
+        for (var i = 0; i < metaLines.Length; i++)
+        {
+            if (metaLines[i].IsNullOrWhiteSpace()) continue;
+            var metaPara = new Paragraph { Alignment = "left", SpaceBefore = i == 0 ? 3300 : 40, SpaceAfter = 40, LineSpacingPct = 140 };
+            metaPara.Runs.Add(new Run
+            {
+                Text = metaLines[i],
+                Properties = new RunProperties { FontSize = 9.5f, ForeColor = palette.PaperMutedForeground, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+            });
+            writer.AppendParagraph(metaPara);
+        }
+    }
+
+    /// <summary>渲染表格（AI 显式样式优先，缺项用品牌默认补齐；生成后处理计划）</summary>
+    private static void WriteTable(WordWriter writer, DocElement elem, OfficePalette palette, Int32 contentWidth, List<WordTablePlan> plans)
     {
         if (elem.Headers is not { Length: > 0 } || elem.Rows is not { Length: > 0 }) return;
 
@@ -208,40 +276,111 @@ public class BuildDocToolService(ILog log)
         }
 
         // 列宽：按内容宽度比例分配页面可用宽度（替代均分，宽窄列更协调）
-        var availW = writer.PageSettings.PageWidth - writer.PageSettings.MarginLeft - writer.PageSettings.MarginRight;
+        var availW = contentWidth;
         var weights = OfficeStyleKit.EstimateColumnWidths(elem.Headers, elem.Rows);
         var total = weights.Sum();
+        var colWidths = Array.Empty<Int32>();
         if (total > 0 && availW > 0)
         {
             var widths = new Int32[weights.Length];
             for (var i = 0; i < weights.Length; i++)
                 widths[i] = availW * weights[i] / total;
             brand.ColumnWidths = widths;
+            colWidths = widths;
         }
 
         writer.AppendTable(allRows, firstRowHeader: true, brand);
+        plans.Add(new WordTablePlan
+        {
+            Kind = WordTableKind.Data,
+            ColumnWidths = colWidths,
+            NumericColumns = OfficeWordKit.InferNumericColumns(elem.Headers, elem.Rows),
+            HeaderFill = elem.TableStyle?.HeaderBgColor,
+            HeaderFontColor = elem.TableStyle?.HeaderFontColor,
+            StripeFill = elem.TableStyle?.StripeColor,
+        });
+
+        if (!elem.Caption.IsNullOrEmpty())
+        {
+            var cap = new Paragraph { Alignment = "left", SpaceBefore = 70, SpaceAfter = 180, LineSpacingPct = 130 };
+            cap.Runs.Add(new Run
+            {
+                Text = elem.Caption,
+                Properties = new RunProperties { FontSize = 8.5f, ForeColor = palette.PaperMutedForeground, EastAsiaFontName = palette.ChineseFont, FontName = palette.LatinFont },
+            });
+            writer.AppendParagraph(cap);
+        }
     }
 
-    /// <summary>渲染高亮提示框（左侧彩色边框 + 浅色背景）</summary>
-    private static void WriteCallout(WordWriter writer, DocElement elem, RunProperties? runProps)
+    /// <summary>渲染一组指标卡（3~4 个一排的浅底卡片；超过 4 个自动分组）</summary>
+    private static void WriteMetrics(WordWriter writer, DocMetric[]? metrics, OfficePalette palette, Int32 contentWidth, List<WordTablePlan> plans)
     {
-        var (bgColor, borderColor) = OfficeStyleKit.GetCalloutColors(elem.Variant);
-
-        var para = new Paragraph
+        if (metrics == null || metrics.Length == 0) return;
+        var brand = OfficeStyleKit.CreateWordTableStyle(palette);
+        for (var start = 0; start < metrics.Length; start += 4)
         {
-            BackgroundColor = bgColor,
-            Borders = new ParagraphBorders
+            var group = metrics.Skip(start).Take(4).ToArray();
+            if (group.Length == 0) continue;
+            var count = group.Length;
+            var values = group.Select(m => m.Value ?? String.Empty).ToArray();
+            var labels = group.Select(m => m.Label ?? String.Empty).ToArray();
+            var deltas = group.Select(m => m.Delta ?? String.Empty).ToArray();
+            var rows = new List<IEnumerable<String>>
             {
-                Left = new Border
-                {
-                    Style = BorderStyle.Single,
-                    Color = borderColor,
-                    Width = 18, // ~2.25pt 醒目
-                },
-            },
+                values,
+                labels,
+                deltas,
+            };
+            var widths = new Int32[count];
+            var each = contentWidth / count;
+            for (var i = 0; i < count; i++) widths[i] = each;
+            widths[^1] += contentWidth - each * count;
+            brand.ColumnWidths = widths;
+            writer.AppendTable(rows, firstRowHeader: false, brand);
+            plans.Add(new WordTablePlan
+            {
+                Kind = WordTableKind.Metrics,
+                ColumnWidths = widths,
+                Trends = group.Select(m => m.Trend).ToArray(),
+            });
+        }
+        // 卡片组后留一点呼吸空间
+        var spacer = new Paragraph { SpaceBefore = 0, SpaceAfter = 80 };
+        spacer.Runs.Add(new Run { Text = String.Empty, Properties = new RunProperties { FontSize = 2 } });
+        writer.AppendParagraph(spacer);
+    }
+
+    /// <summary>渲染高亮提示框（单格表格：左侧色条 + 浅色底 + 上下对称内边距，不依赖段落底纹）</summary>
+    private static void WriteCallout(WordWriter writer, DocElement elem, RunProperties? runProps, OfficePalette palette, Int32 contentWidth, List<WordTablePlan> plans)
+    {
+        if (elem.Text.IsNullOrEmpty()) return;
+        var variant = elem.Variant?.Trim().ToLowerInvariant();
+        var (bgColor, borderColor) = variant switch
+        {
+            "success" => (palette.PositiveSoft, palette.Positive),
+            "warning" => (palette.WarningSoft, palette.Warning),
+            "danger" => (palette.NegativeSoft, palette.Negative),
+            _ => (palette.SurfaceTint, palette.Primary),
         };
-        para.Runs.Add(new Run { Text = elem.Text ?? String.Empty, Properties = runProps ?? new RunProperties() });
-        writer.AppendParagraph(para);
+
+        var brand = OfficeStyleKit.CreateWordTableStyle(palette);
+        brand.ColumnWidths = [contentWidth];
+        var rows = new List<IEnumerable<String>> { new[] { elem.Text! } };
+        writer.AppendTable(rows, firstRowHeader: false, brand);
+        plans.Add(new WordTablePlan
+        {
+            Kind = WordTableKind.Callout,
+            ColumnWidths = [contentWidth],
+            Title = elem.Title,
+            Text = elem.Text,
+            AccentColor = borderColor,
+            FillColor = bgColor,
+            TextColor = runProps?.ForeColor,
+            Bold = runProps?.Bold ?? false,
+            Italic = runProps?.Italic ?? false,
+            Underline = runProps?.Underline ?? false,
+            FontSize = runProps?.FontSize,
+        });
     }
 
     /// <summary>渲染 KPI 大数字指标</summary>
@@ -258,52 +397,37 @@ public class BuildDocToolService(ILog log)
         };
         var displayValue = prefix != null ? $"{prefix}{elem.KpiValue}" : elem.KpiValue;
 
-        // 数值行（大字号加粗、品牌主色）
+        // 数值行（大字号加粗、墨色）
         writer.AppendParagraph(displayValue, ParagraphStyle.Normal,
-            new RunProperties { Bold = true, FontSize = 28, ForeColor = palette.Primary });
+            new RunProperties { Bold = true, FontSize = 26, ForeColor = palette.Ink });
 
         // 标签行（小字号次要色）
         if (!elem.KpiLabel.IsNullOrEmpty())
             writer.AppendParagraph(elem.KpiLabel, ParagraphStyle.Normal,
-                new RunProperties { FontSize = 11, ForeColor = palette.PaperMutedForeground });
+                new RunProperties { FontSize = 9.5f, ForeColor = palette.PaperMutedForeground });
     }
 
-    /// <summary>渲染引用块（斜体 + 左边框）</summary>
-    private static void WriteQuote(WordWriter writer, DocElement elem, OfficePalette palette)
+    /// <summary>渲染引用块（单格表格：左侧品牌线 + 柔底斜体 + 上下对称内边距）</summary>
+    private static void WriteQuote(WordWriter writer, DocElement elem, OfficePalette palette, Int32 contentWidth, List<WordTablePlan> plans)
     {
         if (elem.Text.IsNullOrEmpty()) return;
 
-        var para = new Paragraph
+        var brand = OfficeStyleKit.CreateWordTableStyle(palette);
+        brand.ColumnWidths = [contentWidth];
+        var rows = new List<IEnumerable<String>> { new[] { elem.Text! } };
+        writer.AppendTable(rows, firstRowHeader: false, brand);
+        plans.Add(new WordTablePlan
         {
-            Alignment = "left",
-            Borders = new ParagraphBorders
-            {
-                Left = new Border
-                {
-                    Style = BorderStyle.Single,
-                    Color = palette.PaperBorder,
-                    Width = 12,
-                },
-            },
-        };
-        para.Runs.Add(new Run
-        {
+            Kind = WordTableKind.Quote,
+            ColumnWidths = [contentWidth],
             Text = elem.Text,
-            Properties = new RunProperties { Italic = true, FontSize = elem.FontSize, ForeColor = elem.Color ?? palette.PaperMutedForeground },
+            Source = elem.QuoteSource,
+            AccentColor = palette.Primary,
+            FillColor = palette.RowStripe,
+            TextColor = elem.Color ?? palette.PaperMutedForeground,
+            Italic = true,
+            FontSize = elem.FontSize.HasValue ? (Single)elem.FontSize.Value : null,
         });
-        writer.AppendParagraph(para);
-
-        // 来源行（小字号次要色，右对齐）
-        if (!elem.QuoteSource.IsNullOrEmpty())
-        {
-            var srcPara = new Paragraph { Alignment = "right" };
-            srcPara.Runs.Add(new Run
-            {
-                Text = $"—— {elem.QuoteSource}",
-                Properties = new RunProperties { FontSize = 10, ForeColor = palette.PaperMutedForeground },
-            });
-            writer.AppendParagraph(srcPara);
-        }
     }
 
     /// <summary>渲染代码块（等宽字体 + 灰底）</summary>
