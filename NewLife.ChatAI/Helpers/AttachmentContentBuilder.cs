@@ -278,7 +278,14 @@ public static class AttachmentContentBuilder
         if (ShouldUsePreview(fileName, size))
         {
             var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
-            if (ext is ".xlsx" or ".xlsm") return BuildExcelPreview(filePath, fileName);
+            if (ext is ".xlsx" or ".xlsm" or ".xls")
+            {
+                // .xls 也常被 ERP 导出成 HTML/CSV 文本；只有真实 OLE2 二进制才走 Excel 预览，文本继续走通用提取
+                if (ext != ".xls" || LooksLikeOle2(filePath)) return BuildExcelPreview(filePath, fileName);
+                return size > MaxFullOfficeExtractBytes
+                    ? BuildSpreadsheetTextPreview(filePath, fileName, size)
+                    : ExtractDocumentAsMarkdown(filePath, fileName);
+            }
             if (IsSpreadsheetTextExtension(ext)) return BuildSpreadsheetTextPreview(filePath, fileName, size);
             return BuildLargeFileNote(fileName, size);
         }
@@ -290,30 +297,83 @@ public static class AttachmentContentBuilder
     private static String? ExtractDocumentText(Byte[] data, String? fileName, Int64 size)
     {
         if (data == null || data.Length == 0) return null;
-        if (size <= 0) size = data.Length;
+        using var stream = new MemoryStream(data, false);
+        return ExtractDocumentText(stream, fileName, size > 0 ? size : data.Length);
+    }
+
+    /// <summary>从可定位的流选择提取策略；供云存储临时文件流复用有界预览与流式解析</summary>
+    private static String? ExtractDocumentText(Stream stream, String? fileName, Int64 size)
+    {
+        if (!stream.CanSeek || stream.Length == 0) return null;
+        stream.Position = 0;
+        if (size <= 0) size = stream.Length;
 
         if (ShouldUsePreview(fileName, size))
         {
             var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
-            if (ext is ".xlsx" or ".xlsm") return BuildExcelPreview(data, fileName);
-            if (IsSpreadsheetTextExtension(ext)) return BuildSpreadsheetTextPreview(data, fileName, size);
+            if (ext is ".xlsx" or ".xlsm" or ".xls")
+            {
+                if (ext != ".xls" || LooksLikeOle2(stream)) return BuildExcelPreview(stream, fileName, MaxExcelPreviewRows);
+                if (size > MaxFullOfficeExtractBytes) return BuildSpreadsheetTextPreview(stream, fileName, size);
+                return ExtractDocumentAsMarkdown(ReadAllBytes(stream), fileName);
+            }
+            if (IsSpreadsheetTextExtension(ext)) return BuildSpreadsheetTextPreview(stream, fileName, size);
             return BuildLargeFileNote(fileName, size);
         }
 
-        return ExtractDocumentAsMarkdown(data, fileName);
+        return ExtractDocumentAsMarkdown(ReadAllBytes(stream), fileName);
     }
 
-    /// <summary>是否对大文件启用有界预览。Office 与 CSV/TSV 生效，避免整本转换占满内存</summary>
+    private static Byte[] ReadAllBytes(Stream stream)
+    {
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    /// <summary>是否启用有界预览。Excel 无论大小都按行预览，避免压缩包解压后的海量行占满内存；其他 Office 与 CSV/TSV 仅大文件启用</summary>
     /// <param name="fileName">文件名</param>
     /// <param name="size">文件大小</param>
     /// <returns>大文件返回 true</returns>
     private static Boolean ShouldUsePreview(String? fileName, Int64 size)
     {
+        var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+        if (ext is ".xlsx" or ".xlsm" or ".xls") return true;
         if (size <= MaxFullOfficeExtractBytes) return false;
 
-        var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
         return IsOfficeExtension(fileName) || IsSpreadsheetTextExtension(ext);
     }
+
+    private static Boolean LooksLikeOle2(String filePath)
+    {
+        try
+        {
+            using var stream = File.OpenRead(filePath);
+            var header = new Byte[8];
+            var count = stream.Read(header, 0, header.Length);
+            return LooksLikeOle2(header.AsSpan(0, count));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static Boolean LooksLikeOle2(Byte[] data) => LooksLikeOle2(data.AsSpan());
+
+    private static Boolean LooksLikeOle2(Stream stream)
+    {
+        if (!stream.CanSeek) return false;
+        var position = stream.Position;
+        var header = new Byte[8];
+        var count = stream.Read(header, 0, header.Length);
+        stream.Position = position;
+        return LooksLikeOle2(header.AsSpan(0, count));
+    }
+
+    private static Boolean LooksLikeOle2(ReadOnlySpan<Byte> data)
+        => data.Length >= 8 && data[0] == 0xD0 && data[1] == 0xCF && data[2] == 0x11 && data[3] == 0xE0
+            && data[4] == 0xA1 && data[5] == 0xB1 && data[6] == 0x1A && data[7] == 0xE1;
 
     private static Boolean IsOfficeExtension(String? fileName)
     {
@@ -326,6 +386,12 @@ public static class AttachmentContentBuilder
     private static String BuildSpreadsheetTextPreview(String filePath, String? fileName, Int64 size)
     {
         using var stream = File.OpenRead(filePath);
+        return BuildSpreadsheetTextPreview(stream, fileName, size);
+    }
+
+    private static String BuildSpreadsheetTextPreview(Stream stream, String? fileName, Int64 size)
+    {
+        if (stream.CanSeek) stream.Position = 0;
         var buffer = new Byte[(Int32)Math.Min(stream.Length, MaxSpreadsheetTextPreviewBytes)];
         var offset = 0;
         while (offset < buffer.Length)
@@ -341,7 +407,8 @@ public static class AttachmentContentBuilder
     private static String BuildSpreadsheetTextPreview(Byte[] data, String? fileName, Int64 size)
     {
         var count = Math.Min(data.Length, MaxSpreadsheetTextPreviewBytes);
-        var text = DecodeText(data[..count]);
+        var text = DecodePreviewText(data.AsSpan(0, count));
+        if (IsHtml(text)) text = HtmlToText(text);
         if (text.Length > MaxInlineDocumentChars) text = text[..MaxInlineDocumentChars];
 
         var mb = size > 0 ? size / 1024d / 1024d : 0;
@@ -351,10 +418,10 @@ public static class AttachmentContentBuilder
     private static String BuildLargeFileNote(String? fileName, Int64 size)
     {
         var mb = size > 0 ? size / 1024d / 1024d : 0;
-        return $"【附件：{fileName}】\n（文件较大（{mb:F1}MB），已跳过整本文本转换，避免占用过多内存。请用 office_inspect 查看结构；xlsx 表格数据用 query_table 查询；其他格式请说明要查看的工作表、页码或章节。）";
+        return $"【附件：{fileName}】\n（文件较大（{mb:F1}MB），已跳过整本文本转换，避免占用过多内存。请用 office_inspect 查看结构；xlsx/xlsm/xls/csv/tsv 表格数据用 query_table 查询，复杂分析用 run_script mode=analyze；其他格式请说明要查看的工作表、页码或章节。）";
     }
 
-    /// <summary>生成 Excel 大文件的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
+    /// <summary>生成 Excel 的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
     /// <param name="filePath">文件路径</param>
     /// <param name="fileName">原始文件名</param>
     /// <param name="maxRows">每个工作表的最大预览行数</param>
@@ -367,7 +434,7 @@ public static class AttachmentContentBuilder
         return BuildExcelPreview(stream, fileName, maxRows);
     }
 
-    /// <summary>生成 Excel 大文件的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
+    /// <summary>生成 Excel 的有界预览。只读取每个工作表前若干行，避免整本加载</summary>
     /// <param name="data">文件字节内容</param>
     /// <param name="fileName">原始文件名</param>
     /// <param name="maxRows">每个工作表的最大预览行数</param>
@@ -388,66 +455,142 @@ public static class AttachmentContentBuilder
         var size = stream.CanSeek ? stream.Length : 0;
         try
         {
-            using var reader = new ExcelReader(stream, Encoding.UTF8);
-            var sheets = reader.Sheets?.ToList() ?? [];
-            if (sheets.Count == 0) return null;
-
-            var sb = new StringBuilder();
-            sb.AppendLine($"【附件：{fileName}】");
-            sb.AppendLine($"（文件较大，已跳过整本转换，以下最多显示每个工作表前 {maxRows} 行（含表头）。完整数据请用 query_table 查询，结构请用 office_inspect。）");
-
-            var previewSheets = sheets.Take(3).ToList();
-            foreach (var sheet in previewSheets)
+            var ext = Path.GetExtension(fileName)?.ToLowerInvariant();
+            if (ext == ".xls")
             {
-                sb.AppendLine();
-                sb.AppendLine($"## {sheet}");
-
-                var rows = reader.ReadRows(sheet).Take(maxRows).ToList();
-                if (rows.Count == 0)
-                {
-                    sb.AppendLine("（空表）");
-                    continue;
-                }
-
-                var maxCols = rows.Max(e => e.Length);
-                while (maxCols > 0 && rows.All(e => e.Length <= maxCols - 1 || IsEmptyCell(e[maxCols - 1])))
-                    maxCols--;
-
-                if (maxCols == 0)
-                {
-                    sb.AppendLine("（空表）");
-                    continue;
-                }
-
-                for (var r = 0; r < rows.Count; r++)
-                {
-                    sb.Append('|');
-                    for (var c = 0; c < maxCols; c++)
-                    {
-                        var value = c < rows[r].Length ? Convert.ToString(rows[r][c], CultureInfo.InvariantCulture) : null;
-                        sb.Append(' ').Append(EscapeMarkdownCell(value)).Append(" |");
-                    }
-                    sb.AppendLine();
-
-                    if (r == 0)
-                    {
-                        sb.Append('|');
-                        for (var c = 0; c < maxCols; c++) sb.Append(" --- |");
-                        sb.AppendLine();
-                    }
-                }
+                using var reader = new BiffReader(stream);
+                return BuildWorkbookPreview(reader.SheetNames, sheet => ReadBiffPreviewRows(reader, sheet), fileName, maxRows);
             }
 
-            if (sheets.Count > previewSheets.Count)
-                sb.AppendLine($"\n… 还有 {sheets.Count - previewSheets.Count} 个工作表未预览。");
-
-            return TruncateDocument(sb.ToString());
+            using (var reader = new ExcelReader(stream, Encoding.UTF8))
+            {
+                var sheets = reader.Sheets?.ToList() ?? [];
+                return BuildWorkbookPreview(sheets, sheet => reader.ReadRows(sheet), fileName, maxRows);
+            }
         }
         catch (Exception ex)
         {
             XTrace.WriteLine("[AttachmentContentBuilder] Excel preview failed: {0} {1}", fileName, ex.Message);
             return BuildLargeFileNote(fileName, size);
         }
+    }
+
+    private static String? BuildWorkbookPreview(IEnumerable<String> sheetNames, Func<String, IEnumerable<Object?[]>> openRows, String? fileName, Int32 maxRows)
+    {
+        var sheets = sheetNames.ToList();
+        if (sheets.Count == 0) return null;
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"【附件：{fileName}】");
+        sb.AppendLine($"（为控制上下文与内存，以下最多显示每个工作表前 {maxRows} 行（含表头）。完整数据请用 query_table 查询，结构请用 office_inspect；复杂分析可用 run_script mode=analyze。）");
+
+        var previewSheets = sheets.Take(3).ToList();
+        foreach (var sheet in previewSheets)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"## {sheet}");
+
+            var rows = openRows(sheet).Take(maxRows).ToList();
+            if (rows.Count == 0)
+            {
+                sb.AppendLine("（空表）");
+                continue;
+            }
+
+            var maxCols = rows.Max(e => e.Length);
+            while (maxCols > 0 && rows.All(e => e.Length <= maxCols - 1 || IsEmptyCell(e[maxCols - 1])))
+                maxCols--;
+
+            if (maxCols == 0)
+            {
+                sb.AppendLine("（空表）");
+                continue;
+            }
+
+            for (var r = 0; r < rows.Count; r++)
+            {
+                sb.Append('|');
+                for (var c = 0; c < maxCols; c++)
+                {
+                    var value = c < rows[r].Length ? Convert.ToString(rows[r][c], CultureInfo.InvariantCulture) : null;
+                    sb.Append(' ').Append(EscapeMarkdownCell(value)).Append(" |");
+                }
+                sb.AppendLine();
+
+                if (r == 0)
+                {
+                    sb.Append('|');
+                    for (var c = 0; c < maxCols; c++) sb.Append(" --- |");
+                    sb.AppendLine();
+                }
+            }
+        }
+
+        if (sheets.Count > previewSheets.Count)
+            sb.AppendLine($"\n… 还有 {sheets.Count - previewSheets.Count} 个工作表未预览，请用 office_inspect 查看完整列表。");
+
+        return TruncateDocument(sb.ToString());
+    }
+
+    private static IEnumerable<Object?[]> ReadBiffPreviewRows(BiffReader reader, String sheetName)
+    {
+        var formats = new Dictionary<(Int32, Int32), CellFormat>();
+        try
+        {
+            formats = reader.ReadCellFormats(sheetName);
+        }
+        catch
+        {
+            // 读取预览时格式缺失不阻塞，日期可能以序列数呈现
+        }
+
+        var rowIndex = 0;
+        foreach (var row in reader.ReadSheet(sheetName))
+        {
+            var values = new Object?[row.Length];
+            for (var column = 0; column < row.Length; column++)
+            {
+                var value = row[column];
+                if (value is Double serial && formats.TryGetValue((rowIndex, column), out var format)
+                    && IsDateFormat(format.NumberFormat) && serial >= -657435d && serial < 2958466d)
+                    value = DateTime.FromOADate(serial);
+                values[column] = value;
+            }
+            rowIndex++;
+            yield return values;
+        }
+    }
+
+    private static Boolean IsDateFormat(String? format)
+    {
+        if (format.IsNullOrWhiteSpace()) return false;
+
+        var sb = new StringBuilder();
+        var inQuote = false;
+        for (var i = 0; i < format!.Length; i++)
+        {
+            var ch = format[i];
+            if (ch == '"')
+            {
+                inQuote = !inQuote;
+                continue;
+            }
+            if (inQuote) continue;
+            if (ch is '\\' or '_' or '*')
+            {
+                i++;
+                continue;
+            }
+            if (ch == '[')
+            {
+                while (i < format.Length && format[i] != ']') i++;
+                continue;
+            }
+            sb.Append(ch);
+        }
+
+        var core = sb.ToString().ToLowerInvariant();
+        return core.Contains('y') || core.Contains('d') || core.Contains('h') || core.Contains('s') || core.Contains('m');
     }
 
     private static Boolean IsEmptyCell(Object? value)
@@ -556,6 +699,24 @@ public static class AttachmentContentBuilder
         catch { return Encoding.UTF8.GetString(data); }
     }
 
+    /// <summary>解码字节预览。若截断点落在 UTF-8 多字节字符中间，最多回退 3 个字节后再严格校验，避免误判成 GB18030 乱码</summary>
+    private static String DecodePreviewText(ReadOnlySpan<Byte> data)
+    {
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) return DecodeText(data.ToArray());
+        if (data.Length >= 2 && (data[0] == 0xFF && data[1] == 0xFE || data[0] == 0xFE && data[1] == 0xFF)) return DecodeText(data.ToArray());
+
+        var maxTrim = Math.Min(3, data.Length);
+        for (var trim = 0; trim <= maxTrim; trim++)
+        {
+            try
+            {
+                return new UTF8Encoding(false, true).GetString(data[..(data.Length - trim)]);
+            }
+            catch (DecoderFallbackException) { }
+        }
+        return DecodeText(data.ToArray());
+    }
+
     /// <summary>判断文本是否为 HTML 文档或 HTML 表格片段</summary>
     /// <param name="text">待判断文本</param>
     /// <returns>是 HTML 时返回 true</returns>
@@ -637,9 +798,16 @@ public static class AttachmentContentBuilder
         }
         catch (Exception ex) { XTrace.WriteException(ex); }
 
-        var text = att.IsLocalStorage()
-            ? ExtractDocumentText(att.GetFilePath()!, att.FileName, att.Size)
-            : ExtractDocumentText(ReadAttachmentBytes(att) ?? [], att.FileName, att.Size);
+        String? text;
+        if (att.IsLocalStorage())
+        {
+            text = ExtractDocumentText(att.GetFilePath()!, att.FileName, att.Size);
+        }
+        else
+        {
+            using var stream = OpenAttachment(att);
+            text = stream == null ? null : ExtractDocumentText(stream, att.FileName, att.Size);
+        }
 
         // 云存储附件下载失败时不写缓存，避免把空内容固化下来
         if (!text.IsNullOrEmpty() && cacheFile != null)
@@ -721,13 +889,14 @@ public static class AttachmentContentBuilder
         }
     }
 
-    /// <summary>打开附件内容流。本地存储直接读磁盘，云存储下载到内存流；调用方负责释放</summary>
+    /// <summary>打开附件内容流。本地存储直接读磁盘，云存储流式下载到临时文件并返回可定位的只读流；调用方负责释放</summary>
     /// <param name="att">附件实体</param>
     /// <returns>内容流；文件缺失或存储不可访问时返回 null</returns>
     public static Stream? OpenAttachment(Attachment att)
     {
         if (att == null) return null;
 
+        String? tempPath = null;
         try
         {
             if (att.IsLocalStorage())
@@ -736,13 +905,36 @@ public static class AttachmentContentBuilder
                 return filePath.IsNullOrEmpty() || !File.Exists(filePath) ? null : File.OpenRead(filePath!);
             }
 
-            var bytes = ReadAttachmentBytes(att);
-            return bytes == null ? null : new MemoryStream(bytes, false);
+            var url = att.GetUrl();
+            if (url.IsNullOrEmpty()) return null;
+
+            var dir = Path.Combine(Path.GetTempPath(), "StarChat", "AttachmentStreams");
+            Directory.CreateDirectory(dir);
+            tempPath = Path.Combine(dir, Guid.NewGuid().ToString("N") + (Path.GetExtension(att.FileName) ?? ".bin"));
+            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            using (var response = _httpClient.Send(request, HttpCompletionOption.ResponseHeadersRead))
+            {
+                if (!response.IsSuccessStatusCode) return null;
+                using var source = response.Content.ReadAsStream();
+                using var target = File.Create(tempPath);
+                source.CopyTo(target);
+            }
+
+            var stream = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 81920, FileOptions.DeleteOnClose);
+            tempPath = null;
+            return stream;
         }
         catch (Exception ex)
         {
             XTrace.WriteException(ex);
             return null;
+        }
+        finally
+        {
+            if (tempPath != null)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
     }
 
