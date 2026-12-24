@@ -1232,7 +1232,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 result = ToolResultHelper.Error("USER_DENIED", L.T("Tool {0} was rejected by the user", pending!.ToolName.IsNullOrEmpty() ? name : pending.ToolName));
             }
-            else if (pending != null && approval is { Approved: true } && GetCurrentTier(resolvedName) == ToolApprovalTier.Deny)
+            else if (pending != null && approval is { Approved: true } && GetCurrentTier(resolvedName, args) == ToolApprovalTier.Deny)
             {
                 // 审批挂起期间策略可能收紧为 Deny；批准只覆盖 Ask 档，不能越过当前的高风险硬阻断。
                 result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", resolvedName));
@@ -1259,8 +1259,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     }
 
     /// <summary>读取当前审批档位；未配置审批策略/提供者时按 Ask 处理</summary>
-    private ToolApprovalTier GetCurrentTier(String toolName)
-        => ApprovalPolicy?.GetToolTier(toolName) ?? ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
+    private ToolApprovalTier GetCurrentTier(String toolName, String? argumentsJson)
+        => (ApprovalPolicy as IToolArgumentTierProvider)?.GetToolTier(toolName, argumentsJson)
+            ?? ApprovalPolicy?.GetToolTier(toolName)
+            ?? (ApprovalProvider as IToolArgumentTierProvider)?.GetToolTier(toolName, argumentsJson)
+            ?? ApprovalProvider?.GetToolTier(toolName)
+            ?? ToolApprovalTier.Ask;
 
     /// <summary>按审批请求编号精确匹配审批结果。禁止用模型可控的 ToolCallId 代替请求编号，避免跨审批单误配。</summary>
     private static ToolApprovalResponse? FindApprovalResponse(IList<ToolApprovalResponse>? responses, ToolApprovalRequest pending)

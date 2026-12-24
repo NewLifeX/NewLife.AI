@@ -74,6 +74,17 @@ public static class ToolApprovalProviderExtensions
             return tierProvider.GetToolTier(toolName);
         return ToolApprovalTier.Ask;
     }
+
+    /// <summary>按工具参数查询权限档位；实现 <see cref="IToolArgumentTierProvider"/> 时优先使用参数感知结果</summary>
+    /// <param name="provider">审批提供者</param>
+    /// <param name="toolName">工具名称</param>
+    /// <param name="argumentsJson">工具参数 JSON</param>
+    public static ToolApprovalTier GetToolTier(this IToolApprovalProvider provider, String toolName, String? argumentsJson)
+    {
+        if (provider is IToolArgumentTierProvider argumentProvider)
+            return argumentProvider.GetToolTier(toolName, argumentsJson);
+        return provider.GetToolTier(toolName);
+    }
 }
 
 /// <summary>工具审批结果</summary>

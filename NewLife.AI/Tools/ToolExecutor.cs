@@ -71,7 +71,11 @@ public sealed class ToolExecutor : IToolExecutor
                 var approvalProvider = request.ApprovalProvider;
                 var approvalName = toolName;
                 var approvalArgs = argumentsJson;
-                var tier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
+                var tier = (approvalPolicy as IToolArgumentTierProvider)?.GetToolTier(approvalName, approvalArgs)
+                    ?? approvalPolicy?.GetToolTier(approvalName)
+                    ?? (approvalProvider as IToolArgumentTierProvider)?.GetToolTier(approvalName, approvalArgs)
+                    ?? approvalProvider?.GetToolTier(approvalName)
+                    ?? ToolApprovalTier.Ask;
                 if (tier == ToolApprovalTier.Deny)
                 {
                     var result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", approvalName));
@@ -102,7 +106,11 @@ public sealed class ToolExecutor : IToolExecutor
                         return Tag(result);
                     }
                     // 等待人工审批期间管理员可能把档位收紧为 Deny；批准只覆盖 Ask，不能越过当前硬阻断。
-                    var currentTier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
+                    var currentTier = (approvalPolicy as IToolArgumentTierProvider)?.GetToolTier(approvalName, approvalArgs)
+                        ?? approvalPolicy?.GetToolTier(approvalName)
+                        ?? (approvalProvider as IToolArgumentTierProvider)?.GetToolTier(approvalName, approvalArgs)
+                        ?? approvalProvider?.GetToolTier(approvalName)
+                        ?? ToolApprovalTier.Ask;
                     if (currentTier == ToolApprovalTier.Deny)
                     {
                         var result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", approvalName));

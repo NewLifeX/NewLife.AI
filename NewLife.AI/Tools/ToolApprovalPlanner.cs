@@ -34,7 +34,10 @@ internal static class ToolApprovalPlanner
             if (name.IsNullOrEmpty()) continue;
             var targetName = ToolNameHelper.Resolve(name!, providers);
             var targetArgs = tc.Function?.Arguments;
-            var tier = approvalPolicy?.GetToolTier(targetName) ?? approvalProvider!.GetToolTier(targetName);
+            var tier = (approvalPolicy as IToolArgumentTierProvider)?.GetToolTier(targetName, targetArgs)
+                ?? approvalPolicy?.GetToolTier(targetName)
+                ?? (approvalProvider as IToolArgumentTierProvider)?.GetToolTier(targetName, targetArgs)
+                ?? approvalProvider!.GetToolTier(targetName);
             if (tier != ToolApprovalTier.Ask) continue;
 
             ToolApprovalRequest? request;
