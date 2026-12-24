@@ -194,4 +194,7 @@ public static class ChatContextKeys
 
     /// <summary>启用追加式上下文提醒。服务器补充内容作为带来源标记的 user 消息追加，不再改写首条 system 或历史 user。</summary>
     public const String AppendOnlyPrompt = "ChatContext.AppendOnlyPrompt";
+
+    /// <summary>本轮受控系统指令区的行为指令列表。由贡献者写入草稿后提交，只进入首条 system 的受控区，不进入稳定上下文快照或被裁剪的历史。</summary>
+    public const String SystemInstructions = "ChatContext.SystemInstructions";
 }

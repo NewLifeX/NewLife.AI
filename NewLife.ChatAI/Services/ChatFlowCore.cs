@@ -751,6 +751,8 @@ public class ChatFlowCore(
 
         var draft = new TurnDraft { Context = context };
         draft.SystemSegments.AddRange(context.SystemSegments);
+        if (context[ChatContextKeys.SystemInstructions] is IEnumerable<String> instructions)
+            draft.InstructionSegments.AddRange(instructions);
         draft.TailSegments.AddRange(context.TailSegments);
         foreach (var tool in context.SelectedTools) draft.SelectedTools.Add(tool);
 
@@ -793,6 +795,7 @@ public class ChatFlowCore(
         context.SystemSegments.Clear();
         foreach (var segment in draft.SystemSegments) context.SystemSegments.Add(segment);
         context[ChatContextKeys.SystemSections] = namedSections;
+        context[ChatContextKeys.SystemInstructions] = draft.InstructionSegments.ToList();
         context.TailSegments.Clear();
         foreach (var segment in draft.TailSegments) context.TailSegments.Add(segment);
         context.SelectedTools.Clear();
@@ -1760,6 +1763,7 @@ public class ChatFlowCore(
         if (context[ChatContextKeys.AppendOnlyPrompt] is true)
         {
             FlushAppendOnly(context, messages);
+            ApplySystemInstructions(context, messages);
             return;
         }
 
@@ -1848,6 +1852,8 @@ public class ChatFlowCore(
         if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
             messages[0].Items[ChatContextKeys.IsHead] = true;
 
+        ApplySystemInstructions(context, messages);
+
         if (effective != ChatSystemUpdateMode.InHistory && context.TailSegments.Count > 0)
         {
             var tail = String.Join("\n\n", context.TailSegments);
@@ -1920,6 +1926,43 @@ public class ChatFlowCore(
         context[ChatContextKeys.SystemSetUpdateResult] = result;
         if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
             messages[0].Items[ChatContextKeys.IsHead] = true;
+    }
+
+    /// <summary>把显式选择产生的受信任行为指令写入首条 system 的受控区。相同指令逐字稳定，变化时只重写这一区域，不进入普通稳定快照，也不被上下文裁剪移除。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="messages">待发送消息</param>
+    private static void ApplySystemInstructions(IChatContext context, IList<AiChatMessage> messages)
+    {
+        if (context[ChatContextKeys.SystemInstructions] is not IEnumerable<String> segments) return;
+
+        var instructions = String.Join("\n\n", segments
+            .Where(e => !e.IsNullOrWhiteSpace())
+            .Select(e => e.Trim()));
+
+        var system = messages.FirstOrDefault(e => e.Role.EqualIgnoreCase("system"));
+        if (system == null && instructions.IsNullOrWhiteSpace()) return;
+        if (system == null)
+        {
+            system = new AiChatMessage { Role = "system" };
+            messages.Insert(0, system);
+        }
+
+        const String baseKey = "ChatContext.SystemInstructionBase";
+        if (!system.Items.TryGetValue(baseKey, out var baseValue) || baseValue is not String)
+            system.Items[baseKey] = system.Content as String ?? String.Empty;
+
+        var baseline = system.Items[baseKey] as String ?? String.Empty;
+        if (instructions.IsNullOrWhiteSpace())
+        {
+            system.Content = baseline;
+            system.Items.Remove(ChatContextKeys.SystemInstructions);
+            if (baseline.Length > 0) system.Items[ChatContextKeys.IsHead] = true;
+            return;
+        }
+
+        system.Content = baseline.Length == 0 ? instructions : baseline + "\n\n" + instructions;
+        system.Items[ChatContextKeys.SystemInstructions] = instructions;
+        system.Items[ChatContextKeys.IsHead] = true;
     }
 
     /// <summary>摘下当前 user 之后、非历史回放标记的临时 system 消息，按原顺序登记为 runtime 命名段</summary>

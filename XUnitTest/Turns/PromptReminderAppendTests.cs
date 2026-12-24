@@ -147,6 +147,88 @@ public class PromptReminderAppendTests
         Assert.Equal("T", state[PromptReminder.TurnStateKey]);
     }
 
+    [Fact]
+    [DisplayName("受控技能指令—显式指令进入首条 system，不进入稳定快照且保持其他追加语义")]
+    public async Task Core_AppendOnly_PutsSelectedInstructionsInSystemHead()
+    {
+        var client = new FakeClient();
+        var contributor = new DelegateContributor(draft =>
+        {
+            draft.SystemSegments.Add("S");
+            draft.InstructionSegments.Add("SELECTED-SKILL");
+            draft.TailSegments.Add("T");
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor]);
+        var request = new ChatFlowRequest
+        {
+            Model = new ModelConfig { Code = "qwen3.6-plus" },
+            Messages =
+            [
+                new AiChatMessage { Role = "system", Content = "BASE" },
+                new AiChatMessage { Role = "user", Content = "q" },
+            ],
+            UserId = 1,
+            ConversationId = 1,
+        };
+        request.Items[ChatContextKeys.AppendOnlyPrompt] = true;
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        var sent = Assert.IsType<ChatRequest>(client.LastRequest);
+        Assert.Equal("BASE\n\nSELECTED-SKILL", sent.Messages[0].Content as String);
+        var snapshot = Assert.Single(sent.Messages, e => e.Role == "user" && (e.Content as String)?.Contains("kind=\"context-snapshot\"") == true);
+        Assert.Contains("S", snapshot.Content as String);
+        Assert.DoesNotContain("SELECTED-SKILL", snapshot.Content as String);
+        var state = SystemUpdateComposer.ParseState(sent[ChatContextKeys.SystemSectionsState] as String);
+        Assert.Equal("S", state[PromptReminder.StableStateKey]);
+        Assert.Equal("T", state[PromptReminder.TurnStateKey]);
+        Assert.DoesNotContain("SELECTED-SKILL", state[PromptReminder.StableStateKey]);
+    }
+
+    [Fact]
+    [DisplayName("技能改选与清除—只更新首条 system 的受控区，不累加旧技能")]
+    public async Task Core_AppendOnly_ReplacesAndClearsSelectedInstructions()
+    {
+        var client = new FakeClient();
+        String? instruction = "OLD-SKILL";
+        var contributor = new DelegateContributor(draft =>
+        {
+            if (!instruction.IsNullOrEmpty()) draft.InstructionSegments.Add(instruction);
+        });
+        var core = new ChatFlowCore(client, contributors: [contributor]);
+        ChatFlowRequest CreateRequest() => new()
+        {
+            Model = new ModelConfig { Code = "qwen3.6-plus" },
+            Messages =
+            [
+                new AiChatMessage { Role = "system", Content = "BASE" },
+                new AiChatMessage { Role = "user", Content = "q" },
+            ],
+            UserId = 1,
+            ConversationId = 1,
+        };
+
+        var first = CreateRequest();
+        first.Items[ChatContextKeys.AppendOnlyPrompt] = true;
+        await core.ChatAsync(first);
+        Assert.Equal("BASE\n\nOLD-SKILL", (client.LastRequest as ChatRequest)!.Messages[0].Content as String);
+
+        instruction = "NEW-SKILL";
+        var second = CreateRequest();
+        second.Items[ChatContextKeys.AppendOnlyPrompt] = true;
+        await core.ChatAsync(second);
+        var selected = (client.LastRequest as ChatRequest)!.Messages[0].Content as String;
+        Assert.Equal("BASE\n\nNEW-SKILL", selected);
+        Assert.DoesNotContain("OLD-SKILL", selected);
+
+        instruction = null;
+        var third = CreateRequest();
+        third.Items[ChatContextKeys.AppendOnlyPrompt] = true;
+        await core.ChatAsync(third);
+        Assert.Equal("BASE", (client.LastRequest as ChatRequest)!.Messages[0].Content as String);
+    }
+
     private sealed class TestableMessageFlow() : MessageFlow(null!, null!, new StubSetting(), null, null)
     {
         public IList<AiChatMessage> CallBuildContextMessages(Int32 userId, ModelConfig? model, IList<DbChatMessage> history)

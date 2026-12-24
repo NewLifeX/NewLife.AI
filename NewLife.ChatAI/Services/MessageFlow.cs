@@ -107,6 +107,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>共享认领缓存。由宿主注入缓存提供者，单机为内存缓存，多实例可切换为 Redis</summary>
     private readonly ICache _requestCache = services?.GetService<ICacheProvider>()?.Cache ?? MemoryCache.Instance;
 
+    /// <summary>明确的轮次输入准备器，在请求参数就绪后、拼装上下文前执行；与提示词渲染分离</summary>
+    private readonly IReadOnlyList<ITurnInputPreparer> _inputPreparers = services?.GetServices<ITurnInputPreparer>().ToArray() ?? [];
+
     /// <summary>聊天错误解释器。由 DI 解析，用于把服务商原始报错转换为用户可读的原因与建议；为空时仅使用内置规则</summary>
     protected IChatErrorExplainer? ErrorExplainer = services?.GetService<IChatErrorExplainer>();
     #endregion
@@ -634,7 +637,9 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         msg.ToolNames = null;
         msg.ToolCalls = null;
         msg.ServerToolCalls = null;
+#if STARCHAT
         msg.ArticleIds = null;
+#endif
         msg.ModelName = null;
         msg.MaxTokens = 0;
         msg.Temperature = 0;
@@ -791,6 +796,10 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         flow.Options.ReasoningEffort = ReasoningEffortHelper.Normalize(request.ReasoningEffort, flow.ModelConfig.ReasoningEfforts);
         // 服务端联网工具开关：null 由客户端按用户提问自动判断，false 不声明，模型不支持时由协议层忽略
         flow.Options.EnableWebSearch = request.EnableWebSearch;
+
+        // 显式外部输入（例如会话技能设置）在进入提示词装配前落定，避免提示词处理器产生写库副作用。
+        foreach (var preparer in _inputPreparers)
+            await preparer.PrepareAsync(flow, cancellationToken).ConfigureAwait(false);
 
         // Step2: 构建对话上下文
         await BuildContextAsync(flow, request.Content, cancellationToken).ConfigureAwait(false);
