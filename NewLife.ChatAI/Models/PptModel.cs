@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text.Json;
 
 namespace NewLife.ChatAI.Models;
@@ -10,9 +10,29 @@ public class PptPageModel
     [Description("Title of this slide")]
     public String Title { get; set; } = String.Empty;
 
-    /// <summary>布局模式：title_only / title_content / two_column / chart_only / blank</summary>
-    [Description("Slide layout: title_only (title only, for covers) / title_content (title + body, default) / two_column (two columns) / chart_only (full-width chart) / blank (blank canvas)")]
+    /// <summary>布局模式：cover / summary / metrics / chart / table / cards / timeline / comparison / closing，以及旧版 title_only / title_content / two_column / chart_only / blank</summary>
+    [Description("Slide layout. New semantic layouts (no coordinates needed): cover, summary, metrics, chart, table, cards, timeline, comparison, closing. Legacy layouts: title_only, title_content, two_column, chart_only, blank. Default: title_content.")]
     public String? Layout { get; set; }
+
+    /// <summary>小号章节标签（内容页左上角主色小字，如「01 · 年度总览」）</summary>
+    [Description("Small section label shown above the title on content pages, e.g. '01 · Overview'; optional")]
+    public String? Kicker { get; set; }
+
+    /// <summary>副标题；在新布局中作为本页核心结论（一句话）或封面／收尾页副标题</summary>
+    [Description("Subtitle. On summary it is the one-sentence takeaway; on cover/closing it is the supporting line; optional")]
+    public String? Subtitle { get; set; }
+
+    /// <summary>来源／脚注，以小号次要文字显示在页脚分隔线上方</summary>
+    [Description("Source or footnote shown in small muted text just above the footer rule; optional")]
+    public String? Source { get; set; }
+
+    /// <summary>底部结论条（metrics / chart / table / cards / timeline / comparison 可选）</summary>
+    [Description("Bottom conclusion band (takeaway) for metrics / chart / table / cards / timeline / comparison; optional")]
+    public String? Takeaway { get; set; }
+
+    /// <summary>语义条目：根据布局分别为支柱、指标、洞察、能力卡、路线阶段、对比项或下一步行动</summary>
+    [Description("Semantic items for summary (2-4), metrics (3-4), chart insights (0-3), cards (3-4), timeline (3-4), comparison (exactly 2) or closing (3 actions)")]
+    public PptItem[] Items { get; set; } = [];
 
     /// <summary>背景色（16进制 RGB，如 "1F497D"）。不填则使用主题默认背景</summary>
     [Description("Slide background color, hex RGB such as \"1F497D\"; when omitted, the theme background is used")]
@@ -37,6 +57,30 @@ public class PptPageModel
     /// <summary>切换动画：fade / push / wipe / zoom / split / cut</summary>
     [Description("Transition animation: fade / push / wipe / zoom / split / cut")]
     public String? Transition { get; set; }
+}
+
+/// <summary>语义条目：用于新布局的支柱、指标、洞察、能力卡、路线阶段、对比项与行动项</summary>
+public class PptItem
+{
+    /// <summary>条目标题：指标标签、卡片标题、里程碑、对比栏标题或行动项标题</summary>
+    [Description("Item heading: metric label, card title, milestone, comparison column title or action title")]
+    public String Title { get; set; } = String.Empty;
+
+    /// <summary>说明文字；comparison 中可用 \n 分条</summary>
+    [Description("Supporting text (one short sentence). Use \\n to separate lines in comparison items; optional")]
+    public String? Text { get; set; }
+
+    /// <summary>大数字（metrics）、阶段／时间（timeline，如 Q1）或序号／标签（cards）；可选</summary>
+    [Description("Big value (metrics), stage or time (timeline, e.g. Q1), or index/label (cards, summary); optional")]
+    public String? Value { get; set; }
+
+    /// <summary>小标签或涨跌说明，如「同比 +32.4%」「基本盘」；可选</summary>
+    [Description("Small label or change tag, e.g. '同比 +32.4%' or '基本盘'; optional")]
+    public String? Tag { get; set; }
+
+    /// <summary>趋势：up / down / flat，用于涨跌箭头和语义色（可选）</summary>
+    [Description("Trend cue: up / down / flat; controls arrow and semantic color; optional")]
+    public String? Trend { get; set; }
 }
 
 /// <summary>幻灯片元素（文字/表格/图表/图片）</summary>
@@ -82,8 +126,8 @@ public class PptElement
     [Description("Table data rows (required when type=table); each row is an array of cell values, e.g. [[\"Alice\",\"85\"],[\"Bob\",\"92\"]]")]
     public String[][]? Rows { get; set; }
 
-    /// <summary>图表类型（type=chart 时必填）：bar / line / pie</summary>
-    [Description("Chart type (required when type=chart): bar / line / pie")]
+    /// <summary>图表类型（type=chart 时必填）：bar / line / pie / area / scatter</summary>
+    [Description("Chart type (required when type=chart): bar / line / pie / area / scatter")]
     public String? ChartType { get; set; }
 
     /// <summary>分类轴标签（type=chart 时必填）</summary>
