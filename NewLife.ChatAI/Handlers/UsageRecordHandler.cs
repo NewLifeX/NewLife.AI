@@ -1,4 +1,5 @@
 using NewLife.AI.Handlers;
+using NewLife.AI.Models;
 using NewLife.AI.Turns;
 
 namespace NewLife.ChatAI.Handlers;
@@ -22,7 +23,10 @@ public class UsageRecordHandler(UsageService? usageService) : ITurnCompletedHand
         if (usageService == null || completed.Usage == null) return ValueTask.CompletedTask;
 
         if (completed.Usage.FinishReason.IsNullOrEmpty()) completed.Usage.FinishReason = completed.FinishReason;
-        usageService.Record(completed.Conversation, completed.AssistantMessage, null, completed.ModelConfig, completed.Usage, "Chat");
+        // 审批恢复续段与首段共享消息编号，但属于新的模型调用段；使用唯一来源保留独立用量记录供统计重建。
+        var source = completed.Context?[ChatContextKeys.UsageSource] as String;
+        if (source.IsNullOrEmpty()) source = "Chat";
+        usageService.Record(completed.Conversation, completed.AssistantMessage, null, completed.ModelConfig, completed.Usage, source);
 
         //// 子流程用量（Sandwich/Title 等）——Before 阶段同步子流程积累的用量，独立落库
         //foreach (var (source, subUsage) in context.SubFlowUsages)

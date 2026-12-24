@@ -118,7 +118,9 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                 // 非流式异常/取消在核心收口后直接通知完成处理器，没有经过适配器的 DeferredError；
                 // 回退使用 CancelMessage，避免持久化只留下通用“[生成失败]”而丢失真实错误原因。
                 if (errorDetail.IsNullOrEmpty()) errorDetail = context.CancelMessage;
-                ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, errorDetail);
+                // 延迟审批恢复前后的两段共享同一助手消息：消息展示用量按整轮累计，context.Usage 仍只代表当前段。
+                var messageUsage = CombineUsage(context[ChatContextKeys.PriorUsage] as UsageDetails, context.Usage);
+                ApplyUsageToMessage(assistantMsg, messageUsage, context.HasError, errorDetail);
                 ApplyRequestParams(assistantMsg, context.ModelConfig, context);
                 // 保存本轮系统提示词命名段的完整状态；下一轮按状态差量把新增、替换和退役作为历史内 system 更新投递。
                 if (context[ChatContextKeys.SystemSectionsState] is String systemSections)
@@ -179,8 +181,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                     var snapshotTail = context[ChatContextKeys.SystemTail] as String;
                     var snapshotTools = context[ChatContextKeys.Tools] as String;
                     var snapshotMeta = BuildContextMeta(context).ToJson();
-                    // 只有内容真的变化（或旧行未记录代次）时才推进代次。同内容的重复完成通知保持原代次，
-                    // 完成阶段才能用“代次+内容”判重；不能仅因又产生了新的执行编号就凭空追加重复快照。
+                    // 内容变化，或显式重生成即使内容未变，也要推进代次留下新 TurnId 的快照。
+                    // 普通重复完成通知不设置 FreshSnapshot，仍复用原代次并按“代次+内容”幂等判重。
                     var snapshotChanged = userMessage.SnapshotGeneration <= 0
                         || userMessage.SystemHead != snapshotHead
                         || userMessage.SystemMiddle != snapshotMiddle
@@ -196,7 +198,7 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                     // 快照代次与五列同时推进，先让主库可识别“列已更新、事件尚未写入”的崩溃窗口；
                     // 若完成阶段事件写失败，Reader 会据列代次领先回到列并标降级，不会把上一代事件当真值。
                     var (snapshotTurnId, _) = ChatContextSnapshotStore.ResolveTurn(context);
-                    if (snapshotChanged)
+                    if (snapshotChanged || (context[ChatContextKeys.FreshSnapshot] is true && snapshotTurnId > userMessage.SnapshotGeneration))
                         userMessage.SnapshotGeneration = Math.Max(userMessage.SnapshotGeneration, snapshotTurnId);
                     userMessage.Update();
                     context[ChatContextSnapshotKeys.PersistedKey] = true;
@@ -360,6 +362,14 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
             msg.TotalTokens = usage.TotalTokens;
             msg.ElapsedMs = usage.ElapsedMs;
         }
+    }
+
+    /// <summary>合并审批恢复前后的分段用量，只生成新对象。</summary>
+    private static UsageDetails? CombineUsage(UsageDetails? prior, UsageDetails? current)
+    {
+        if (prior == null) return current;
+        if (current == null) return prior;
+        return prior.Add(current);
     }
 
     /// <summary>将请求参数写入消息实体（不保存）</summary>
