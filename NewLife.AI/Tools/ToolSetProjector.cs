@@ -15,10 +15,10 @@ public enum ToolSetChange
     /// <summary>与上一步完全一致</summary>
     Unchanged = 1,
 
-    /// <summary>旧工具定义与顺序保持不变，仅在末尾追加了新增工具</summary>
+    /// <summary>旧工具定义与顺序保持不变，仅在末尾追加了新增工具（FullList、AdditionOnly 与原生 InHistory 的纯新增均归此类）</summary>
     Append = 2,
 
-    /// <summary>出现删除、重排、同名定义变化或全量模式变化，按当前完整工具表重建基线</summary>
+    /// <summary>出现删除、同名定义变化或未命名/重复等结构异常，按当前完整工具表重建基线</summary>
     Reset = 3,
 }
 
@@ -46,7 +46,7 @@ public sealed class ToolSetUpdate
     /// <summary>同名但定义发生变化的工具名</summary>
     public IReadOnlyList<String> Changed { get; init; } = [];
 
-    /// <summary>相对顺序发生变化的保留工具名</summary>
+    /// <summary>重建基线时相对上一步发送顺序发生变化的保留工具名；追加、仅提供者扫描重排或无变化时为空</summary>
     public IReadOnlyList<String> Reordered { get; init; } = [];
 
     /// <summary>降级原因；未降级为空</summary>
@@ -55,11 +55,12 @@ public sealed class ToolSetUpdate
 
 /// <summary>工具集投影。把上一步与本步的可见工具按模型声明能力投影为安全的发送列表。</summary>
 /// <remarks>
-/// <para>FullList：任何变化都发送当前完整工具表并重建基线。</para>
-/// <para>AdditionOnly：只有旧工具的名称、顺序、完整定义逐项未变且仅在末尾出现新工具时，才发送旧表加新增工具；
-/// 其余任何变化立即回退为当前完整工具表。发送的始终是累计完整工具表。</para>
+/// <para>FullList：发送当前完整累计工具表。旧工具的名称、顺序与完整定义保持不变时，新增工具统一追加到末尾；
+/// 只有删除、同名定义变化或未命名/重复等结构异常才按当前表重建基线。提供者扫描中旧工具位置变化不会让已发送列表重排。</para>
+/// <para>AdditionOnly：与 FullList 保持相同的稳定前缀规则，并保留模型显式声明的仅追加语义；
+/// 旧表加新增工具构成发送列表的精确前缀。发送的始终是累计完整工具表。</para>
 /// <para>InHistory：只有协议客户端明确确认支持（<see cref="ToolHistorySupport.Supported"/>）时才保持原生 InHistory；
-/// 新工具仅在末尾追加时由循环写入历史内声明并保持顶层 tools 不变，删除、重排或同名定义变化时回退顶层完整工具表并清理前史声明。
+/// 新工具仅在末尾追加时由循环写入历史内声明并保持顶层 tools 不变，删除或同名定义变化时回退顶层完整工具表并清理前史声明。
 /// 其余协议、代理、未知模型等未获确认的请求降级为 AdditionOnly，并在结果中保留
 /// <see cref="ToolSetUpdate.RequestedMode"/> 与明确的 <see cref="ToolSetUpdate.FallbackReason"/>，不伪造历史工具消息。</para>
 /// </remarks>
@@ -128,33 +129,11 @@ public static class ToolSetProjector
                 added.Add(tool);
         }
 
-        // 仅比较两边都保留的工具相对顺序；新增工具在 current 中插入的位置不影响“旧前缀未重排”的判定
-        var survivorsPrev = prevNames.Where(n => n.Length > 0 && currByName.ContainsKey(n)).ToList();
-        var survivorsCurr = currNames.Where(n => n.Length > 0 && prevByName.ContainsKey(n)).ToList();
-        if (!survivorsPrev.SequenceEqual(survivorsCurr, StringComparer.OrdinalIgnoreCase))
-        {
-            for (var i = 0; i < survivorsCurr.Count; i++)
-            {
-                if (i >= survivorsPrev.Count || !String.Equals(survivorsCurr[i], survivorsPrev[i], StringComparison.OrdinalIgnoreCase))
-                    reordered.Add(survivorsCurr[i]);
-            }
-        }
-
-        var hasChange = removed.Count > 0 || changed.Count > 0 || reordered.Count > 0 || added.Count > 0 || prev.Count != curr.Count;
-        if (!hasChange && !hasUnnamed)
-        {
-            return new ToolSetUpdate
-            {
-                RequestedMode = requestedMode,
-                EffectiveMode = effective,
-                Change = ToolSetChange.Unchanged,
-                Tools = curr.ToList(),
-                FallbackReason = fallback,
-            };
-        }
-
-        if ((effective == ChatToolUpdateMode.AdditionOnly || effective == ChatToolUpdateMode.InHistory) && !hasUnnamed
-            && removed.Count == 0 && changed.Count == 0 && reordered.Count == 0 && added.Count > 0)
+        // 发送表以首次出现的顺序为稳定基线：提供者扫描时把旧工具换位或为已追加工具换回原位，都不改变已发送顺序。
+        // 只有删除、同名定义变化或未命名/重复等结构异常才重建基线；纯新增在 FullList/AdditionOnly 下同样追加到末尾。
+        var hasUnexplainedCountChange = removed.Count == 0 && added.Count == 0 && changed.Count == 0 && prev.Count != curr.Count;
+        var canKeepPrefix = !hasUnnamed && removed.Count == 0 && changed.Count == 0 && !hasUnexplainedCountChange;
+        if (canKeepPrefix && added.Count > 0)
         {
             // 旧前缀保持原对象顺序与定义；新增工具统一追加在末尾，保证发送列表以旧列表为精确前缀
             var appended = new List<ChatTool>(prev.Count + added.Count);
@@ -169,12 +148,35 @@ public static class ToolSetProjector
                 Added = added,
                 Removed = removed,
                 Changed = changed,
-                Reordered = reordered,
+                Reordered = [],
+                FallbackReason = fallback,
+            };
+        }
+        if (canKeepPrefix)
+        {
+            return new ToolSetUpdate
+            {
+                RequestedMode = requestedMode,
+                EffectiveMode = effective,
+                Change = ToolSetChange.Unchanged,
+                Tools = prev.ToList(),
                 FallbackReason = fallback,
             };
         }
 
-        // 原生 InHistory 遇到删除、重排、同名定义变化或未命名工具时必须在本步回退顶层完整工具表并清理前史声明，
+        // 重建基线时才需要对比保留工具的相对顺序，供审计确认哪些工具被提供者重新排序。
+        var survivorsPrev = prevNames.Where(n => n.Length > 0 && currByName.ContainsKey(n)).ToList();
+        var survivorsCurr = currNames.Where(n => n.Length > 0 && prevByName.ContainsKey(n)).ToList();
+        if (!survivorsPrev.SequenceEqual(survivorsCurr, StringComparer.OrdinalIgnoreCase))
+        {
+            for (var i = 0; i < survivorsCurr.Count; i++)
+            {
+                if (i >= survivorsPrev.Count || !String.Equals(survivorsCurr[i], survivorsPrev[i], StringComparison.OrdinalIgnoreCase))
+                    reordered.Add(survivorsCurr[i]);
+            }
+        }
+
+        // 原生 InHistory 遇到删除、同名定义变化或未命名/重复等结构异常时必须在本步回退顶层完整工具表并清理前史声明，
         // 因此本步实际投递模式是 FullList，降级原因与“不支持能力”的原因分开记录。
         if (nativeInHistory)
         {

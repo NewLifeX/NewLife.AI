@@ -3,8 +3,8 @@ namespace NewLife.AI.Models;
 /// <summary>模型路由声明的请求增量能力。所有能力默认关闭，未知路由必须按保守策略处理</summary>
 /// <remarks>
 /// <para>能力只表示“允许”增量投递。声明 <see cref="SystemInHistory"/> 时系统更新改为追加到历史末尾的 system 消息；
-/// 工具声明 <see cref="ToolAdditionOnly"/> 时，步骤循环会逐步重新扫描可见工具，只有旧前缀定义与顺序不变才把新增工具追加到末尾，
-/// 删除、重排或同名定义变化立即回退为当前完整工具表。</para>
+/// 工具步骤会逐步重新扫描可见工具。无论声明 FullList 还是 AdditionOnly，旧工具定义不变时新增工具都追加到已发送列表末尾，
+/// 提供者扫描顺序变化不重建已发送列表；删除、同名定义变化或未命名/重复等结构异常才回退为当前完整工具表。</para>
 /// <para><see cref="ToolsInHistory"/> 仅声明希望使用原生历史内工具追加；必须由直接 Anthropic Messages 客户端确认支持且模型在官方白名单内，
 /// 步骤循环才会写入供应商原生的 tool_addition 声明并保持顶层 tools 不变。其他协议、代理（如 LiteLLM）、未知或不支持的模型
 /// 仍降级为仅追加，实际模式与降级原因记录在 toolset.change 事件中，不在历史消息里伪造工具声明。</para>
@@ -56,10 +56,10 @@ public enum ChatSystemUpdateMode
 /// <summary>工具新增投递方式</summary>
 public enum ChatToolUpdateMode
 {
-    /// <summary>发送当前完整工具表，未知路由的安全回退</summary>
+    /// <summary>发送当前完整累计工具表，未知路由的安全回退；纯新增仍保持旧顺序并追加到末尾</summary>
     FullList = 0,
 
-    /// <summary>顶层的完整累计工具表保持旧前缀不变，仅把新增工具追加到末尾；其他变化回退全量</summary>
+    /// <summary>显式声明仅追加：顶层的完整累计工具表保持旧前缀不变，仅把新增工具追加到末尾；删除或定义变化回退全量</summary>
     AdditionOnly = 1,
 
     /// <summary>模型声明希望把工具新增记录追加在历史中；仅在直接 Anthropic Messages 客户端确认支持且模型在白名单内时生效，否则降级为仅追加并记录原因</summary>

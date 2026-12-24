@@ -193,8 +193,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         if (maxIterations <= 0) maxIterations = 10;
         var toolsTokens = plan.ToolsTokens;
 
-        // 工具更新投影：以首步工具表为基线，步骤间重新扫描提供者。仅声明追加且旧前缀定义/顺序不变时追加到末尾，
-        // 删除、重排、同名定义变化或全量模式统一回退当前完整工具表并重建基线。
+        // 工具更新投影：以首步工具表为基线，步骤间重新扫描提供者。旧工具定义不变且出现新增时统一追加到末尾；
+        // 只有删除、同名定义变化或未命名/重复等结构异常才回退当前完整工具表并重建基线，提供者扫描重排不改变已发送顺序。
         // InHistory 只有协议客户端确认支持并命中模型白名单时才保持原生追加；否则由投影器降级为 AdditionOnly 并记录原因。
         var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
         var toolHistorySupport = ResolveToolHistorySupport(innerClient, request.Model ?? workOptions.Model);
@@ -570,7 +570,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         if (maxIterations <= 0) maxIterations = 10;
         var toolsTokens = plan.ToolsTokens;
 
-        // 工具更新投影：步骤间重新扫描提供者；仅声明追加且旧前缀不变时把新增工具放到末尾，其余变化回退完整工具表。
+        // 工具更新投影：步骤间重新扫描提供者；旧前缀定义不变时把新增工具统一放到末尾，删除或定义变化才回退完整工具表。
         // InHistory 只有协议客户端确认支持并命中模型白名单时才保持原生追加；否则由投影器降级为 AdditionOnly 并记录原因。
         var toolUpdateMode = workOptions.Capabilities?.ToolMode ?? ChatToolUpdateMode.FullList;
         var toolHistorySupport = ResolveToolHistorySupport(innerClient, request.Model ?? workOptions.Model);

@@ -11,7 +11,7 @@ using Xunit;
 
 namespace XUnitTest.Tools;
 
-/// <summary>工具集投影测试：FullList 全量重建、AdditionOnly 纯追加与各种非追加变化回退、InHistory 原生追加及未获确认时降级为仅追加。</summary>
+/// <summary>工具集投影测试：所有顶层投递模式纯新增均保持旧前缀、提供者单独重排不重建已发送列表，删除或定义变化回退完整工具表，InHistory 原生追加及未获确认时降级为仅追加。</summary>
 [DisplayName("工具集更新投影")]
 public class ToolSetProjectorTests
 {
@@ -99,17 +99,23 @@ public class ToolSetProjectorTests
     }
 
     [Fact]
-    [DisplayName("全量模式：新增也按当前表重建并标记 Reset")]
-    public void Build_FullList_AppendIsReset()
+    [DisplayName("全量模式：新工具出现在当前表中间也追加到末尾，旧前缀顺序不变")]
+    public void Build_FullList_AppendsToEndKeepsPreviousPrefix()
     {
         var previous = new[] { Tool("alpha"), Tool("beta") };
         var current = new[] { Tool("alpha"), Tool("gamma"), Tool("beta") };
 
         var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.FullList);
 
-        Assert.Equal(ToolSetChange.Reset, update.Change);
-        Assert.Equal(["alpha", "gamma", "beta"], Names(update.Tools));
+        Assert.Equal(ToolSetChange.Append, update.Change);
+        Assert.Equal(ChatToolUpdateMode.FullList, update.RequestedMode);
+        Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
+        Assert.Equal(["alpha", "beta", "gamma"], Names(update.Tools));
         Assert.Equal(["gamma"], Names(update.Added));
+        Assert.Empty(update.Reordered);
+        Assert.Null(update.FallbackReason);
+        Assert.Same(previous[0], update.Tools[0]);
+        Assert.Same(previous[1], update.Tools[1]);
     }
 
     [Fact]
@@ -127,20 +133,53 @@ public class ToolSetProjectorTests
     }
 
     [Fact]
-    [DisplayName("重排：旧工具顺序变化回退完整工具表并记录重排")]
-    public void Build_Reordered_Resets()
+    [DisplayName("提供者仅重排旧工具：已发送列表不变，不触发 Reset")]
+    public void Build_ProviderReorderedOnly_UnchangedPreservesPreviousOrder()
     {
         var previous = new[] { Tool("alpha"), Tool("beta"), Tool("gamma") };
         var current = new[] { Tool("beta"), Tool("alpha"), Tool("gamma") };
 
         var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.AdditionOnly);
 
-        Assert.Equal(ToolSetChange.Reset, update.Change);
-        Assert.Equal(["beta", "alpha", "gamma"], Names(update.Tools));
-        Assert.NotEmpty(update.Reordered);
+        Assert.Equal(ToolSetChange.Unchanged, update.Change);
+        Assert.Equal(["alpha", "beta", "gamma"], Names(update.Tools));
+        Assert.Empty(update.Reordered);
         Assert.Empty(update.Added);
         Assert.Empty(update.Removed);
         Assert.Empty(update.Changed);
+    }
+
+    [Fact]
+    [DisplayName("追加后的下一步：提供者把新增工具放回原位，仍保持稳定追加顺序")]
+    public void Build_AfterAppend_ProviderMovesAddedToolBack_PreservesStableOrder()
+    {
+        var initial = new[] { Tool("alpha"), Tool("beta"), Tool("gamma") };
+        var providerWithDelta = new[] { Tool("alpha"), Tool("delta"), Tool("beta"), Tool("gamma") };
+        var appended = ToolSetProjector.Build(initial, providerWithDelta, ChatToolUpdateMode.FullList);
+        Assert.Equal(ToolSetChange.Append, appended.Change);
+        Assert.Equal(["alpha", "beta", "gamma", "delta"], Names(appended.Tools));
+
+        var next = ToolSetProjector.Build(appended.Tools, providerWithDelta, ChatToolUpdateMode.FullList);
+
+        Assert.Equal(ToolSetChange.Unchanged, next.Change);
+        Assert.Equal(["alpha", "beta", "gamma", "delta"], Names(next.Tools));
+        Assert.Empty(next.Added);
+        Assert.Empty(next.Reordered);
+    }
+
+    [Fact]
+    [DisplayName("删除或定义变化与新增同时出现：仍按当前完整工具表重建基线")]
+    public void Build_StructuralChangeWithAddition_Resets()
+    {
+        var previous = new[] { Tool("alpha", "v1"), Tool("beta") };
+        var current = new[] { Tool("alpha", "v2"), Tool("gamma"), Tool("beta") };
+
+        var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.FullList);
+
+        Assert.Equal(ToolSetChange.Reset, update.Change);
+        Assert.Equal(["alpha", "gamma", "beta"], Names(update.Tools));
+        Assert.Equal(["alpha"], update.Changed);
+        Assert.Equal(["gamma"], Names(update.Added));
     }
 
     [Fact]
@@ -209,7 +248,7 @@ public class ToolSetProjectorTests
     }
 
     [Fact]
-    [DisplayName("InHistory：删除、重排或同名定义变化必须回退顶层完整工具表并给出回退原因")]
+    [DisplayName("InHistory：删除或同名定义变化必须回退顶层完整工具表并给出回退原因")]
     public void Build_InHistory_NativeSupport_ResetsToFullList()
     {
         var previous = new[] { Tool("alpha", "v1", "old"), Tool("beta") };
@@ -228,10 +267,21 @@ public class ToolSetProjectorTests
         Assert.Equal(ToolHistoryFallbackReasons.ResetFallsBackToFullList, removed.FallbackReason);
         Assert.Equal(["beta"], removed.Removed);
 
-        var reordered = ToolSetProjector.Build(previous, [Tool("beta"), Tool("alpha", "v1", "old")], ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
-        Assert.Equal(ToolSetChange.Reset, reordered.Change);
-        Assert.Equal(ChatToolUpdateMode.FullList, reordered.EffectiveMode);
-        Assert.NotEmpty(reordered.Reordered);
+    }
+
+    [Fact]
+    [DisplayName("InHistory：提供者仅重排旧工具时保持原生模式与已发送顺序")]
+    public void Build_InHistory_NativeSupport_ProviderReorderedOnly_Unchanged()
+    {
+        var previous = new[] { Tool("alpha"), Tool("beta"), Tool("gamma") };
+        var current = new[] { Tool("beta"), Tool("alpha"), Tool("gamma") };
+
+        var update = ToolSetProjector.Build(previous, current, ChatToolUpdateMode.InHistory, ToolHistorySupport.Enabled);
+
+        Assert.Equal(ToolSetChange.Unchanged, update.Change);
+        Assert.Equal(ChatToolUpdateMode.InHistory, update.EffectiveMode);
+        Assert.Equal(["alpha", "beta", "gamma"], Names(update.Tools));
+        Assert.Empty(update.Reordered);
     }
 
     [Fact]

@@ -49,8 +49,8 @@ public class ToolSetUpdateLoopTests
     }
 
     [Fact]
-    [DisplayName("非流式：全量模式下装载的新工具按提供者当前顺序重建")]
-    public async Task NonStream_DefinedTool_FullList_ResetsToProviderOrder()
+    [DisplayName("非流式：全量模式下装载的新工具追加到末尾，后续步骤保持已发送顺序")]
+    public async Task NonStream_DefinedTool_FullList_AppendsAndStaysStable()
     {
         var inner = new ScriptedClient();
         inner.Enqueue(LoaderRound("beta"));
@@ -67,11 +67,14 @@ public class ToolSetUpdateLoopTests
         var response = await client.GetResponseAsync(NewRequest());
 
         Assert.Equal("done", response.Text);
+        Assert.Equal(3, inner.Requests.Count);
         Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
-        Assert.Equal(["beta", "alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[2].Tools));
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
-        Assert.Equal(ToolSetChange.Reset, update.Change);
+        Assert.Equal(ToolSetChange.Append, update.Change);
         Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
+        Assert.Null(inner.Updates[2]);
     }
 
     [Fact]
@@ -211,7 +214,7 @@ public class ToolSetUpdateLoopTests
     }
 
     [Fact]
-    [DisplayName("非流式：客户端支持原生追加但模型未声明 InHistory 时仍发送顶层完整工具表")]
+    [DisplayName("非流式：客户端支持原生追加但模型未声明 InHistory 时仍发送顶层完整工具表并保持旧前缀")]
     public async Task NonStream_NativeSupport_WithoutDeclaration_StillFullList()
     {
         var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
@@ -232,11 +235,13 @@ public class ToolSetUpdateLoopTests
 
         Assert.Equal("done", response.Text);
         Assert.Equal(["alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[0].Tools));
-        Assert.Equal(["beta", "alpha", ToolDefinitionProvider.ToolName], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[1].Tools));
+        Assert.Equal(["alpha", ToolDefinitionProvider.ToolName, "beta"], Names(inner.Requests[2].Tools));
         Assert.DoesNotContain(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
         var update = Assert.IsType<ToolSetUpdate>(inner.Updates[1]);
-        Assert.Equal(ToolSetChange.Reset, update.Change);
+        Assert.Equal(ToolSetChange.Append, update.Change);
         Assert.Equal(ChatToolUpdateMode.FullList, update.EffectiveMode);
+        Assert.Null(inner.Updates[2]);
     }
 
     [Fact]

@@ -64,7 +64,7 @@ public class ToolDefinitionLoaderTests
         Assert.Equal([0, 0, 1], callCountsAtRequest);
         Assert.Equal(3, inner.ToolSnapshots.Count);
         Assert.Equal(["load_tool_definitions"], Names(inner.ToolSnapshots[0]));
-        Assert.Equal(["beta", "load_tool_definitions"], Names(inner.ToolSnapshots[1]));
+        Assert.Equal(["load_tool_definitions", "beta"], Names(inner.ToolSnapshots[1]));
         var loaded = Assert.Single(inner.ToolSnapshots[1]!, t => t.Function?.Name == "beta");
         Assert.Contains("\"value\"", loaded.Function?.Parameters?.ToJson());
 
