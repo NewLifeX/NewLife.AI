@@ -422,6 +422,63 @@ public class ToolChatClientBudgetTests
     }
 
     [Fact]
+    [DisplayName("默认不限制轮次：连续 12 轮工具调用后仍可在第 13 次模型调用正常结束")]
+    public async Task DefaultToolSetting_AllowsMoreThanTenRounds()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        for (var i = 0; i < 12; i++)
+            inner.Enqueue(ToolRound(null, ($"c{i}", "test_tool", "{\"i\":1}")));
+        inner.Enqueue(Final("done"));
+
+        using var client = new ToolChatClient(inner, provider)
+        {
+            ToolSetting = new ToolSetting(),
+        };
+
+        var response = await client.GetResponseAsync(NewRequest());
+        var run = Assert.IsType<ChatResponse>(response).ToolRun;
+
+        Assert.NotNull(run);
+        Assert.Equal(ToolLoopStopReason.Completed, run!.StopReason);
+        Assert.Equal(13, run.ModelCalls);
+        Assert.Equal(12, run.ToolCalls);
+        Assert.Equal(12, provider.Calls.Count);
+        Assert.Equal("done", response.Text);
+        Assert.Equal(13, inner.Requests.Count);
+        Assert.NotNull(inner.Requests[^1].Tools);
+    }
+
+    [Fact]
+    [DisplayName("流式默认不限制轮次：连续 12 轮工具调用不会被强制收尾")]
+    public async Task DefaultToolSetting_AllowsMoreThanTenRounds_Streaming()
+    {
+        var inner = new FakeInnerClient();
+        var provider = new FakeToolProvider();
+        for (var i = 0; i < 12; i++)
+            inner.EnqueueStream(StreamToolRound($"c{i}", "{}"));
+        inner.EnqueueStream(StreamFinal("done"));
+
+        using var client = new ToolChatClient(inner, provider)
+        {
+            ToolSetting = new ToolSetting(),
+        };
+
+        ChatResponse? last = null;
+        await foreach (var chunk in client.GetStreamingResponseAsync(NewRequest()))
+        {
+            if (chunk is ChatResponse response) last = response;
+        }
+
+        Assert.NotNull(last?.ToolRun);
+        Assert.Equal(ToolLoopStopReason.Completed, last!.ToolRun!.StopReason);
+        Assert.Equal(13, last.ToolRun.ModelCalls);
+        Assert.Equal(12, last.ToolRun.ToolCalls);
+        Assert.Equal(12, provider.Calls.Count);
+        Assert.Equal(13, inner.Requests.Count);
+    }
+
+    [Fact]
     [DisplayName("运行结果：工具步耗时来自真实执行，不再恒为 0")]
     public async Task ToolRun_RecordsDuration()
     {

@@ -18,7 +18,7 @@ namespace NewLife.AI.Tools;
 /// <item>请求前，聚合所有 <see cref="Providers"/> 的工具定义与 <c>ChatOptions.Tools</c></item>
 /// <item>调用内层客户端获取响应</item>
 /// <item>若响应含 <c>tool_calls</c>，按工具名路由到对应 Provider 执行 <see cref="ExecuteToolAsync"/></item>
-/// <item>循环重新调用模型，直到无更多工具调用（最多 <see cref="ToolSetting"/> 的 ToolMaxIterations 轮）</item>
+/// <item>循环重新调用模型，直到无更多工具调用（默认不设轮次上限；调用方显式配置 <see cref="IToolSetting.ToolMaxIterations"/> 大于 0 时才限制）</item>
 /// </list>
 /// 使用方式：
 /// <code>
@@ -189,8 +189,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
 
-        var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
-        if (maxIterations <= 0) maxIterations = 10;
+        // 0 或负数为不限制，与 DSH 的持续工具循环一致；仅显式正数上限才触发 MaxIterations 收尾。
+        var maxIterations = Math.Max(0, ToolSetting?.ToolMaxIterations ?? 0);
         var toolsTokens = plan.ToolsTokens;
 
         // 工具更新投影：以首步工具表为基线，步骤间重新扫描提供者。旧工具定义不变且出现新增时统一追加到末尾；
@@ -476,7 +476,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolCalls = toolCalls,
                 ToolResults = roundSummaries,
                 Messages = workMessages,
-                IsLastIteration = iterations + 1 >= maxIterations,
+                IsLastIteration = maxIterations > 0 && iterations + 1 >= maxIterations,
             }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
@@ -488,7 +488,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 执行满 maxIterations 轮工具后停止：本轮工具调用与结果已完整执行回传后才中断，不再发起新的 LLM-工具往返。
             // 上限检查放在工具执行后（此前放在执行前会把第 maxIterations 轮工具调用直接丢弃且不回传结果），
             // 与流式 GetStreamingResponseAsync 的执行轮数一致（对标竞品 max_turns/迭代上限语义）
-            if (++iterations >= maxIterations)
+            iterations++;
+            if (maxIterations > 0 && iterations >= maxIterations)
             {
                 state.StopReason = ToolLoopStopReason.MaxIterations;
                 WriteLog("Tool call rounds reached the limit of {0}; aborting the tool loop", maxIterations);
@@ -566,8 +567,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
 
-        var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
-        if (maxIterations <= 0) maxIterations = 10;
+        // 默认不限制；仅显式正数上限才触发 MaxIterations 收尾。
+        var maxIterations = Math.Max(0, ToolSetting?.ToolMaxIterations ?? 0);
         var toolsTokens = plan.ToolsTokens;
 
         // 工具更新投影：步骤间重新扫描提供者；旧前缀定义不变时把新增工具统一放到末尾，删除或定义变化才回退完整工具表。
@@ -694,7 +695,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             cancellationToken.ThrowIfCancellationRequested();
 
             // 达到工具轮次上限：最后一轮移除工具声明，强制模型用文字回答，然后结束
-            if (iteration >= maxIterations)
+            if (maxIterations > 0 && iteration >= maxIterations)
             {
                 state.StopReason = ToolLoopStopReason.MaxIterations;
                 WriteLog("Tool call rounds reached the limit of {0}; removing tools and forcing a final answer", maxIterations);
@@ -971,7 +972,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolCalls = toolCalls,
                 ToolResults = roundSummaries,
                 Messages = workMessages,
-                IsLastIteration = iteration + 1 >= maxIterations,
+                IsLastIteration = maxIterations > 0 && iteration + 1 >= maxIterations,
             }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
@@ -1455,7 +1456,7 @@ public class ToolLoopTurnContext
     /// <summary>当前迭代轮次（从 1 开始）</summary>
     public Int32 Iteration { get; set; }
 
-    /// <summary>最大迭代轮次</summary>
+    /// <summary>最大迭代轮次；0=不限制</summary>
     public Int32 MaxIterations { get; set; }
 
     /// <summary>本轮 LLM 响应</summary>
@@ -1476,7 +1477,7 @@ public class ToolLoopTurnContext
 
 /// <summary>工具循环迭代状态快照。供 <see cref="ToolStepLoop.OnLoopIteration"/> 回调使用</summary>
 /// <param name="Iteration">当前迭代轮次（0-based）</param>
-/// <param name="MaxIterations">最大迭代轮次</param>
+/// <param name="MaxIterations">最大迭代轮次；0=不限制</param>
 /// <param name="AccumulatedTokens">累计 Token 用量（API 返回值优先，回退字符估算）</param>
 /// <param name="ToolCallHistory">本轮及之前轮次的工具调用摘要列表</param>
 /// <param name="ConsecutiveFailureRounds">当前连续整轮失败轮数；出现成功轮次时归零</param>

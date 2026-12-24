@@ -215,10 +215,10 @@ public class ChatSetting : Config<ChatSetting>, IChatSetting, IToolSetting, IToo
     [Description("工具结果最大字符数。工具返回结果超过此长度时自动截断并追加摘要提示，0表示不限制，默认80000")]
     public Int32 ToolResultMaxChars { get; set; } = 80000;
 
-    /// <summary>工具调用最大轮次。防止工具调用无限递归，提升此值可让 Agent 完成需要更多步骤的复杂任务，默认10</summary>
+    /// <summary>工具调用最大轮次。0=不限制（默认）；正数才作为显式轮次上限</summary>
     [Category("工具与扩展")]
-    [Description("工具调用最大轮次。防止工具调用无限递归，提升此值可让 Agent 完成需要更多步骤的复杂任务，默认10")]
-    public Int32 ToolMaxIterations { get; set; } = 10;
+    [Description("工具调用最大轮次。0=不限制（默认）；正数才作为显式轮次上限")]
+    public Int32 ToolMaxIterations { get; set; }
 
     /// <summary>启用工具循环运行预算。开启后可限制模型/工具调用数、运行时长、重复调用和连续错误，默认关闭</summary>
     [Category("工具与扩展")]

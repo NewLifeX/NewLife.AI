@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -40,7 +40,7 @@ public class ChatAITests
         // 对话/工具/学习默认值契约（前端 defaultSettings 需与此一致，防覆盖后端配置）
         Assert.False(setting.EnableUserIsolation);
         Assert.Equal(20, setting.MaxMessagesPerMinute);
-        Assert.Equal(10, setting.ToolMaxIterations);
+        Assert.Equal(0, setting.ToolMaxIterations);
         Assert.Equal(80000, setting.ToolResultMaxChars);
         Assert.Equal(150000, setting.SkillBudgetChars);
         Assert.True(setting.EnableAutoLearning);
