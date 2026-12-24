@@ -29,8 +29,14 @@ public static class PromptReminder
     /// <returns>内容摘要前 12 位十六进制</returns>
     public static String Revision(String? text)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(text ?? String.Empty));
-        return Convert.ToHexString(bytes).ToLowerInvariant()[..12];
+        using var sha = SHA256.Create();
+        var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(text ?? String.Empty));
+        var sb = new StringBuilder(12);
+        for (var i = 0; i < 6; i++)
+        {
+            sb.Append(bytes[i].ToString("x2"));
+        }
+        return sb.ToString();
     }
 
     /// <summary>渲染稳定上下文快照。新快照声明替代此前快照，旧内容仍留在历史中供缓存复用。</summary>
@@ -58,9 +64,8 @@ public static class PromptReminder
     /// <returns>带固定来源和优先级说明的文本</returns>
     public static String Wrap(String source, String kind, String? revision, String text)
     {
-        var safe = (text ?? String.Empty)
-            .Replace("</system-reminder>", "&lt;/system-reminder&gt;", StringComparison.OrdinalIgnoreCase)
-            .Replace("<system-reminder", "&lt;system-reminder", StringComparison.OrdinalIgnoreCase);
+        var safe = ReplaceIgnoreCase(text ?? String.Empty, "</system-reminder>", "&lt;/system-reminder&gt;");
+        safe = ReplaceIgnoreCase(safe, "<system-reminder", "&lt;system-reminder");
         var sb = new StringBuilder();
         sb.Append("<system-reminder source=\"").Append(source).Append("\" kind=\"").Append(kind).Append('"');
         if (!String.IsNullOrEmpty(revision)) sb.Append(" revision=\"").Append(revision).Append('"');
@@ -70,6 +75,24 @@ public static class PromptReminder
         sb.Append(safe);
         sb.AppendLine();
         sb.Append("</system-reminder>");
+        return sb.ToString();
+    }
+
+    private static String ReplaceIgnoreCase(String text, String oldValue, String newValue)
+    {
+        var index = text.IndexOf(oldValue, StringComparison.OrdinalIgnoreCase);
+        if (index < 0) return text;
+
+        var sb = new StringBuilder(text.Length);
+        var start = 0;
+        while (index >= 0)
+        {
+            sb.Append(text, start, index - start);
+            sb.Append(newValue);
+            start = index + oldValue.Length;
+            index = text.IndexOf(oldValue, start, StringComparison.OrdinalIgnoreCase);
+        }
+        sb.Append(text, start, text.Length - start);
         return sb.ToString();
     }
 }
