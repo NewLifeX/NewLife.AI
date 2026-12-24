@@ -1,5 +1,6 @@
 using NewLife.ChatAI.Models;
 using NewLife.Collections;
+using NewLife.Log;
 using NewLife.Office.Excel;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
@@ -395,6 +396,49 @@ public static class OfficeStyleKit
         }
 #endif
         return null;
+    }
+    #endregion
+
+    #region 制品登记
+    /// <summary>构造 AI 生成办公附件的备注。统一带上会话标记，供制品库校验归属并即时登记。</summary>
+    /// <param name="conversationId">所属会话编号</param>
+    /// <param name="kind">类型（Word/PPT/Excel）</param>
+    /// <param name="title">标题</param>
+    /// <param name="extra">附加说明（可选，如页数/主题）</param>
+    /// <returns>附件备注</returns>
+    public static String BuildGeneratedRemark(Int64 conversationId, String kind, String title, String? extra = null)
+        => $"AI生成{kind}｜会话:{conversationId}｜标题:{title}" + (extra.IsNullOrEmpty() ? String.Empty : $"｜{extra}");
+
+    /// <summary>构造从其它制品导出的 Office 附件备注（如 HTML 幻灯片导出 PPTX）。</summary>
+    /// <param name="conversationId">所属会话编号</param>
+    /// <param name="kind">类型（如 PPTX）</param>
+    /// <param name="title">标题</param>
+    /// <param name="extra">附加说明（可选）</param>
+    /// <returns>附件备注</returns>
+    public static String BuildExportedRemark(Int64 conversationId, String kind, String title, String? extra = null)
+        => $"AI导出{kind}｜会话:{conversationId}｜标题:{title}" + (extra.IsNullOrEmpty() ? String.Empty : $"｜{extra}");
+
+    /// <summary>把生成工具刚归档的附件即时登记到会话制品库；登记失败只记日志，由后续调用记录扫描补登记。</summary>
+    /// <param name="conversationId">所属会话编号</param>
+    /// <param name="attachmentId">附件编号</param>
+    /// <param name="log">日志（可选）</param>
+    /// <returns>是否已成功登记（重复登记或非 StarChat 宿主返回 false）</returns>
+    public static Boolean TryRegisterGeneratedArtifact(Int64 conversationId, Int64 attachmentId, ILog? log = null)
+    {
+#if STARCHAT
+        if (conversationId <= 0 || attachmentId <= 0) return false;
+        try
+        {
+            return NewLife.StarChat.Services.ArtifactLibrary.RegisterGenerated(conversationId, attachmentId) != null;
+        }
+        catch (Exception ex)
+        {
+            log?.Warn("办公文档制品登记失败，稍后从调用记录补登记：{0}", ex.Message);
+            return false;
+        }
+#else
+        return false;
+#endif
     }
     #endregion
 }

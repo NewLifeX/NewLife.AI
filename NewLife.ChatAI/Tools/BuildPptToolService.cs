@@ -73,6 +73,7 @@ public class BuildPptToolService(ILog log)
 
         // 主题解析：显式传参 > 会话卡片风格 > 品牌默认
         var themeKey = OfficeStyleKit.ResolveTheme(theme, context?.Request?.ConversationId);
+        var conversationId = context?.Request?.ConversationId.ToLong() ?? 0;
 
         // widgetSrc 模式：从历史消息中提取 show_widget 卡片内容，转换为幻灯片
         if (hasWidgetSrc)
@@ -88,7 +89,7 @@ public class BuildPptToolService(ILog log)
         var pptxBytes = await BuildPptxAsync(slideList, themeKey, title).ConfigureAwait(false);
 
         // 归档到附件表，复用 AI 生成媒体的同一套基础设施
-        var archiveResult = await ArchivePptxAsync(pptxBytes, title, slideList.Length, theme).ConfigureAwait(false);
+        var archiveResult = await ArchivePptxAsync(pptxBytes, title, slideList.Length, theme, conversationId).ConfigureAwait(false);
 
         log.Info("[Slide] Generated: {0}, {1} slides, {2} bytes, URL: {3}",
             title, slideList.Length, pptxBytes.Length, archiveResult.Url);
@@ -158,7 +159,8 @@ public class BuildPptToolService(ILog log)
             throw new InvalidOperationException(Localization.Translate("No valid Widget content was found; make sure the Widget has been generated successfully"));
 
         var pptxBytes = await BuildPptxAsync(pages.ToArray(), theme, title).ConfigureAwait(false);
-        var archiveResult = await ArchivePptxAsync(pptxBytes, title, pages.Count, theme).ConfigureAwait(false);
+        var conversationId = context?.Request?.ConversationId.ToLong() ?? 0;
+        var archiveResult = await ArchivePptxAsync(pptxBytes, title, pages.Count, theme, conversationId).ConfigureAwait(false);
 
         var slideTitles = pages.Select(s => s.Title ?? String.Empty).ToArray();
         var slideId = context?.ToolCallId ?? $"slide_{Guid.NewGuid():N}";
@@ -293,7 +295,7 @@ public class BuildPptToolService(ILog log)
     }
 
     /// <summary>将 PPTX 字节归档到魔方附件表</summary>
-    private async Task<ArchiveResult> ArchivePptxAsync(Byte[] pptxBytes, String title, Int32 slideCount, String? theme)
+    private async Task<ArchiveResult> ArchivePptxAsync(Byte[] pptxBytes, String title, Int32 slideCount, String? theme, Int64 conversationId)
     {
         var safeTitle = CleanFileName(title);
         var fileName = $"{safeTitle}-{DateTime.Now:yyyyMMddHHmmssfff}.pptx";
@@ -307,8 +309,9 @@ public class BuildPptToolService(ILog log)
             UploadTime = DateTime.Now,
         };
 
-        var remark = $"AI生成PPT｜标题:{title}｜页数:{slideCount}";
-        if (!theme.IsNullOrEmpty()) remark += $"｜主题:{theme}";
+        var extra = $"页数:{slideCount}";
+        if (!theme.IsNullOrEmpty()) extra += $"｜主题:{theme}";
+        var remark = OfficeStyleKit.BuildGeneratedRemark(conversationId, "PPT", title, extra);
         TrySetRemark(attachment, remark);
 
         await using var memory = new MemoryStream(pptxBytes);
@@ -316,6 +319,8 @@ public class BuildPptToolService(ILog log)
         if (!saved) throw new InvalidOperationException(Localization.Translate("Failed to archive PPTX: {0}", fileName));
 
         var url = $"/cube/file?id={attachment.Id}.pptx";
+        // 生成即入制品库（会话内可编辑副本）；观察者与后续调用记录扫描提供幂等补登记
+        OfficeStyleKit.TryRegisterGeneratedArtifact(conversationId, attachment.Id, log);
         return new ArchiveResult(attachment.Id, url);
     }
 
@@ -351,7 +356,7 @@ public class BuildPptToolService(ILog log)
     private static void TrySetRemark(Attachment attachment, String remark)
     {
         if (remark.IsNullOrEmpty()) return;
-        try { attachment["Remark"] = remark; } catch { /* 某些版本无 Remark 字段，忽略 */ }
+        try { attachment.Remark = remark; } catch { /* 某些版本无 Remark 字段，忽略 */ }
     }
 
     /// <summary>归档结果</summary>

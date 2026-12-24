@@ -36,6 +36,7 @@ public class BuildExcelToolService(ILog log)
         if (sheets == null || sheets.Length == 0)
             throw new ToolException("Invalid parameter: sheets cannot be empty", "Provide a sheet array and try again, or reply to the user that the Excel file cannot be generated.");
         var sheetList = sheets;
+        var conversationId = context?.Request?.ConversationId.ToLong() ?? 0;
 
         // 主题解析：显式传参 > 会话卡片风格 > 品牌默认
         var themeKey = OfficeStyleKit.ResolveTheme(theme, context?.Request?.ConversationId);
@@ -44,7 +45,9 @@ public class BuildExcelToolService(ILog log)
         // 品牌化排版：标题带/副标题/KPI/浅品牌表头/汇总行/图表/脚注统一由 OfficeExcelKit 组合
         var xlsxBytes = OfficeExcelKit.Compose(sheetList, title, themeKey);
         var archiveResult = await ArchiveFileAsync(xlsxBytes, title,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "Excel");
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx", "Excel", conversationId);
+        // 生成即入制品库（会话内可编辑副本）；观察者与后续调用记录扫描提供幂等补登记
+        OfficeStyleKit.TryRegisterGeneratedArtifact(conversationId, archiveResult.AttachmentId, log);
 
         log.Info("[BuildExcel] Generated: {0}, {1} bytes, URL: {2}", title, xlsxBytes.Length, archiveResult.Url);
 
@@ -63,12 +66,12 @@ public class BuildExcelToolService(ILog log)
     #region 归档
 
     private static async Task<ArchiveResult> ArchiveFileAsync(Byte[] fileBytes, String title,
-        String contentType, String extension, String kind)
+        String contentType, String extension, String kind, Int64 conversationId)
     {
         var safeTitle = CleanFileName(title);
         var fileName = $"{safeTitle}-{DateTime.Now:yyyyMMddHHmmssfff}{extension}";
         var att = new Attachment { Category = "StarChat", ContentType = contentType, Size = fileBytes.Length, Enable = true, UploadTime = DateTime.Now };
-        try { att["Remark"] = $"AI生成{kind}｜标题:{title}"; } catch { }
+        try { att.Remark = OfficeStyleKit.BuildGeneratedRemark(conversationId, kind, title); } catch { }
         await using var ms = new MemoryStream(fileBytes);
         if (!await att.SaveFile(ms, null, fileName)) throw new InvalidOperationException(Localization.Translate("{0} archiving failed", kind));
         return new ArchiveResult(att.Id, $"/cube/file?id={att.Id}{extension}");
