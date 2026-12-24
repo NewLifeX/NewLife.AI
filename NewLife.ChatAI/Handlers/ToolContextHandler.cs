@@ -70,6 +70,32 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             {
                 if (tool.Function?.Name is { } name) draft.SelectedTools.Add(name);
             }
+
+            // 固定表只承受系统核心和明确绑定的技能工具；按需检索得到的定义由工具循环在下一步追加。
+            // 同一会话中实际调用过的工具继续随历史恢复，避免每轮重新搜索；不按本轮措辞重排。
+            var available = providers
+                .SelectMany(p => p.GetTools(null) ?? [])
+                .Where(t => t.Function?.Name is { } name && !IsHidden(name))
+                .Select(t => t.Function!.Name!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            void AddAvailable(IEnumerable<String> names)
+            {
+                foreach (var raw in names)
+                {
+                    if (raw.IsNullOrWhiteSpace()) continue;
+                    var name = toolRegistry?.ResolveName(raw.Trim()) ?? raw.Trim();
+                    if (available.Contains(name)) draft.SelectedTools.Add(name);
+                }
+            }
+
+            if (context["SkillToolNames"] is IEnumerable<String> boundSkillToolNames)
+                AddAvailable(boundSkillToolNames);
+            AddAvailable(messages
+                .Where(m => m.Role.EqualIgnoreCase("assistant") && m.ToolCalls != null)
+                .SelectMany(m => m.ToolCalls!)
+                .Select(tc => tc.Function?.Name)
+                .OfType<String>());
+
             context["ToolSelectionMode"] = "stable-core";
             return;
         }
