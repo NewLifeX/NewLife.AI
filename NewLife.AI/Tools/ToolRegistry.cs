@@ -320,18 +320,16 @@ public class ToolRegistry : IToolProvider, IToolNameResolver
         record.ClassName = model.ClassName;
         record.MethodName = model.MethodName;
 
-        // 未锁定时才更新描述和参数，保护手工调整的内容
-        if (!record.IsLocked)
-        {
-            record.IsSystem = model.IsSystem;
-            record.Description = model.Description;
-            record.Parameters = model.Parameters;
-            record.Triggers = model.Triggers;
-            record.AssistantTriggers = model.AssistantTriggers;
+        // 模型看到的能力说明、参数和触发词必须与当前可执行代码一致，锁定只保护展示名称等人工配置。
+        // 旧描述若继续声称支持已移除的能力，模型会按过期说明反复调用。
+        record.IsSystem = model.IsSystem;
+        record.Description = model.Description;
+        record.Parameters = model.Parameters;
+        record.Triggers = model.Triggers;
+        record.AssistantTriggers = model.AssistantTriggers;
 
-            // 分类以代码声明为准；未声明时保留后台手工填写的值
-            if (!model.Category.IsNullOrEmpty()) record.Category = model.Category;
-        }
+        // 分类以代码声明为准；未声明时保留后台手工填写的值
+        if (!model.Category.IsNullOrEmpty()) record.Category = model.Category;
 
         save(record);
     }

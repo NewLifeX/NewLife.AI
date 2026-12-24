@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Reflection;
@@ -134,8 +134,8 @@ public class ToolSyncEngineTests
     }
 
     [Fact]
-    [DisplayName("SyncNativeTools 不改动已锁定记录的分类")]
-    public void SyncNativeTools_LockedRecord_KeepsCategory()
+    [DisplayName("SyncNativeTools 锁定记录仍同步代码声明的分类")]
+    public void SyncNativeTools_LockedRecord_UpdatesCategory()
     {
         var registry = new ToolRegistry();
         registry.AddTools<SampleToolService>();
@@ -145,7 +145,31 @@ public class ToolSyncEngineTests
 
         registry.SyncNativeTools<SampleNativeTool>(_ => existing, saved.Add);
 
-        Assert.Equal("手工分类", existing.Category);
+        Assert.Equal("网络", existing.Category);
+        Assert.Single(saved);
+    }
+
+    [Fact]
+    [DisplayName("SyncNativeTools 锁定记录仍同步会决定模型行为的说明和触发词")]
+    public void SyncNativeTools_LockedRecord_UpdatesBehaviorMetadata()
+    {
+        var registry = new ToolRegistry();
+        registry.AddTools<SampleToolService>();
+
+        var existing = new SampleNativeTool
+        {
+            Name = "query_weather",
+            Description = "旧说明声称能搜技能",
+            Triggers = "旧触发词",
+            IsLocked = true,
+        };
+        var saved = new List<SampleNativeTool>();
+
+        registry.SyncNativeTools<SampleNativeTool>(_ => existing, saved.Add);
+
+        Assert.Contains("查询天气", existing.Description);
+        Assert.Contains("查询天气", existing.Triggers);
+        Assert.DoesNotContain("旧说明", existing.Description);
         Assert.Single(saved);
     }
 
