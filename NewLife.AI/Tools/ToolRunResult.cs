@@ -74,6 +74,18 @@ public class ToolRunResult
     /// <summary>本轮执行首次采集时间，与 <see cref="TurnId"/> 配套用于恢复同一轨迹身份</summary>
     public DateTime TurnTime { get; set; }
 
+    /// <summary>本轮思考模式。审批恢复沿用同一轮的生成参数，不在续段退回默认模式</summary>
+    public ThinkingMode? ThinkingMode { get; set; }
+
+    /// <summary>本轮推理强度。审批恢复沿用，仍由当前模型支持列表校验</summary>
+    public String? ReasoningEffort { get; set; }
+
+    /// <summary>本轮显式联网搜索开关。审批恢复沿用，之后仍服从全局三态配置</summary>
+    public Boolean? EnableWebSearch { get; set; }
+
+    /// <summary>本轮请求显式扩展选项的最小快照；审批恢复时回填到流程上下文</summary>
+    public IDictionary<String, Object?>? RequestOptions { get; set; }
+
     /// <summary>出错时的错误摘要</summary>
     public String? Error { get; set; }
 }

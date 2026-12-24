@@ -56,6 +56,15 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     /// <summary>任务级预算账本。由 <see cref="TaskLoop"/> 注入，用于跨外层轮次与审批恢复共享预算基线和重复调用状态</summary>
     internal ToolBudgetLedger? BudgetLedger { get; set; }
 
+    /// <summary>同一逻辑轮次在审批恢复前已消耗的模型调用数；由宿主在恢复时传入，预算、步骤编号与运行结果据此续接</summary>
+    public Int32 PriorModelCalls { get; set; }
+
+    /// <summary>同一逻辑轮次在审批恢复前已消耗的工具调用数；由宿主在恢复时传入</summary>
+    public Int32 PriorToolCalls { get; set; }
+
+    /// <summary>同一逻辑轮次在审批恢复前已消耗的运行时长；由宿主在恢复时传入</summary>
+    public TimeSpan PriorElapsed { get; set; }
+
     /// <summary>步骤预算策略。默认按运行时长、模型调用次数与工具调用总数上限判断</summary>
     public IStepBudgetPolicy BudgetPolicy { get; set; } = new StepBudgetPolicy();
 
@@ -153,7 +162,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         // 兼容属性只保留最后一次快照；并发调用请读取响应上的 ChatResponse.ToolRun
         StopReason = ToolLoopStopReason.Completed;
         var hasPendingApprovals = PendingApprovals.Count > 0;
-        var state = new ToolStepRunState(BudgetLedger);
+        var state = new ToolStepRunState(BudgetLedger, PriorModelCalls, PriorToolCalls, PriorElapsed);
+        request[ChatContextKeys.StepIndex] = hasPendingApprovals && state.PriorModelCalls > 0 ? state.PriorModelCalls - 1 : state.PriorModelCalls;
         var budget = ResolveBudget();
         var resultPipeline = CreateResultPipeline();
         var runGuard = CreateRunGuard();
@@ -167,7 +177,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         definitionRequests?.Update(plan.ProviderToolNames, plan.HiddenToolNames);
         if (plan.MergedTools.Count == 0)
         {
-            request[ChatContextKeys.StepIndex] = 0;
+            request[ChatContextKeys.StepIndex] = hasPendingApprovals && state.PriorModelCalls > 0 ? state.PriorModelCalls - 1 : state.PriorModelCalls;
             return await InnerClient.GetResponseAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
@@ -176,7 +186,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         // 合并工具定义到选项（不修改调用方的原始选项）
         var workOptions = plan.Options;
-        var workMessages = request.Messages.ToList();
+        var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
@@ -289,6 +299,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         IChatResponse response = null!;
         var iterations = 0;
         var executedAnyTool = false;
+        var declaredEmptyToolRound = false;
         UsageDetails? accumulatedUsage = null;
 
         // 请求级跨轮去重集合（局部变量，天然隔离并发请求的共享状态）
@@ -350,7 +361,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     selectedTools.Add(name);
             }
             ApplyToolSetUpdate();
-            workOptions.Items[ChatContextKeys.StepIndex] = state.ModelCalls;
+            workOptions.Items[ChatContextKeys.StepIndex] = state.PriorModelCalls + state.ModelCalls;
             state.ModelCalls++;
             response = await InnerClient.GetResponseAsync(ChatRequest.Create(workMessages, workOptions), cancellationToken).ConfigureAwait(false);
 
@@ -360,7 +371,12 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 从第一个 Choice 中获取工具调用
             var assistantMessage = response.Messages?.FirstOrDefault()?.Message;
             var toolCalls = assistantMessage?.ToolCalls;
-            if (toolCalls == null || toolCalls.Count == 0) break;
+            if (toolCalls == null || toolCalls.Count == 0)
+            {
+                // 某些网关只回 finish_reason=tool_calls 却不给工具调用；没有可执行调用时补一次无工具最终回答。
+                declaredEmptyToolRound = response.Messages?.FirstOrDefault()?.FinishReason == FinishReason.ToolCalls;
+                break;
+            }
             ToolCallIdHelper.Ensure(toolCalls);
 
             var toolNames = String.Join(",", toolCalls.Where(t => t.Function?.Name != null).Select(t => t.Function!.Name));
@@ -482,7 +498,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         // 兜底：执行过工具但最终轮未产出正文（模型只输出思考/工具调用即结束，或轮次达上限），
         // 追加提示并移除工具声明，再做一次 LLM 调用强制产出最终回答（仅一次，防死循环；预算/上下文超限时不追加）
-        if (ShouldForceFinalReply(state.StopReason, executedAnyTool, !response.Text.IsNullOrEmpty())
+        if (ShouldForceFinalReply(state.StopReason, executedAnyTool || declaredEmptyToolRound, !response.Text.IsNullOrEmpty())
             && !cancellationToken.IsCancellationRequested
             // 兜底前再做一次预算守卫：最后一批工具结果追加后可能已逼近预算，追加提示前先折叠/截断；
             // 若仍无法降到预算内则放弃兜底（CheckContextLimit 已置 ContextLimit 终止原因）
@@ -521,7 +537,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         // 兼容属性只保留最后一次快照；并发调用请读取响应上的 ChatResponse.ToolRun
         StopReason = ToolLoopStopReason.Completed;
         var hasPendingApprovals = PendingApprovals.Count > 0;
-        var state = new ToolStepRunState(BudgetLedger);
+        var state = new ToolStepRunState(BudgetLedger, PriorModelCalls, PriorToolCalls, PriorElapsed);
+        request[ChatContextKeys.StepIndex] = hasPendingApprovals && state.PriorModelCalls > 0 ? state.PriorModelCalls - 1 : state.PriorModelCalls;
         var budget = ResolveBudget();
         var resultPipeline = CreateResultPipeline();
         var runGuard = CreateRunGuard();
@@ -535,7 +552,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         definitionRequests?.Update(plan.ProviderToolNames, plan.HiddenToolNames);
         if (plan.MergedTools.Count == 0)
         {
-            request[ChatContextKeys.StepIndex] = 0;
+            request[ChatContextKeys.StepIndex] = hasPendingApprovals && state.PriorModelCalls > 0 ? state.PriorModelCalls - 1 : state.PriorModelCalls;
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(request, cancellationToken).ConfigureAwait(false))
                 yield return chunk;
             yield break;
@@ -546,7 +563,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
         // 合并工具定义到选项（不修改调用方的原始选项）
         var workOptions = plan.Options;
-        var workMessages = request.Messages.ToList();
+        var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
 
         var maxIterations = ToolSetting?.ToolMaxIterations ?? 10;
@@ -686,7 +703,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     PrepareForcedFinalRequest(workMessages);
                     if (span != null) DefaultSpan.Current = span;
                     RepairWorkMessages(workMessages);
-                    var finalOptions = CreateForcedFinalOptions(requestComposer, request, state, iteration);
+                    var finalOptions = CreateForcedFinalOptions(requestComposer, request, state, state.PriorModelCalls + iteration);
                     await foreach (var chunk in InnerClient.GetStreamingResponseAsync(
                         ChatRequest.Create(workMessages, finalOptions, stream: true), cancellationToken).ConfigureAwait(false))
                     {
@@ -734,7 +751,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                     selectedTools.Add(name);
             }
             ApplyToolSetUpdate();
-            workOptions.Items[ChatContextKeys.StepIndex] = iteration;
+            workOptions.Items[ChatContextKeys.StepIndex] = state.PriorModelCalls + iteration;
             state.ModelCalls++;
             await foreach (var chunk in InnerClient.GetStreamingResponseAsync(ChatRequest.Create(workMessages, workOptions, stream: true), cancellationToken).ConfigureAwait(false))
             {
@@ -768,6 +785,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 若再按 finish_reason 判定，会把该轮的中间叙述误当最终答案提前收尾，工具也不会执行。
             // 与非流式路径一致：只看是否收到工具调用
             var isToolRound = toolCalls.Count > 0 || round.FinishReason.EqualIgnoreCase("tool_calls");
+            var declaredEmptyToolRound = toolCalls.Count == 0 && round.FinishReason.EqualIgnoreCase("tool_calls");
 
             if (!isToolRound || toolCalls.Count == 0)
             {
@@ -775,7 +793,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 round.ReleaseBuffers();
 
                 // 与非流式对齐：执行过工具但最终正文为空时，在预算/上下文/取消守卫允许下做一次无工具最终回答
-                if (ShouldForceFinalReply(state.StopReason, executedAnyTool, !roundText.IsNullOrEmpty())
+                if (ShouldForceFinalReply(state.StopReason, executedAnyTool || declaredEmptyToolRound, !roundText.IsNullOrEmpty())
                     && !cancellationToken.IsCancellationRequested
                     && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state)
                     && !runGuard.IsModelBudgetExhausted(budget, state))
@@ -966,6 +984,37 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             // 若本轮所有工具结果均无 LLM 受众内容，继续循环无意义，直接退出
             if (toolCalls.All(call => call.Function?.Name is not null && !ToolResultPipeline.HasLlmAudience(toolResults, call.Function.Name)))
             {
+                var audienceRoundText = round.TakeContent();
+                round.ReleaseBuffers();
+                // 与非流式一致：执行过工具但最后没有可交模型的正文时，补一次无工具最终回答。
+                if (ShouldForceFinalReply(state.StopReason, executedAnyTool, !audienceRoundText.IsNullOrEmpty())
+                    && !cancellationToken.IsCancellationRequested
+                    && !runGuard.CheckContextLimit(workMessages, toolsTokens, request, state)
+                    && !runGuard.IsModelBudgetExhausted(budget, state))
+                {
+                    WriteLog("All tool results are user-only; forcing a final answer without tools");
+                    PrepareForcedFinalRequest(workMessages);
+                    if (span != null) DefaultSpan.Current = span;
+                    RepairWorkMessages(workMessages);
+
+                    var finalOptions = CreateForcedFinalOptions(requestComposer, request, state);
+                    var finalRound = new ToolStreamRoundAccumulator(MergeChunkUsage);
+                    await foreach (var chunk in InnerClient.GetStreamingResponseAsync(
+                        ChatRequest.Create(workMessages, finalOptions, stream: true), cancellationToken).ConfigureAwait(false))
+                    {
+                        emittedAnyChunk = true;
+                        finalRound.Observe(chunk);
+                        yield return chunk;
+                    }
+
+                    finalRound.TryEstimateUsage(workMessages, 0);
+                    accumulatedUsage = ToolUsageAccumulator.AccumulateUsage(accumulatedUsage, finalRound.Usage, workMessages, state);
+                    finalRound.ReleaseBuffers();
+                    if (accumulatedUsage != null)
+                        yield return new ChatResponse { Usage = accumulatedUsage };
+                    yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
+                    yield break;
+                }
                 yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
                 yield break;
             }
@@ -1027,7 +1076,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     private static ChatOptions CreateForcedFinalOptions(ToolRequestComposer requestComposer, IChatRequest request, ToolStepRunState state, Int32? stepIndex = null)
     {
         var finalOptions = requestComposer.CreateOptionsWithoutTools(request);
-        finalOptions.Items[ChatContextKeys.StepIndex] = stepIndex ?? state.ModelCalls;
+        finalOptions.Items[ChatContextKeys.StepIndex] = stepIndex ?? state.PriorModelCalls + state.ModelCalls;
         state.ModelCalls++;
         return finalOptions;
     }
@@ -1049,8 +1098,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var result = new ToolRunResult
         {
             StopReason = state.StopReason,
-            ModelCalls = state.ModelCalls,
-            ToolCalls = state.ToolCalls,
+            ModelCalls = state.PriorModelCalls + state.ModelCalls,
+            ToolCalls = state.PriorToolCalls + state.ToolCalls,
             RejectedCalls = state.RejectedCalls,
             Usage = usage,
             Elapsed = state.Watch.Elapsed,
@@ -1101,7 +1150,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         // 同一轮里任一待审批调用尚未收到响应时整轮继续等待，避免先执行一部分造成工具结果顺序错乱
         foreach (var pending in state.PendingApprovals)
         {
-            var approval = ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
+            var approval = FindApprovalResponse(ApprovalResponses, pending);
             if (approval == null)
             {
                 state.StopReason = ToolLoopStopReason.WaitingForApproval;
@@ -1140,7 +1189,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 }
             }
 
-            var approval = pending == null ? null : ApprovalResponses.FirstOrDefault(r => r.RequestId == pending.Id || r.RequestId == pending.ToolCallId);
+            var approval = pending == null ? null : FindApprovalResponse(ApprovalResponses, pending);
             if (pending != null && approval == null)
             {
                 state.PendingApprovals.Clear();
@@ -1212,6 +1261,56 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
     /// <summary>读取当前审批档位；未配置审批策略/提供者时按 Ask 处理</summary>
     private ToolApprovalTier GetCurrentTier(String toolName)
         => ApprovalPolicy?.GetToolTier(toolName) ?? ApprovalProvider?.GetToolTier(toolName) ?? ToolApprovalTier.Ask;
+
+    /// <summary>按审批请求编号精确匹配审批结果。禁止用模型可控的 ToolCallId 代替请求编号，避免跨审批单误配。</summary>
+    private static ToolApprovalResponse? FindApprovalResponse(IList<ToolApprovalResponse>? responses, ToolApprovalRequest pending)
+    {
+        if (responses == null || pending == null || pending.Id.IsNullOrEmpty()) return null;
+
+        ToolApprovalResponse? found = null;
+        foreach (var response in responses)
+        {
+            if (response == null || !String.Equals(response.RequestId, pending.Id, StringComparison.Ordinal)) continue;
+            if (found != null) return null;
+            found = response;
+        }
+        return found;
+    }
+
+    /// <summary>克隆工作消息，避免工具循环内的硬截断或配对修复改写调用方原始消息对象。</summary>
+    private static List<ChatMessage> CloneWorkMessages(IList<ChatMessage>? messages)
+    {
+        var list = new List<ChatMessage>(messages?.Count ?? 0);
+        if (messages == null) return list;
+
+        foreach (var message in messages)
+        {
+            if (message == null) continue;
+            list.Add(new ChatMessage
+            {
+                Role = message.Role,
+                Content = message.Content,
+                Name = message.Name,
+                ToolCalls = message.ToolCalls?.Select(tc => new ToolCall
+                {
+                    Index = tc.Index,
+                    Id = tc.Id,
+                    Type = tc.Type,
+                    Function = tc.Function == null ? null : new FunctionCall { Name = tc.Function.Name, Arguments = tc.Function.Arguments },
+                }).ToList(),
+                ToolCallId = message.ToolCallId,
+                ReasoningContent = message.ReasoningContent,
+                Refusal = message.Refusal,
+                Title = message.Title,
+                Annotations = message.Annotations?.ToList(),
+                ServerToolCalls = message.ServerToolCalls,
+                Items = message.Items == null ? new Dictionary<String, Object?>() : new Dictionary<String, Object?>(message.Items),
+                ToolAdditions = message.ToolAdditions?.ToList(),
+                Contents = message.Contents?.ToList(),
+            });
+        }
+        return list;
+    }
 
     /// <summary>创建延迟审批单。任一本轮调用需要审批时返回 true，本轮不执行任何工具，等待审批后恢复</summary>
     private async Task<Boolean> CreateDeferredApprovalsAsync(IList<ToolCall> toolCalls, ToolStepRunState state, IChatRequest request, CancellationToken cancellationToken)

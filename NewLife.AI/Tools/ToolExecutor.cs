@@ -101,6 +101,14 @@ public sealed class ToolExecutor : IToolExecutor
                         await FireCallbackAsync(result).ConfigureAwait(false);
                         return Tag(result);
                     }
+                    // 等待人工审批期间管理员可能把档位收紧为 Deny；批准只覆盖 Ask，不能越过当前硬阻断。
+                    var currentTier = approvalPolicy?.GetToolTier(approvalName) ?? approvalProvider?.GetToolTier(approvalName) ?? ToolApprovalTier.Ask;
+                    if (currentTier == ToolApprovalTier.Deny)
+                    {
+                        var result = ToolResultHelper.Error("PERMISSION_DENIED", L.T("Tool {0} is blocked by the code layer (high-risk operation)", approvalName));
+                        await FireCallbackAsync(result).ConfigureAwait(false);
+                        return Tag(result);
+                    }
                 }
             }
             // tier == Allow 或已带审批通过：直接放行

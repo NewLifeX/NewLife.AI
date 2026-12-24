@@ -132,6 +132,18 @@ public class TokenEstimatorTests
     }
 
     [Fact]
+    [DisplayName("英文/ASCII 超预算消息计入截断提示后仍能满足预算")]
+    public void Truncate_AsciiOverBudget_AccountsForMarker()
+    {
+        var msgs = new List<ChatMessage> { new() { Role = "user", Content = new String('x', 4000) } };
+
+        Assert.True(TokenEstimator.TryTruncateToBudget(msgs, 500));
+        Assert.True(TokenEstimator.EstimateTokens(msgs) <= 500);
+        Assert.Contains("内容已因上下文窗口限制而截断", (String)msgs[0].Content!);
+        Assert.True(((String)msgs[0].Content!).Length < 4000);
+    }
+
+    [Fact]
     [DisplayName("极短消息无法截断至预算时返回 false")]
     public void Truncate_TooShort_ReturnsFalse()
     {

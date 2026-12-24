@@ -69,6 +69,20 @@ public class ToolStreamingFinalReplyTests
         }
     }
 
+    private sealed class UserOnlyToolProvider : IToolProvider
+    {
+        public Int32 Calls { get; private set; }
+
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => new ToolProvider().GetTools(filterNames);
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult<IToolResult>(new ToolResult(ToolContent.ForUser("仅界面卡片")));
+        }
+    }
+
     private static ChatResponse ToolChunk(UsageDetails? usage = null)
     {
         var response = new ChatResponse { Object = "chat.completion.chunk", Usage = usage };
@@ -87,6 +101,13 @@ public class ToolStreamingFinalReplyTests
     {
         var response = new ChatResponse { Object = "chat.completion.chunk", Usage = usage };
         response.AddDelta(text, null, FinishReason.Stop);
+        return response;
+    }
+
+    private static ChatResponse EmptyToolCallsChunk()
+    {
+        var response = new ChatResponse { Object = "chat.completion.chunk" };
+        response.AddDelta(null, null, FinishReason.ToolCalls);
         return response;
     }
 
@@ -142,6 +163,44 @@ public class ToolStreamingFinalReplyTests
         Assert.Equal(60, run.Usage!.InputTokens);
         Assert.Equal(9, run.Usage.OutputTokens);
         Assert.Equal(69, run.Usage.TotalTokens);
+    }
+
+    [Fact]
+    [DisplayName("流式：工具仅返回用户受众结果时仍补发无工具最终回答")]
+    public async Task UserOnlyToolResult_ForcesToolFreeFinalAnswer()
+    {
+        var inner = new ScriptedStreamClient();
+        inner.EnqueueStream(ToolChunk(new UsageDetails { InputTokens = 10, OutputTokens = 2, TotalTokens = 12 }));
+        inner.EnqueueStream(TextChunk("最终回答", new UsageDetails { InputTokens = 20, OutputTokens = 3, TotalTokens = 23 }));
+        var provider = new UserOnlyToolProvider();
+        using var client = new ToolChatClient(inner, provider);
+
+        var chunks = await DrainAsync(client, NewRequest());
+
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal(2, inner.Requests.Count);
+        Assert.True(inner.Requests[1].Tools == null || inner.Requests[1].Tools!.Count == 0);
+        Assert.Contains(chunks, c => c.Text == "最终回答");
+        var terminal = Assert.Single(chunks.OfType<ChatResponse>().Where(c => c.ToolRun != null));
+        Assert.Equal(ToolLoopStopReason.Completed, terminal.ToolRun!.StopReason);
+    }
+
+    [Fact]
+    [DisplayName("流式：模型只声明 tool_calls 结束却未给任何工具调用时，补一次无工具最终回答")]
+    public async Task EmptyDeclaredToolRound_ForcesToolFreeFinalAnswer()
+    {
+        var inner = new ScriptedStreamClient();
+        inner.EnqueueStream(EmptyToolCallsChunk());
+        inner.EnqueueStream(TextChunk("最终回答"));
+        var provider = new ToolProvider();
+        using var client = new ToolChatClient(inner, provider);
+
+        var chunks = await DrainAsync(client, NewRequest());
+
+        Assert.Equal(0, provider.Calls);
+        Assert.Equal(2, inner.Requests.Count);
+        Assert.True(inner.Requests[1].Tools == null || inner.Requests[1].Tools!.Count == 0);
+        Assert.Contains(chunks, c => c.Text == "最终回答");
     }
 
     [Fact]

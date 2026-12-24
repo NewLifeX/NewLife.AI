@@ -139,6 +139,7 @@ public class ChatFlowCore(
             context.CancelMessage ??= "请求已取消";
             // 先按调用方取消通知完成处理器，再对调用方返回错误结果；否则非流式占位永远不会落终态。
             await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+            // 状态判定必须先看到取消令牌与干净的 HasError，通知完成后再标记错误供调用方判断。
             context.HasError = true;
         }
         catch (Exception ex)
@@ -198,6 +199,49 @@ public class ChatFlowCore(
         var model = request.Model?.Code ?? "";
         yield return ChatStreamEvent.MessageStart(request.AssistantMessageId, model, request.UserMessageId);
 
+        var enumerator = StreamInvocationAsync(context, request, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        try
+        {
+            while (true)
+            {
+                Boolean moved;
+                try
+                {
+                    moved = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    context.CancelCode ??= "CANCELED";
+                    context.CancelMessage ??= "请求已取消";
+                    // 门禁、贡献者、校验器等任意等待点取消都可能从这里退出；先收口终态再向上传播取消。
+                    await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    context.HasError = true;
+                    var upstreamCode = context.Source.HasFlag(ChatFlowSource.Gateway) ? GatewayFlowException.TryMapUpstreamException(ex) : null;
+                    context.CancelCode ??= upstreamCode ?? "STREAM_ERROR";
+                    context.CancelMessage ??= ex.Message;
+                    Log.Error("Stream generation failed: {0}", ex.Message);
+                    // 核心外的意外异常同样需要保存失败状态、释放 Goal 与写入事件，不能把助手行留在进行中。
+                    await NotifyTurnCompletedAsync(context, cancellationToken).ConfigureAwait(false);
+                    throw;
+                }
+
+                if (!moved) break;
+                yield return enumerator.Current;
+            }
+        }
+        finally
+        {
+            await enumerator.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>流式核心的事件生产体；终态异常由外层 <see cref="StreamAsync"/> 统一通知完成处理器。</summary>
+    private async IAsyncEnumerable<ChatStreamEvent> StreamInvocationAsync(MessageFlowContext context, ChatFlowRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         var hasDone = false;
         await foreach (var ev in InvokeChainAsync(context, request, cancellationToken).ConfigureAwait(false))
         {
@@ -213,8 +257,35 @@ public class ChatFlowCore(
         {
             foreach (var observer in StreamObservers)
             {
-                await foreach (var ev in observer.AfterStreamAsync(context, cancellationToken).ConfigureAwait(false))
-                    yield return ev;
+                IAsyncEnumerator<ChatStreamEvent>? observerEvents = null;
+                try
+                {
+                    observerEvents = observer.AfterStreamAsync(context, cancellationToken).GetAsyncEnumerator(cancellationToken);
+                    while (true)
+                    {
+                        Boolean moved;
+                        try
+                        {
+                            moved = await observerEvents.MoveNextAsync().ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            // 成功终态已通知并落库；补发观察者事件失败只能记录，不能把已完成轮次翻成失败。
+                            Log.Error("Stream observer [{0}] failed after completion: {1}", observer.GetType().Name, ex.Message);
+                            break;
+                        }
+                        if (!moved) break;
+                        yield return observerEvents.Current;
+                    }
+                }
+                finally
+                {
+                    if (observerEvents != null) await observerEvents.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
     }
@@ -578,6 +649,9 @@ public class ChatFlowCore(
         var status = context.HasError ? TurnStatus.Failed
             : cancellationToken.IsCancellationRequested ? TurnStatus.Cancelled
             : TurnStatus.Completed;
+        var errorCode = context.CancelCode;
+        if (status == TurnStatus.Cancelled && (errorCode.IsNullOrEmpty() || String.Equals(errorCode, "CANCELED", StringComparison.OrdinalIgnoreCase)))
+            errorCode = "CANCELLED";
         var completed = new TurnCompleted
         {
             MessageId = context.AssistantMessage?.Id ?? 0,
@@ -596,7 +670,7 @@ public class ChatFlowCore(
             FinishReason = context.FinishReason,
             Content = context.ContentBuilder.ToString(),
             Usage = context.Usage,
-            ErrorCode = context.CancelCode ?? (status == TurnStatus.Cancelled ? "CANCELLED" : null),
+            ErrorCode = errorCode ?? (status == TurnStatus.Cancelled ? "CANCELLED" : null),
             Outcome = context[TurnOutcome.ContextKey] as TurnOutcome,
         };
 
@@ -927,6 +1001,8 @@ public class ChatFlowCore(
                         break;
                     case "error":
                         context.HasError = true;
+                        context.FinishReason = "error";
+                        context.CancelCode ??= ev.Code ?? "STREAM_ERROR";
                         yield return ev;
                         break;
                     // 工具调用按编号归并：start 与 done 是同一个调用的两个阶段，各记一行会产生
@@ -1452,6 +1528,9 @@ public class ChatFlowCore(
                 }
                 if (request.ApprovalResponses is { Count: > 0 } responses)
                     client.ApprovalResponses = [.. responses];
+                client.PriorModelCalls = request.ToolResumeModelCalls;
+                client.PriorToolCalls = request.ToolResumeToolCalls;
+                client.PriorElapsed = request.ToolResumeElapsed;
             };
         }
         options.StepLoopFactory = StepLoopFactory;

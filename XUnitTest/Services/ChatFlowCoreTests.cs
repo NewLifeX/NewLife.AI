@@ -892,7 +892,7 @@ public class ChatFlowCoreTests
         Assert.Equal("CANCELED", result.ErrorCode);
         Assert.Equal(1, completed.Calls);
         Assert.Equal(TurnStatus.Cancelled, completed.Last!.Status);
-        Assert.Equal("CANCELED", completed.Last.ErrorCode);
+        Assert.Equal("CANCELLED", completed.Last.ErrorCode);
     }
 
     [Fact]

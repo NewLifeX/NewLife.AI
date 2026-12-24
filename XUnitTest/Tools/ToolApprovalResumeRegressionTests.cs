@@ -37,6 +37,7 @@ public class ToolApprovalResumeRegressionTests
     {
         public Int32 ReadCalls;
         public Int32 WriteCalls;
+        public List<String?> WriteArguments { get; } = [];
 
         public ToolRegistry CreateRegistry()
         {
@@ -46,9 +47,10 @@ public class ToolApprovalResumeRegressionTests
                 ReadCalls++;
                 return Task.FromResult("read ok");
             }, "读取文件");
-            registry.AddTool("write_file", (_, _, _) =>
+            registry.AddTool("write_file", (arguments, _, _) =>
             {
                 WriteCalls++;
+                WriteArguments.Add(arguments);
                 return Task.FromResult("write ok");
             }, "写入文件");
             return registry;
@@ -75,6 +77,20 @@ public class ToolApprovalResumeRegressionTests
                 ToolName = toolName,
                 Arguments = argumentsJson,
             });
+        }
+    }
+
+    private sealed class TighteningApprovalProvider : IToolApprovalProvider, IToolTierProvider
+    {
+        public Func<String, ToolApprovalTier> Tier { get; set; } = _ => ToolApprovalTier.Ask;
+
+        public ToolApprovalTier GetToolTier(String toolName) => Tier(toolName);
+
+        public Task<ToolApprovalResult> RequestApprovalAsync(String toolName, String? argumentsJson, CancellationToken cancellationToken = default)
+        {
+            // 用户在等待期间批准，但管理员已把该工具收紧为 Deny；批准不能越过当前硬阻断。
+            Tier = _ => ToolApprovalTier.Deny;
+            return Task.FromResult(ToolApprovalResult.Allow);
         }
     }
 
@@ -262,5 +278,77 @@ public class ToolApprovalResumeRegressionTests
         Assert.Equal("done", response.Text);
         Assert.Equal(1, tools.WriteCalls);
         Assert.Empty(secondRun.PendingApprovals);
+    }
+
+    [Fact]
+    [DisplayName("审批响应只按审批单编号匹配：工具调用编号碰撞另一审批单 Id 时不能借用其批准")]
+    public async Task Resume_ResponseIdCollidingWithOtherToolCallId_UsesOwnResponse()
+    {
+        var inner = new ScriptedClient();
+        // 第二个工具调用编号恰为第一个审批请求的编号 approval-1；两者本身不重复。
+        inner.Enqueue(ToolRound(
+            ("w1", "write_file", "{\"path\":\"a.txt\"}"),
+            ("approval-1", "write_file", "{\"path\":\"b.txt\"}")));
+        inner.Enqueue(Final("done"));
+        var tools = new CountingTools();
+        var registry = tools.CreateRegistry();
+        var approval = new ToggleDeferredApprovalProvider
+        {
+            Tier = name => name == "write_file" ? ToolApprovalTier.Ask : ToolApprovalTier.Allow,
+        };
+
+        using var first = new ToolChatClient(inner, registry) { ApprovalProvider = approval, DeferApprovals = true };
+        var firstRun = Assert.IsType<ChatResponse>(await first.GetResponseAsync(NewRequest())).ToolRun!;
+        Assert.Equal(2, firstRun.PendingApprovals.Count);
+        var firstApproval = firstRun.PendingApprovals.Single(p => p.ToolCallId == "w1");
+        var secondApproval = firstRun.PendingApprovals.Single(p => p.ToolCallId == "approval-1");
+        Assert.Equal("approval-1", firstApproval.Id);
+        Assert.Equal("approval-2", secondApproval.Id);
+
+        using var second = new ToolChatClient(inner, registry)
+        {
+            ApprovalProvider = approval,
+            DeferApprovals = true,
+            PendingApprovals = firstRun.PendingApprovals,
+            ApprovalResponses =
+            [
+                new ToolApprovalResponse { RequestId = firstApproval.Id, Approved = true },
+                new ToolApprovalResponse { RequestId = secondApproval.Id, Approved = false, Reason = "reject b" },
+            ],
+        };
+        var response = await second.GetResponseAsync(new ChatRequest { Model = "test", Messages = firstRun.Messages });
+
+        Assert.Equal("done", response.Text);
+        Assert.Equal(1, tools.WriteCalls);
+        var executedArgs = Assert.Single(tools.WriteArguments);
+        Assert.Contains("a.txt", executedArgs);
+        var run = Assert.IsType<ChatResponse>(response).ToolRun!;
+        Assert.Contains(run.Messages, m => m.Role == "tool" && (m.Content as String)?.Contains("USER_DENIED") == true);
+    }
+
+    [Fact]
+    [DisplayName("当场审批等待期间策略收紧为 Deny：批准后也不执行写工具")]
+    public async Task ImmediateApproval_TightenedToDeny_DoesNotExecuteTool()
+    {
+        var inner = new ScriptedClient();
+        inner.Enqueue(ToolRound(("w1", "write_file", "{\"path\":\"a.txt\"}")));
+        inner.Enqueue(Final("done"));
+        var tools = new CountingTools();
+        var registry = tools.CreateRegistry();
+        var approval = new TighteningApprovalProvider
+        {
+            Tier = name => name == "write_file" ? ToolApprovalTier.Ask : ToolApprovalTier.Allow,
+        };
+        using var client = new ToolChatClient(inner, registry)
+        {
+            ApprovalProvider = approval,
+            DeferApprovals = false,
+        };
+
+        var response = await client.GetResponseAsync(NewRequest());
+        var run = Assert.IsType<ChatResponse>(response).ToolRun!;
+
+        Assert.Equal(0, tools.WriteCalls);
+        Assert.Contains(run.Messages, m => m.Role == "tool" && (m.Content as String)?.Contains("PERMISSION_DENIED") == true);
     }
 }

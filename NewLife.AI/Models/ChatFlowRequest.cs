@@ -79,4 +79,13 @@ public class ChatFlowRequest
 
     /// <summary>延迟审批恢复时的审批结果。批准与拒绝都交还工具循环，拒绝作为 USER_DENIED 工具结果继续</summary>
     public IList<ToolApprovalResponse>? ApprovalResponses { get; set; }
+
+    /// <summary>审批恢复前同一逻辑轮次已消耗的模型调用数；用于继续步骤编号与运行预算</summary>
+    public Int32 ToolResumeModelCalls { get; set; }
+
+    /// <summary>审批恢复前同一逻辑轮次已消耗的工具调用数；用于继续运行预算</summary>
+    public Int32 ToolResumeToolCalls { get; set; }
+
+    /// <summary>审批恢复前同一逻辑轮次已消耗的运行时长；用于继续运行预算</summary>
+    public TimeSpan ToolResumeElapsed { get; set; }
 }

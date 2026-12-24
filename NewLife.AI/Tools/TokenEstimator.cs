@@ -14,6 +14,7 @@ public static class TokenEstimator
 {
     /// <summary>内容截断时保留的最少字符数。低于此长度不再截断</summary>
     const Int32 MinContentChars = 200;
+    const String TruncationMarker = "\n...(内容已因上下文窗口限制而截断)";
 
     /// <summary>估算单条消息的 Token 数。含 Content/推理/工具调用/名称、历史内工具声明与多模态二进制内容</summary>
     /// <param name="message">对话消息</param>
@@ -142,7 +143,8 @@ public static class TokenEstimator
         if (messages == null || messages.Count == 0) return true;
         if (EstimateTokens(messages) <= maxTokens) return true;
 
-        // 从最早的消息开始，将超长 Content 按超额比例截短
+        // 从最早的消息开始，按真实估算值二分查找可保留的最长前缀。
+        // 必须把截断提示自身的 Token 也算入预算，否则英文/ASCII 内容会因提示后缀而刚好超限，导致硬截断永远返回失败。
         for (var i = 0; i < messages.Count; i++)
         {
             var msg = messages[i];
@@ -151,10 +153,25 @@ public static class TokenEstimator
             var total = EstimateTokens(messages);
             if (total <= maxTokens) return true;
 
-            // 按超额 Token 估算需截掉的字符数（每 token ≈ 4 字符，保守），保留至少 MinContentChars
-            var excessChars = (total - maxTokens) * 4;
-            var keepChars = Math.Max(MinContentChars, text.Length - excessChars);
-            msg.Content = text[..keepChars] + "\n...(内容已因上下文窗口限制而截断)";
+            var contentTokens = EstimateTokens(text);
+            var allowedContent = maxTokens - (total - EstimateTokens(msg)) - (EstimateTokens(msg) - contentTokens);
+            var low = MinContentChars;
+            var high = text.Length - 1;
+            var best = MinContentChars;
+            while (low <= high)
+            {
+                var mid = low + ((high - low) >> 1);
+                if (EstimateTokens(text[..mid] + TruncationMarker) <= allowedContent)
+                {
+                    best = mid;
+                    low = mid + 1;
+                }
+                else
+                {
+                    high = mid - 1;
+                }
+            }
+            msg.Content = text[..best] + TruncationMarker;
         }
         return EstimateTokens(messages) <= maxTokens;
     }
