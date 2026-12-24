@@ -367,12 +367,14 @@ public class McpClientService(ILog log, IHttpClientFactory httpClientFactory, IC
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
 
-        if (!config.AuthToken.IsNullOrEmpty())
+        // 管理端保存时可能已加密，出站前必须解密后再写入认证头
+        var authToken = SecretProtector.Unprotect(config.AuthToken);
+        if (!authToken.IsNullOrEmpty())
         {
             if (config.AuthType.EqualIgnoreCase("Bearer"))
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", config.AuthToken);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
             else if (config.AuthType.EqualIgnoreCase("ApiKey"))
-                request.Headers.TryAddWithoutValidation("X-Api-Key", config.AuthToken);
+                request.Headers.TryAddWithoutValidation("X-Api-Key", authToken);
         }
         if (!sessionId.IsNullOrEmpty()) request.Headers.TryAddWithoutValidation("Mcp-Session-Id", sessionId);
         if (!protocolVersion.IsNullOrEmpty()) request.Headers.TryAddWithoutValidation("MCP-Protocol-Version", protocolVersion);
