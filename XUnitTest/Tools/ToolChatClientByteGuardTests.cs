@@ -44,7 +44,19 @@ public class ToolChatClientByteGuardTests
 
         /// <inheritdoc/>
         public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
-            => Task.FromResult<IToolResult>(new ToolResult("HEAD_" + new String('中', 300) + "_TAIL"));
+            => Task.FromResult<IToolResult>(new ToolResult("HEAD_" + new String('中', 10000) + "_TAIL"));
+    }
+
+    /// <summary>返回代理对字符（emoji）大文本的工具提供者，用于验证按 Unicode 代码点裁剪</summary>
+    private sealed class SurrogateToolProvider : IToolProvider
+    {
+        /// <inheritdoc/>
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => [new ChatTool { Function = new FunctionDefinition { Name = "big_result", Description = "返回大结果" } }];
+
+        /// <inheritdoc/>
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+            => Task.FromResult<IToolResult>(new ToolResult(String.Concat(Enumerable.Repeat("😀", 9000))));
     }
 
     /// <summary>恒返回失败结果的工具提供者，并统计真实执行次数（验证同参失败跨轮去重）</summary>
@@ -144,9 +156,9 @@ public class ToolChatClientByteGuardTests
         return request;
     }
 
-    /// <summary>构造启用折叠的默认工具配置（结果不限长由守卫接管）</summary>
+    /// <summary>构造启用折叠的默认工具配置（结果使用固定裁剪策略）</summary>
     private static ToolSetting CreateFoldToolSetting()
-        => new() { ToolMaxIterations = 10, ToolResultMaxChars = 0 };
+        => new();
 
     [Fact]
     [DisplayName("多轮工具累积时折叠早期工具步，Token 受控且正常完成")]
@@ -198,10 +210,10 @@ public class ToolChatClientByteGuardTests
         var innerClient = new RecordingClient(1);
         var client = new ToolChatClient(innerClient, new HeadTailToolProvider())
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 10, ToolResultMaxChars = 40 },
+            ToolSetting = new ToolSetting(),
         };
 
-        // 结果 "HEAD_ + 300 中文字 + _TAIL" 远超 40 字符上限 → 应保留头部与尾部各半
+        // 结果超过固定 8192 代码点阈值 → 保留头部 4096 与尾部 1024，中间加省略标记
         var request = CreateRequest();
 
         var response = await client.GetResponseAsync(request, default);
@@ -211,45 +223,27 @@ public class ToolChatClientByteGuardTests
         var toolContent = innerClient.ToolMsgContents.LastOrDefault();
         Assert.NotNull(toolContent);
         Assert.Contains("HEAD_", toolContent);
+        Assert.Contains("...", toolContent);
         Assert.Contains("_TAIL", toolContent);
+        Assert.True(toolContent!.Length < 10008, $"裁剪后应短于原文，实际 {toolContent.Length} 字符");
     }
 
     [Fact]
-    [DisplayName("达到工具轮次上限时终止原因为MaxIterations")]
-    public async Task ToolChatClient_MaxIterations_StopReason()
+    [DisplayName("固定裁剪按 Unicode 代码点切分，不拆开代理对")]
+    public async Task ToolChatClient_TruncateResult_PreservesSurrogatePairs()
     {
-        var innerClient = new RecordingClient(20); // 一直返回工具调用
-        var client = new ToolChatClient(innerClient, new BigResultToolProvider(100))
+        var innerClient = new RecordingClient(1);
+        var client = new ToolChatClient(innerClient, new SurrogateToolProvider())
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 0 },
+            ToolSetting = new ToolSetting(),
         };
 
-        var request = CreateRequest();
+        await client.GetResponseAsync(CreateRequest(), default);
 
-        await client.GetResponseAsync(request, default);
-
-        Assert.Equal(ToolLoopStopReason.MaxIterations, client.StopReason);
-    }
-
-    [Fact]
-    [DisplayName("同步达到轮次上限前执行满全部工具轮次而非提前丢弃")]
-    public async Task ToolChatClient_MaxIterations_ExecutesAllRounds()
-    {
-        var provider = new BigResultToolProvider(100);
-        var innerClient = new RecordingClient(20); // 一直返回工具调用
-        var client = new ToolChatClient(innerClient, provider)
-        {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 0 },
-        };
-
-        var request = CreateRequest();
-
-        await client.GetResponseAsync(request, default);
-
-        Assert.Equal(ToolLoopStopReason.MaxIterations, client.StopReason);
-        // 模型第 3 次请求的工具调用也被真正执行并回传结果（原实现第 maxIterations 轮被提前丢弃），
-        // 与流式 GetStreamingResponseAsync 的执行轮数保持一致
-        Assert.Equal(3, provider.CallCount);
+        var toolContent = innerClient.ToolMsgContents.LastOrDefault();
+        Assert.NotNull(toolContent);
+        Assert.StartsWith(String.Concat(Enumerable.Repeat("😀", 4096)), toolContent);
+        Assert.EndsWith(String.Concat(Enumerable.Repeat("😀", 1024)), toolContent);
     }
 
     [Fact]
@@ -260,7 +254,7 @@ public class ToolChatClientByteGuardTests
         var innerClient = new RecordingClient(5, sameArgs: true); // 模型每轮都请求同一工具+参数
         var client = new ToolChatClient(innerClient, provider)
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 10, ToolResultMaxChars = 0 },
+            ToolSetting = new ToolSetting(),
         };
 
         var request = CreateRequest();
@@ -269,7 +263,7 @@ public class ToolChatClientByteGuardTests
 
         // 仅首次真实执行，后续 4 轮相同调用被失败去重拦截（回传失败原因引导模型改换思路）
         Assert.Equal(1, provider.CallCount);
-        Assert.NotEqual(ToolLoopStopReason.MaxIterations, client.StopReason);
+        Assert.Equal(ToolLoopStopReason.Completed, client.StopReason);
     }
 
     [Fact]
@@ -280,7 +274,7 @@ public class ToolChatClientByteGuardTests
         var innerClient = new RecordingClient(3, sameArgs: false); // 每轮参数不同
         var client = new ToolChatClient(innerClient, provider)
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 10, ToolResultMaxChars = 0 },
+            ToolSetting = new ToolSetting(),
         };
 
         var request = CreateRequest();

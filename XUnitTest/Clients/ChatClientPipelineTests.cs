@@ -271,8 +271,6 @@ public class ChatClientPipelineTests
 
     private sealed class StubToolSetting : IToolSetting
     {
-        public Int32 ToolMaxIterations => 10;
-        public Int32 ToolResultMaxChars => 0;
     }
 
     private sealed class RecordingPolicy(String name, IList<String> order, Action<StepRequestContext> apply) : IStepRequestPolicy

@@ -397,31 +397,6 @@ public class ToolChatClientBudgetTests
     }
 
     [Fact]
-    [DisplayName("轮次上限：最后一轮移除工具声明，强制模型用文字回答")]
-    public async Task MaxIterations_RemovesToolsInFinalCall()
-    {
-        var inner = new FakeInnerClient();
-        var provider = new FakeToolProvider();
-        inner.Enqueue(ToolRound(null, ("c1", "test_tool", "{\"i\":1}")));
-        inner.Enqueue(Final("final"));
-
-        using var client = new ToolChatClient(inner, provider)
-        {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 1 },
-        };
-
-        var response = await client.GetResponseAsync(NewRequest());
-        var run = Assert.IsType<ChatResponse>(response).ToolRun;
-
-        Assert.NotNull(run);
-        Assert.Equal(ToolLoopStopReason.MaxIterations, run!.StopReason);
-        Assert.Equal(2, run.ModelCalls);
-        Assert.Equal("final", response.Text);
-        Assert.Equal(2, inner.Requests.Count);
-        Assert.True(inner.Requests[1].Tools == null || inner.Requests[1].Tools!.Count == 0);
-    }
-
-    [Fact]
     [DisplayName("默认不限制轮次：连续 12 轮工具调用后仍可在第 13 次模型调用正常结束")]
     public async Task DefaultToolSetting_AllowsMoreThanTenRounds()
     {
@@ -489,7 +464,7 @@ public class ToolChatClientBudgetTests
 
         using var client = new ToolChatClient(inner, provider)
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 1 },
+            ToolSetting = new ToolSetting(),
         };
 
         var response = await client.GetResponseAsync(NewRequest());

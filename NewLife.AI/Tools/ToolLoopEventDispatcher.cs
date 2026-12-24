@@ -11,7 +11,6 @@ internal static class ToolLoopEventDispatcher
     /// <summary>触发工具循环迭代回调（检查点持久化等）。同步异常与异步异常均记录日志，不中断工具循环</summary>
     public static void FireLoopIteration(
         Int32 iteration,
-        Int32 maxIterations,
         UsageDetails? accumulatedUsage,
         IReadOnlyList<ToolCallSummary> toolCallHistory,
         CancellationToken cancellationToken,
@@ -24,7 +23,7 @@ internal static class ToolLoopEventDispatcher
         if (onLoopIteration == null && observers.Count == 0) return;
 
         var totalTokens = accumulatedUsage?.TotalTokens ?? state.FallbackEstimatedTokens;
-        var loopState = new ToolLoopState(iteration, maxIterations, totalTokens, toolCallHistory.ToList(), state.Failure.ConsecutiveErrorRounds);
+        var loopState = new ToolLoopState(iteration, totalTokens, toolCallHistory.ToList(), state.Failure.ConsecutiveErrorRounds);
         if (onLoopIteration != null)
         {
             try

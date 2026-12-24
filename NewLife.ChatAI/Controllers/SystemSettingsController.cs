@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc;
 
 namespace NewLife.ChatAI.Controllers;
 
@@ -53,8 +53,6 @@ public class SystemSettingsController(ChatSetting chatSetting) : ChatApiControll
             EnableFunctionCalling = chatSetting.EnableFunctionCalling,
             EnableMcp = chatSetting.EnableMcp,
             ToolSlotLimit = chatSetting.ToolSlotLimit,
-            ToolResultMaxChars = chatSetting.ToolResultMaxChars,
-            ToolMaxIterations = chatSetting.ToolMaxIterations,
             SkillBudgetChars = chatSetting.SkillBudgetChars,
             QuerySqlAllowedOperations = chatSetting.QuerySqlAllowedOperations,
             // 功能开关
@@ -113,8 +111,6 @@ public class SystemSettingsController(ChatSetting chatSetting) : ChatApiControll
         if (dto.EnableFunctionCalling.HasValue) chatSetting.EnableFunctionCalling = dto.EnableFunctionCalling.Value;
         if (dto.EnableMcp.HasValue) chatSetting.EnableMcp = dto.EnableMcp.Value;
         if (dto.ToolSlotLimit.HasValue) chatSetting.ToolSlotLimit = dto.ToolSlotLimit.Value;
-        if (dto.ToolResultMaxChars.HasValue) chatSetting.ToolResultMaxChars = dto.ToolResultMaxChars.Value;
-        if (dto.ToolMaxIterations.HasValue) chatSetting.ToolMaxIterations = dto.ToolMaxIterations.Value;
         if (dto.SkillBudgetChars.HasValue) chatSetting.SkillBudgetChars = dto.SkillBudgetChars.Value;
         if (dto.QuerySqlAllowedOperations != null) chatSetting.QuerySqlAllowedOperations = dto.QuerySqlAllowedOperations;
         // 功能开关

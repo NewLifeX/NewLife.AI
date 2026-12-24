@@ -38,12 +38,6 @@ public interface IChatSetting
     #endregion
 
     #region 工具与能力
-    /// <summary>工具调用最大轮次。0=不限制（默认）；正数才作为显式轮次上限</summary>
-    Int32 ToolMaxIterations { get; }
-
-    /// <summary>工具结果最大字符数。工具返回结果超过此长度时自动截断并追加摘要提示，0表示不限制</summary>
-    Int32 ToolResultMaxChars { get; }
-
     /// <summary>技能内容最大字符数。技能提示词总长度超过此值时按优先级截断，默认8000</summary>
     Int32 SkillBudgetChars { get; }
 

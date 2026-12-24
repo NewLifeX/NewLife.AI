@@ -133,9 +133,9 @@ public class ToolChatClientExternalizationTests
     {
         var storage = new FakeResultStorage();
         var inner = new RecordingClient(1);
-        using var client = new ToolChatClient(inner, new BigResultToolProvider(3000))
+        using var client = new ToolChatClient(inner, new BigResultToolProvider(9000))
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 100 },
+            ToolSetting = new ToolSetting(),
             ResultStorage = storage,
         };
 
@@ -144,12 +144,12 @@ public class ToolChatClientExternalizationTests
         Assert.Equal(1, storage.SaveCount);
         Assert.Equal("conv-1", storage.ConversationId);
         Assert.Equal("call_1", storage.ToolCallId);
-        Assert.Equal(3000, storage.Content!.Length);
+        Assert.Equal(9000, storage.Content!.Length);
 
         var toolMsg = inner.ToolMsgContents[1];
         Assert.Contains("read_tool_result", toolMsg);
         Assert.Contains("toolCallId=call_1", toolMsg);
-        Assert.True(toolMsg!.Length < 500, $"回喂内容应只含预览与指针，实际 {toolMsg.Length} 字符");
+        Assert.True(toolMsg!.Length < 9000, $"回喂内容应只含裁剪预览与指针，实际 {toolMsg.Length} 字符");
     }
 
     /// <summary>结果未超过上限时不应写盘</summary>
@@ -161,7 +161,7 @@ public class ToolChatClientExternalizationTests
         var inner = new RecordingClient(1);
         using var client = new ToolChatClient(inner, new BigResultToolProvider(50))
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 100 },
+            ToolSetting = new ToolSetting(),
             ResultStorage = storage,
         };
 
@@ -177,9 +177,9 @@ public class ToolChatClientExternalizationTests
     {
         var storage = new FakeResultStorage { FailSave = true };
         var inner = new RecordingClient(1);
-        using var client = new ToolChatClient(inner, new BigResultToolProvider(3000))
+        using var client = new ToolChatClient(inner, new BigResultToolProvider(9000))
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 100 },
+            ToolSetting = new ToolSetting(),
             ResultStorage = storage,
         };
 
@@ -188,6 +188,6 @@ public class ToolChatClientExternalizationTests
         Assert.Equal(1, storage.SaveCount);
         var toolMsg = inner.ToolMsgContents[1]!;
         Assert.DoesNotContain("read_tool_result", toolMsg);
-        Assert.True(toolMsg.Length < 500, $"保存失败时应回退为截断预览，实际 {toolMsg.Length} 字符");
+        Assert.True(toolMsg.Length < 9000, $"保存失败时应回退为裁剪预览，实际 {toolMsg.Length} 字符");
     }
 }

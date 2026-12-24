@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using NewLife.AI.Clients;
 using NewLife.AI.Coding.Models;
 using NewLife.AI.Models;
@@ -54,15 +54,6 @@ public class CodingAgent
 
     /// <summary>审查修复最大重试次数。默认 3</summary>
     public Int32 MaxReviewRetries { get; set; } = 3;
-
-    /// <summary>工具调用最大轮次（实现阶段）。默认 10</summary>
-    public Int32 MaxToolIterations { get; set; } = 10;
-
-    /// <summary>规划阶段工具调用最大轮次。默认 3</summary>
-    public Int32 MaxPlanIterations { get; set; } = 3;
-
-    /// <summary>审查阶段工具调用最大轮次。默认 3</summary>
-    public Int32 MaxReviewIterations { get; set; } = 3;
 
     /// <summary>模型名称</summary>
     public String? Model { get; set; }
@@ -184,7 +175,7 @@ public class CodingAgent
     public async Task<CodingPlan> PlanAsync(String requirement, CancellationToken cancellationToken = default)
     {
         var prompt = GetEffectivePlanPrompt();
-        var toolClient = CreatePhaseClient(PlanToolNames, prompt, MaxPlanIterations);
+        var toolClient = CreatePhaseClient(PlanToolNames, prompt);
 
         var messages = new List<ChatMessage>
         {
@@ -296,7 +287,7 @@ public class CodingAgent
 
         // Analysis 任务只用只读工具，Modification 任务用完整工具集
         var toolNames = task.TaskType == CodingTaskType.Analysis ? PlanToolNames : ImplementToolNames;
-        var toolClient = CreatePhaseClient(toolNames, prompt, MaxToolIterations);
+        var toolClient = CreatePhaseClient(toolNames, prompt);
 
         var user = BuildImplementUserMessage(task);
         WriteLog(user);
@@ -378,7 +369,7 @@ public class CodingAgent
     public async Task<ReviewResult> ReviewAsync(String code, CodingTask task, CancellationToken cancellationToken = default)
     {
         var prompt = GetEffectiveReviewPrompt();
-        var toolClient = CreatePhaseClient(ReviewToolNames, prompt, MaxReviewIterations);
+        var toolClient = CreatePhaseClient(ReviewToolNames, prompt);
 
         var messages = new List<ChatMessage>
         {
@@ -443,7 +434,7 @@ public class CodingAgent
         }
 
         var prompt = GetEffectiveImplementPrompt(task);
-        var toolClient = CreatePhaseClient(ImplementToolNames, prompt, MaxToolIterations);
+        var toolClient = CreatePhaseClient(ImplementToolNames, prompt);
 
         var issuesText = String.Join("\n", issues.Select(i => $"- [{i.Severity}] {i.Description}" + (i.Suggestion != null ? $" → 建议: {i.Suggestion}" : "")));
 
@@ -473,14 +464,13 @@ public class CodingAgent
 
     #region 内部方法
 
-    private IChatClient CreatePhaseClient(ISet<String> toolNames, String systemPrompt, Int32 maxIterations)
+    private IChatClient CreatePhaseClient(ISet<String> toolNames, String systemPrompt)
     {
         var registry = new ToolRegistry();
         registry.AddTools(Tools);
 
         var toolClient = new ToolChatClient(BaseClient, registry)
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = maxIterations, ToolResultMaxChars = 3000 },
             SelectedTools = toolNames,
         };
 

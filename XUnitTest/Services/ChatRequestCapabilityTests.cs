@@ -401,8 +401,6 @@ public class ChatRequestCapabilityTests
 
     private sealed class StubToolSetting : IToolSetting
     {
-        public Int32 ToolMaxIterations => 10;
-        public Int32 ToolResultMaxChars => 0;
     }
 
     private sealed class DelegateTurnContributor(Action<TurnDraft> contribute) : ITurnContributor

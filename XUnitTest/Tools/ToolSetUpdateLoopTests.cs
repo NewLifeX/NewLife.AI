@@ -325,36 +325,6 @@ public class ToolSetUpdateLoopTests
         Assert.Equal(["alpha"], provider.Calls);
     }
 
-    [Fact]
-    [DisplayName("非流式：最终强制回答移除工具时同样清理历史内工具声明")]
-    public async Task NonStream_FinalForcedAnswer_ClearsToolAdditions()
-    {
-        var inner = new ScriptedClient { Support = ToolHistorySupport.Enabled };
-        inner.Enqueue(LoaderRound("beta"));
-        inner.Enqueue(ToolRound("beta"));
-        inner.Enqueue(Final("done"));
-        var provider = new DynamicProvider();
-        provider.Tools.Add(Tool("alpha"));
-        provider.Tools.Add(Tool("beta"));
-        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
-        {
-            SelectedTools = SelectedWithLoader(),
-            ToolSetting = new ToolSetting { ToolMaxIterations = 2 },
-        };
-        var request = NewRequest(new ChatRequestCapabilities { ToolsInHistory = true });
-        request.Model = "claude-sonnet-5.5";
-
-        var response = await client.GetResponseAsync(request);
-
-        Assert.Equal("done", response.Text);
-        Assert.Equal(3, inner.Requests.Count);
-        Assert.Contains(inner.MessageSnapshots[1], m => m.ToolAdditions is { Count: > 0 });
-        // 最后一轮不再暴露工具，历史内声明也必须清理，否则模型仍可调用已移除的工具
-        Assert.DoesNotContain(inner.MessageSnapshots[2], m => m.ToolAdditions is { Count: > 0 });
-        Assert.True(inner.Requests[2].Tools == null || inner.Requests[2].Tools.Count == 0);
-        Assert.Equal(["beta"], provider.Calls);
-    }
-
     private static ChatTool Tool(String name, String description = "d")
         => new()
         {

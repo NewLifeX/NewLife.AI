@@ -463,8 +463,6 @@ public class GatewayToolProtocolTests
 
     private sealed class StubToolSetting : IToolSetting
     {
-        public Int32 ToolMaxIterations => 10;
-        public Int32 ToolResultMaxChars => 0;
     }
 
     private sealed class SelectToolsContributor(params String[] names) : ITurnContributor

@@ -332,7 +332,5 @@ public class AnthropicInlineToolHistoryTests
 
     private sealed class StubToolSetting : IToolSetting
     {
-        public Int32 ToolMaxIterations => 10;
-        public Int32 ToolResultMaxChars => 0;
     }
 }

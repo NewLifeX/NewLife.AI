@@ -205,47 +205,6 @@ public class ToolChatClientRobustnessTests
     }
 
     [Fact]
-    [DisplayName("流式轮次上限：执行满全部工具轮次后置位MaxIterations")]
-    public async Task Stream_MaxIterations_SetsFlagAndStopReason()
-    {
-        var provider = new MultiToolProvider();
-        var inner = new FakeInnerClient();
-
-        // 模型每轮都请求 ok_tool（maxIterations=3），与同步语义一致应执行满 3 轮工具后中断并置位终止标志
-        for (var i = 0; i < 3; i++)
-        {
-            var chunk = new ChatResponse { Object = "chat.completion.chunk" };
-            chunk.AddToolCallDelta($"call_{i}", "ok_tool", "{}", FinishReason.ToolCalls);
-            inner.EnqueueStream(chunk);
-        }
-        // 满轮后移除工具声明，再做一次强制回答
-        var final = new ChatResponse { Object = "chat.completion.chunk" };
-        final.AddDelta("最终回答", null, FinishReason.Stop);
-        inner.EnqueueStream(final);
-
-        using var client = new ToolChatClient(inner, provider)
-        {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 3, ToolResultMaxChars = 0 },
-        };
-
-        var chunks = new List<IChatResponse>();
-        await foreach (var chunk in client.GetStreamingResponseAsync(new ChatRequest
-        {
-            Model = "test",
-            Messages = [new ChatMessage { Role = "user", Content = "测试" }],
-        }))
-        {
-            chunks.Add(chunk);
-        }
-
-        // 满轮后置位（原实现静默退出不置位，与同步不一致）：3 轮工具请求 + 1 次强制回答
-        Assert.Equal(ToolLoopStopReason.MaxIterations, client.StopReason);
-        Assert.Equal(4, inner.Requests.Count);
-        Assert.Equal(3, provider.Calls.Count);
-        Assert.True(inner.Requests[3].Tools == null || inner.Requests[3].Tools!.Count == 0);
-    }
-
-    [Fact]
     [DisplayName("发送前修复孤儿 tool 消息：内层客户端收到的消息不含无主 tool 结果")]
     public async Task OrphanToolMessage_RepairedBeforeInnerCall()
     {

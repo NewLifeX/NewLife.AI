@@ -139,7 +139,7 @@ public static class ChatClientBuilderExtensions
 
     /// <summary>添加工具中间件，并指定工具调用配置与工具可见性过滤集合</summary>
     /// <param name="builder">构建器</param>
-    /// <param name="toolSetting">工具调用配置（MaxIterations / ToolResultMaxChars）</param>
+    /// <param name="toolSetting">工具调用配置（仅运行预算）</param>
     /// <param name="selectedTools">工具可见性过滤集合；null 全量，空集合仅系统工具，非空集合系统工具 + 指定工具</param>
     /// <param name="providers">工具提供者列表</param>
     /// <returns>构建器（支持链式调用）</returns>
@@ -176,9 +176,9 @@ public static class ChatClientBuilderExtensions
     /// <summary>添加工具中间件，并指定工具调用配置、工具可见性过滤集合与工具结果外部化存储</summary>
     /// <param name="builder">构建器</param>
     /// <param name="approvalProvider">工具审批提供者；null 表示不启用审批</param>
-    /// <param name="toolSetting">工具调用配置（MaxIterations / ToolResultMaxChars）</param>
+    /// <param name="toolSetting">工具调用配置（仅运行预算）</param>
     /// <param name="selectedTools">工具可见性过滤集合；null 全量，空集合仅系统工具，非空集合系统工具 + 指定工具</param>
-    /// <param name="resultStorage">工具结果外部化存储；null 时超长结果回退为头尾截断</param>
+    /// <param name="resultStorage">工具结果外部化存储；null 时超长结果回退为固定头尾裁剪</param>
     /// <param name="providers">工具提供者列表</param>
     /// <returns>构建器（支持链式调用）</returns>
     public static ChatClientBuilder UseTools(this ChatClientBuilder builder, IToolApprovalProvider? approvalProvider, IToolSetting toolSetting, ISet<String>? selectedTools, IToolResultStorage? resultStorage, params IToolProvider[] providers)

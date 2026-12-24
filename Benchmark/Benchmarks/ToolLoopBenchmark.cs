@@ -87,7 +87,7 @@ public class ToolLoopBenchmark
         // 无工具路径
         _plainClient = new ToolChatClient(new PlainFakeClient())
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 5, ToolResultMaxChars = 3000 },
+            ToolSetting = new ToolSetting(),
         };
         _plainRequest = new ChatRequest
         {
@@ -98,7 +98,7 @@ public class ToolLoopBenchmark
         // 工具执行路径：一次工具调用后收尾
         _toolClient = new ToolChatClient(new ToolCallingFakeClient(), new FakeToolProvider())
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 5, ToolResultMaxChars = 3000 },
+            ToolSetting = new ToolSetting(),
         };
         _toolRequest = new ChatRequest
         {
@@ -113,4 +113,3 @@ public class ToolLoopBenchmark
     [Benchmark]
     public async Task<IChatResponse> Loop_WithToolCall() => await _toolClient.GetResponseAsync(_toolRequest);
 }
-

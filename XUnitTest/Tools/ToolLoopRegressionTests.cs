@@ -235,31 +235,6 @@ public class ToolLoopRegressionTests
     }
 
     [Fact]
-    [DisplayName("非流式 MaxIterations：最后一轮带旧正文时仍移除工具并强制综合回答")]
-    public async Task NonStream_MaxIterationsWithNarration_ForcesToolFreeFinalCall()
-    {
-        var inner = new ScriptedClient();
-        inner.Enqueue(ToolRound("我先查一下", ("c1", "test_tool", "{}")));
-        inner.Enqueue(Final("最终回答"));
-        var provider = new EchoProvider();
-        using var client = new ToolChatClient(inner, provider)
-        {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 1 },
-        };
-
-        var response = await client.GetResponseAsync(NewRequest());
-        var run = Assert.IsType<ChatResponse>(response).ToolRun!;
-
-        Assert.Equal("最终回答", response.Text);
-        Assert.Equal(ToolLoopStopReason.MaxIterations, run.StopReason);
-        Assert.Equal(1, provider.Calls);
-        Assert.Equal(2, inner.MessageSnapshots.Count);
-        Assert.True(inner.ToolSnapshots[1] == null || inner.ToolSnapshots[1]!.Count == 0);
-        Assert.Contains(inner.MessageSnapshots[1], m => m.Role == "tool" && (m.Content as String) == "ok");
-        Assert.Equal(2, run.ModelCalls);
-    }
-
-    [Fact]
     [DisplayName("流式累积：每个参数分片都重复完整工具名时只执行一次且名称不拼接")]
     public async Task Stream_RepeatedFullToolNameInEachDelta_DoesNotDuplicateName()
     {
@@ -269,7 +244,7 @@ public class ToolLoopRegressionTests
             StreamToolDelta("call_1", 0, "test_tool", "1}", FinishReason.ToolCalls));
         inner.EnqueueStream(StreamFinal("done"));
         var provider = new EchoProvider();
-        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting { ToolMaxIterations = 3 } };
+        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting() };
 
         var chunks = await DrainAsync(client, NewRequest());
         var last = Assert.IsType<ChatResponse>(chunks[^1]);
@@ -288,7 +263,7 @@ public class ToolLoopRegressionTests
         inner.EnqueueStream(StreamToolDelta(null, 0, "test_tool", "{\"v\":1}", FinishReason.ToolCalls));
         inner.EnqueueStream(StreamFinal("done"));
         var provider = new EchoProvider();
-        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting { ToolMaxIterations = 3 } };
+        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting() };
 
         _ = await DrainAsync(client, NewRequest());
 
@@ -313,7 +288,7 @@ public class ToolLoopRegressionTests
             StreamToolDelta("call_late", 0, "test_tool", "1}", FinishReason.ToolCalls));
         inner.EnqueueStream(StreamFinal("done"));
         var provider = new EchoProvider();
-        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting { ToolMaxIterations = 3 } };
+        using var client = new ToolChatClient(inner, provider) { ToolSetting = new ToolSetting() };
 
         _ = await DrainAsync(client, NewRequest());
 

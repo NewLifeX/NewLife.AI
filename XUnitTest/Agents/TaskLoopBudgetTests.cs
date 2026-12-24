@@ -183,7 +183,7 @@ public class TaskLoopBudgetTests
             evaluatorCalls++;
             return new ValueTask<TaskEvaluation>(TaskEvaluation.Continue("again"));
         });
-        var loop = new TaskLoop(inner, new ToolSetting { ToolMaxIterations = 1 }, provider)
+        var loop = new TaskLoop(inner, new ToolSetting(), provider)
         {
             Options = new TaskLoopOptions
             {
@@ -289,7 +289,7 @@ public class TaskLoopBudgetTests
         var provider = new ToolProvider();
         var evaluator = new DelegateTaskEvaluator((context, cancellationToken) =>
             new ValueTask<TaskEvaluation>(context.Iteration >= 2 ? TaskEvaluation.Done("ok") : TaskEvaluation.Continue("again")));
-        var loop = new TaskLoop(inner, new ToolSetting { ToolMaxIterations = 1 }, provider)
+        var loop = new TaskLoop(inner, new ToolSetting(), provider)
         {
             Options = new TaskLoopOptions
             {

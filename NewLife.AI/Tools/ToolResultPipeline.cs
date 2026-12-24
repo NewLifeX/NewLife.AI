@@ -1,15 +1,20 @@
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
-using NewLife.AI.Services;
 
 namespace NewLife.AI.Tools;
 
 /// <summary>处理一次工具调用的执行前去重/失败拦截与执行后回填、去重缓存和结果截断</summary>
 internal sealed class ToolResultPipeline
 {
+    /// <summary>模型可见工具结果的固定裁剪阈值：超过 8192 个 Unicode 代码点才裁剪</summary>
+    public const Int32 PruneThresholdChars = 8192;
+    /// <summary>裁剪后保留的头部 Unicode 代码点数</summary>
+    public const Int32 PruneHeadChars = 4096;
+    /// <summary>裁剪后保留的尾部 Unicode 代码点数</summary>
+    public const Int32 PruneTailChars = 1024;
+
     private readonly Func<IStepDeduplicationPolicy> _getDedupPolicy;
     private readonly Func<IStepToolResultFactory> _getResultFactory;
-    private readonly Func<IToolSetting?> _getToolSetting;
     private readonly Func<IToolResultStorage?> _getResultStorage;
     private readonly Func<RunBudget?> _resolveBudget;
     private readonly Action<String, Object[]> _writeLog;
@@ -17,14 +22,12 @@ internal sealed class ToolResultPipeline
     public ToolResultPipeline(
         Func<IStepDeduplicationPolicy> getDedupPolicy,
         Func<IStepToolResultFactory> getResultFactory,
-        Func<IToolSetting?> getToolSetting,
         Func<IToolResultStorage?> getResultStorage,
         Func<RunBudget?> resolveBudget,
         Action<String, Object[]> writeLog)
     {
         _getDedupPolicy = getDedupPolicy;
         _getResultFactory = getResultFactory;
-        _getToolSetting = getToolSetting;
         _getResultStorage = getResultStorage;
         _resolveBudget = resolveBudget;
         _writeLog = writeLog;
@@ -126,7 +129,7 @@ internal sealed class ToolResultPipeline
 
         // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
         var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
-        var llmResult = TruncateResult(llmContent, tc.Id, name, request?.ConversationId);
+        var llmResult = PruneAndExternalizeResult(llmContent, tc.Id, name, request?.ConversationId);
         workMessages.Add(new ChatMessage
         {
             Role = "tool",
@@ -134,7 +137,7 @@ internal sealed class ToolResultPipeline
             Content = llmResult
         });
 
-        // SSE 事件数据（流式方 yield）：取用户内容（不截断——ToolResultMaxChars 仅控制发给 AI 的内容长度，
+        // SSE 事件数据（流式方 yield）：取用户内容（不截断——固定裁剪仅控制发给 AI 的内容长度，
         // 给用户展示的 SVG/HTML/图表 JSON 必须完整，否则前端解析失败）
         var userContent = ToolResultHelper.ProjectUser(toolResult);
         var eventType = toolResult.IsError ? "error" : "done";
@@ -170,39 +173,59 @@ internal sealed class ToolResultPipeline
         return null;
     }
 
-    /// <summary>按 <see cref="ToolSetting"/> 的 ToolResultMaxChars 截断过长结果，防止撑满 LLM Context Window。
-    /// 头尾预览策略（保留首尾各半）：避免盲截只留头部丢失位于结果尾部的结论性信息（SQL 汇总、搜索结论常在末尾）。
-    /// 配置了 <see cref="IToolResultStorage"/> 时，超长结果先完整写盘，上下文只保留预览与回读指针</summary>
-    private String? TruncateResult(String? result, String? toolCallId, String? toolName, String? conversationId)
+    /// <summary>按 DSH 工具结果裁剪策略处理模型可见结果：超过 8192 个代码点才保留头部 4096 与尾部 1024，中间插入省略标记。
+    /// 配置了 <see cref="IToolResultStorage"/> 时，超长结果先完整写盘，上下文只保留裁剪结果与回读指针；用户展示内容保持完整。</summary>
+    private String? PruneAndExternalizeResult(String? result, String? toolCallId, String? toolName, String? conversationId)
     {
-        var maxResultChars = _getToolSetting()?.ToolResultMaxChars ?? 0;
-        if (maxResultChars <= 0 || result == null || result.Length <= maxResultChars) return result;
+        var preview = PruneForModel(result);
+        if (preview == null) return result;
 
-        var preview = TruncatePreview(result, maxResultChars);
         var storage = _getResultStorage();
         if (storage == null || toolCallId.IsNullOrEmpty() || conversationId.IsNullOrEmpty()) return preview;
 
-        var pointer = storage.Save(conversationId, toolCallId, toolName ?? "tool", result);
+        var pointer = storage.Save(conversationId, toolCallId, toolName ?? "tool", result!);
         return pointer == null ? preview : preview + "\n\n" + pointer.ToPromptText();
     }
 
-    /// <summary>文本头尾预览。超长时保留头部与尾部各半（结论性信息常在尾部），中略并标注省略字符数；
-    /// 避免盲截只留头部丢失尾部结论；代理对（emoji/生僻汉字）边界安全切分（对标 OpenAI ToolOutputTrimmer 预览策略）</summary>
-    private static String? TruncatePreview(String? content, Int32 keepChars)
+    /// <summary>固定头/中/尾裁剪：超过阈值时保留开头 4096 与结尾 1024 个 Unicode 代码点，不拆开代理对；未超阈值返回 null。</summary>
+    private static String? PruneForModel(String? content)
     {
-        if (String.IsNullOrWhiteSpace(content)) return content;
-        if (keepChars <= 0 || content!.Length <= keepChars) return content;
+        if (String.IsNullOrEmpty(content)) return null;
 
-        var half = Math.Max(1, keepChars / 2);
-        var headLen = half;
-        if (Char.IsHighSurrogate(content[headLen - 1])) headLen--;
-        var tailStart = content.Length - half;
-        if (Char.IsLowSurrogate(content[tailStart])) tailStart++;
-        // keepChars 过小导致头尾重叠时退化为纯头部截断
-        if (headLen >= tailStart) return content.Substring(0, keepChars) + "...";
+        var total = CodePointLength(content!);
+        if (total <= PruneThresholdChars) return null;
 
-        var omitted = content.Length - headLen - (content.Length - tailStart);
-        var omittedText = L.T("\n...(Content too long; {0} characters in the middle were omitted, original length {1} characters; narrow the range or call the tool again for the full content)...\n", omitted, content.Length);
+        var headLen = CharIndexAtCodePoint(content, PruneHeadChars);
+        var tailStart = CharIndexAtCodePoint(content, total - PruneTailChars);
+        var omitted = total - PruneHeadChars - PruneTailChars;
+        var omittedText = L.T("\n...(Content too long; {0} characters in the middle were omitted, original length {1} characters; narrow the range or call the tool again for the full content)...\n", omitted, total);
         return content.Substring(0, headLen) + omittedText + content.Substring(tailStart);
+    }
+
+    /// <summary>统计 Unicode 代码点数（代理对按 1 个字符计）。</summary>
+    private static Int32 CodePointLength(String content)
+    {
+        var count = 0;
+        for (var i = 0; i < content.Length; i++)
+        {
+            if (Char.IsHighSurrogate(content[i]) && i + 1 < content.Length && Char.IsLowSurrogate(content[i + 1])) i++;
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>返回第 codePointIndex 个代码点对应的 UTF-16 下标；越界返回字符串长度。</summary>
+    private static Int32 CharIndexAtCodePoint(String content, Int32 codePointIndex)
+    {
+        if (codePointIndex <= 0) return 0;
+        var index = 0;
+        var count = 0;
+        while (index < content.Length && count < codePointIndex)
+        {
+            if (Char.IsHighSurrogate(content[index]) && index + 1 < content.Length && Char.IsLowSurrogate(content[index + 1])) index += 2;
+            else index++;
+            count++;
+        }
+        return index;
     }
 }

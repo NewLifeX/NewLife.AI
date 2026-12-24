@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using NewLife.AI.Clients;
 using NewLife.AI.Models;
 using NewLife.AI.Tools;
@@ -42,7 +42,7 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
     /// <summary>会话历史管理</summary>
     public ChatSessionService Sessions { get; } = sessions ?? new ChatSessionService();
 
-    /// <summary>工具调用配置。为 null 时使用 ToolChatClient 内置默认值（MaxIterations=10 等）</summary>
+    /// <summary>工具调用配置。仅用于读取显式运行预算；轮次与结果字符上限使用固定策略</summary>
     public IToolSetting? ToolSetting { get; set; }
 
     /// <summary>工具执行回调。每次工具调用完成后触发（透传给 <see cref="ToolChatClient.OnToolExecuted"/>）</summary>

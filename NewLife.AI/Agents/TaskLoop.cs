@@ -190,7 +190,7 @@ public class TaskStep
 /// <example>
 /// <code>
 /// var store = new FileTaskCheckpointStore("./checkpoints");
-/// var loop = new TaskLoop(client, new ToolSetting { ToolMaxIterations = 20 }, codingTools)
+/// var loop = new TaskLoop(client, new ToolSetting(), codingTools)
 /// {
 ///     Options = new TaskLoopOptions
 ///     {

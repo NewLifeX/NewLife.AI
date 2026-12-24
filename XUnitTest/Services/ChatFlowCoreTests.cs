@@ -1075,8 +1075,6 @@ public class ChatFlowCoreTests
 
     private sealed class StubToolSetting : IToolSetting
     {
-        public Int32 ToolMaxIterations => 10;
-        public Int32 ToolResultMaxChars => 0;
     }
 
     private sealed class FakeStepLoop(String reply, ToolLoopStopReason stopReason = ToolLoopStopReason.Completed) : IStepLoop

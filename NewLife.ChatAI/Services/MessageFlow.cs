@@ -1662,7 +1662,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                     {
                         Role = "tool",
                         ToolCallId = tc.Id,
-                        // LlmResult 已按 ToolResultMaxChars 落库（与当初发给模型的一致），优先使用；旧数据无 LLM 摘要时回退完整结果
+                        // LlmResult 已按固定裁剪策略落库（与当初发给模型的一致），优先使用；旧数据无 LLM 摘要时回退完整结果
                         Content = tc.LlmResult ?? tc.Result ?? String.Empty,
                     });
                 }

@@ -168,9 +168,9 @@ public class ToolChatClientStreamContractTests
         final.AddDelta("完成", null, FinishReason.Stop);
         inner.EnqueueStream(final);
 
-        using var client = new ToolChatClient(inner, new BigResultToolProvider(3000))
+        using var client = new ToolChatClient(inner, new BigResultToolProvider(9000))
         {
-            ToolSetting = new ToolSetting { ToolMaxIterations = 10, ToolResultMaxChars = 100 },
+            ToolSetting = new ToolSetting(),
         };
 
         var chunks = await DrainAsync(client, new ChatRequest
@@ -183,9 +183,9 @@ public class ToolChatClientStreamContractTests
         Assert.NotNull(done);
 
         // 用户受众完整（前端渲染不截断），Llm 受众截断（历史回放与发给 LLM 一致）
-        Assert.Equal(3000, done!.Value?.Length);
+        Assert.Equal(9000, done!.Value?.Length);
         Assert.NotNull(done.LlmResult);
-        Assert.True(done.LlmResult!.Length < 3000);
+        Assert.True(done.LlmResult!.Length < 9000);
         Assert.StartsWith(new String('大', 50), done.LlmResult);
         Assert.EndsWith(new String('大', 50), done.LlmResult);
 

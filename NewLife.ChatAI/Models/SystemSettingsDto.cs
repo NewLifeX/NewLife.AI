@@ -1,4 +1,4 @@
-﻿namespace NewLife.ChatAI.Models;
+namespace NewLife.ChatAI.Models;
 
 /// <summary>系统设置 DTO（读取）。包含 ChatSetting 开源版可配置项，供前端系统设置页展示和编辑</summary>
 public class SystemSettingsDto
@@ -95,12 +95,6 @@ public class SystemSettingsDto
 
     /// <summary>工具仓位上限</summary>
     public Int32 ToolSlotLimit { get; set; }
-
-    /// <summary>工具结果最大字符数</summary>
-    public Int32 ToolResultMaxChars { get; set; }
-
-    /// <summary>工具调用最大轮次</summary>
-    public Int32 ToolMaxIterations { get; set; }
 
     /// <summary>技能内容最大字符数</summary>
     public Int32 SkillBudgetChars { get; set; }
@@ -236,12 +230,6 @@ public class SystemSettingsUpdateDto
 
     /// <summary>工具仓位上限</summary>
     public Int32? ToolSlotLimit { get; set; }
-
-    /// <summary>工具结果最大字符数</summary>
-    public Int32? ToolResultMaxChars { get; set; }
-
-    /// <summary>工具调用最大轮次</summary>
-    public Int32? ToolMaxIterations { get; set; }
 
     /// <summary>技能内容最大字符数</summary>
     public Int32? SkillBudgetChars { get; set; }
