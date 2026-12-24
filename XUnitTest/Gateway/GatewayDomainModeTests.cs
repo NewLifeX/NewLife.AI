@@ -78,6 +78,10 @@ public class GatewayDomainModeTests
             Verbosity = "low",
             Prediction = new Dictionary<String, Object> { ["type"] = "content" },
             WebSearchOptions = new Dictionary<String, Object> { ["search_context_size"] = "high" },
+            N = 2,
+            Modalities = ["text", "audio"],
+            Audio = new Dictionary<String, Object> { ["voice"] = "alloy", ["format"] = "wav" },
+            EnableWebSearch = false,
         };
 
         var flow = NewFlow(enableUserIsolation: false).CreateGatewayFlowContext([], NewModel(), 1, 0, request);
@@ -103,6 +107,10 @@ public class GatewayDomainModeTests
         Assert.Equal("low", options.Verbosity);
         Assert.Equal("content", Assert.IsAssignableFrom<IDictionary<String, Object>>(options.Prediction)["type"]);
         Assert.Equal("high", Assert.IsAssignableFrom<IDictionary<String, Object>>(options.WebSearchOptions)["search_context_size"]);
+        Assert.Equal(2, options.N);
+        Assert.Equal(["text", "audio"], options.Modalities);
+        Assert.False(options.EnableWebSearch);
+        Assert.NotNull(options.Audio);
     }
 
     [Fact]

@@ -13,9 +13,9 @@ internal static class ToolNameHelper
 
         foreach (var provider in providers)
         {
-            if (provider is ToolRegistry registry)
+            if (provider is IToolNameResolver resolver)
             {
-                var target = registry.ResolveName(toolName);
+                var target = resolver.ResolveName(toolName);
                 if (!target.IsNullOrEmpty() && !String.Equals(target, toolName, StringComparison.OrdinalIgnoreCase))
                     return target;
             }

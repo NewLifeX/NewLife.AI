@@ -85,13 +85,13 @@ internal sealed class ToolRequestComposer
         {
             // 服务端别名虽不进 tools Schema，仍是可路由的服务端工具；只有目标工具获准时才保留，
             // 避免通过旧别名识别/装载/路由已隐藏的工具。
-            if (provider is ToolRegistry registry)
+            if (provider is IToolNameResolver resolver)
             {
-                foreach (var alias in registry.Aliases.Keys)
+                foreach (var alias in resolver.Aliases.Keys)
                 {
                     if (alias.IsNullOrEmpty() || hiddenToolNames.Contains(alias) || providerNames.ContainsKey(alias)) continue;
 
-                    var target = registry.ResolveName(alias);
+                    var target = resolver.ResolveName(alias);
                     if (!target.IsNullOrEmpty() && providerNames.ContainsKey(target))
                         providerNames[alias] = provider;
                 }

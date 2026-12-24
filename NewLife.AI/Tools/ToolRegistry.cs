@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using NewLife.AI.Models;
@@ -20,7 +20,7 @@ namespace NewLife.AI.Tools;
 /// <b>线程契约</b>：注册应在服务启动阶段（并发请求到达前）完成——内部集合（工具列表/处理器/别名/系统名）在注册后为只读并发读安全；
 /// 运行时动态注册（AddTool/AddTools）与并发请求同时发生存在竞态，非受支持场景。同名工具重复注册时保留首次注册并记录警告日志。
 /// </remarks>
-public class ToolRegistry : IToolProvider
+public class ToolRegistry : IToolProvider, IToolNameResolver
 {
     #region 属性
     /// <summary>显示名称最大长度。内置工具表的 DisplayName 字段限制为 50 字符，超长会导致保存校验失败</summary>

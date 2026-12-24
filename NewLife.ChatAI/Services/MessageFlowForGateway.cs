@@ -269,8 +269,12 @@ public class MessageFlowForGateway : MessageFlow
                 PresencePenalty = options?.PresencePenalty,
                 FrequencyPenalty = options?.FrequencyPenalty,
                 Seed = options?.Seed,
+                N = options?.N,
                 ResponseFormat = request?.ResponseFormat,
                 ParallelToolCalls = options?.ParallelToolCalls,
+                Modalities = options?.Modalities,
+                Audio = options?.Audio,
+                EnableWebSearch = options?.EnableWebSearch,
                 ReasoningEffort = ReasoningEffortHelper.Normalize(options?.ReasoningEffort, modelConfig.ReasoningEfforts),
                 // 高级透传参数：网关不解释这些字段，原样交给上游服务商
                 LogitBias = options?.LogitBias,
