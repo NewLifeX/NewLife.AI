@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.RegularExpressions;
 using NewLife.AI.Tools;
 using NewLife.ChatAI.Tools;
@@ -249,6 +249,19 @@ public class SkillService(IChatSetting chatSetting, ILog log, ICustomToolSource?
 
         var parts = ResolveMessageReferences(messageContent, selectedTools, skillCollector, injectedSkillIds);
         return parts == null ? null : JoinWithBudget(parts);
+    }
+
+    /// <summary>读取一个技能正文，展开其中引用的其他技能，并收集它引用的工具名称</summary>
+    /// <param name="skillId">技能编号</param>
+    /// <param name="selectedTools">收集技能正文中 @工具名 引用的工具名称</param>
+    /// <returns>带技能名称的流程参考；技能不存在或正文为空时返回 null</returns>
+    public String? BuildSkillReference(Int32 skillId, ISet<String>? selectedTools = null)
+    {
+        var skill = GetSkillById(skillId);
+        if (skill == null || !skill.Enable || skill.Content.IsNullOrWhiteSpace()) return null;
+
+        var resolved = ResolveReferences(skill.Content, 0, [], selectedTools);
+        return $"## 流程参考：{skill.Name}\n{FormatSkillContent(skill, resolved)}";
     }
 
     /// <summary>构建技能系统提示词。按优先级拼接：系统技能 → 会话激活技能 → 消息@引用技能</summary>
