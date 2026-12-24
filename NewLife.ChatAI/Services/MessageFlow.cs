@@ -1361,6 +1361,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var systemMsg = BuildSystemMessage(userId, modelConfig, userHistoryCount, tracer, environment);
         if (systemMsg != null) messages.Add(systemMsg);
 
+        // 声明历史内系统更新的模型：按助手消息提交的状态差量回放历史 system 更新，
+        // 让上一轮请求末尾的 system 增量保留在原位，后续轮次才能复用整段前缀缓存。
+        // 协议最终是否确认由 ChatFlowCore 判定；未确认时它会移除带标记的回放消息并回退顶部合并。
+        var replaySystemUpdates = modelConfig != null && ChatModelCapabilities.Resolve(modelConfig).SystemInHistory;
+        var committedSections = new Dictionary<String, String>(StringComparer.Ordinal);
         foreach (var msg in history)
         {
             if (ShouldSkipHistoryMessage(msg)) continue;

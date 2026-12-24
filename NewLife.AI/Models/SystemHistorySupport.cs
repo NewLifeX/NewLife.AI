@@ -7,6 +7,26 @@ public static class SystemHistoryFallbackReasons
     public const String NotSupported = "in-history-system-update-not-supported";
 }
 
+/// <summary>已知支持历史内系统提示词更新的模型判断。与协议客户端确认能力配合使用，避免单凭模型名放行</summary>
+public static class SystemHistoryModels
+{
+    /// <summary>判断是否为支持历史内 system 增量的 DeepSeek Flash 系列模型</summary>
+    /// <param name="model">模型编码，可带提供方路径前缀</param>
+    /// <returns>属于已知支持范围返回 true</returns>
+    public static Boolean IsDeepSeekFlash(String? model)
+    {
+        if (model.IsNullOrWhiteSpace()) return false;
+
+        var id = model.Trim();
+        var slash = id.LastIndexOf('/');
+        if (slash >= 0) id = id[(slash + 1)..];
+        return id.Equals("deepseek-flash", StringComparison.OrdinalIgnoreCase)
+            || id.Equals("deepseek-v4-flash", StringComparison.OrdinalIgnoreCase)
+            || id.Equals("deepseek-v4-flash-vision-exp", StringComparison.OrdinalIgnoreCase)
+            || id.Equals("deepseek-v4.1-flash", StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 /// <summary>协议客户端对历史内系统更新能力的探测结果</summary>
 public sealed record SystemHistorySupport
 {

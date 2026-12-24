@@ -680,8 +680,16 @@ public class ChatFlowCore(
         draft.TailSegments.AddRange(context.TailSegments);
         foreach (var tool in context.SelectedTools) draft.SelectedTools.Add(tool);
 
+        // 进入贡献者前已有的段没有来源信息，按 legacy 序号登记；本轮新增段按贡献者类型与段序号登记稳定段名。
+        var namedSections = new List<SystemPromptSection>();
+        for (var i = 0; i < context.SystemSegments.Count; i++)
+        {
+            var text = context.SystemSegments[i];
+            if (!text.IsNullOrWhiteSpace()) namedSections.Add(new SystemPromptSection($"legacy#{i}", text));
+        }
         foreach (var contributor in Contributors)
         {
+            var start = draft.SystemSegments.Count;
             try
             {
                 await contributor.ContributeAsync(draft, cancellationToken).ConfigureAwait(false);
@@ -698,10 +706,19 @@ public class ChatFlowCore(
                 Log.Error("Contributor [{0}] failed: {1}", contributor.GetType().Name, ex.Message);
                 return false;
             }
+            var contributorName = contributor.GetType().Name;
+            for (var i = start; i < draft.SystemSegments.Count; i++)
+            {
+                var text = draft.SystemSegments[i];
+                if (text.IsNullOrWhiteSpace()) continue;
+
+                namedSections.Add(new SystemPromptSection($"{contributorName}#{i - start}", text));
+            }
         }
 
         context.SystemSegments.Clear();
         foreach (var segment in draft.SystemSegments) context.SystemSegments.Add(segment);
+        context[ChatContextKeys.SystemSections] = namedSections;
         context.TailSegments.Clear();
         foreach (var segment in draft.TailSegments) context.TailSegments.Add(segment);
         context.SelectedTools.Clear();
@@ -1654,8 +1671,8 @@ public class ChatFlowCore(
     private static void ApplyRequestCapabilities(MessageFlowContext context)
         => context.Options.Capabilities ??= ChatModelCapabilities.Resolve(context.ModelConfig);
 
-    /// <summary>合并稳定段与动态段。只有模型声明历史内能力且协议客户端明确确认支持时，才把稳定段追加为历史末尾的 system 消息；
-    /// 未声明或协议不支持时实际合并到首条 system，并记录 requested/effective/fallbackReason。动态段始终追加到末尾 user。</summary>
+    /// <summary>合并稳定段与动态段。只有模型声明历史内能力且协议客户端明确确认支持时，才把相对上一轮新增或变化的命名段作为 system 消息追加到历史之后；
+    /// 未声明或协议不支持时把当前全部有效段合并到首条 system，并记录 requested/effective/fallbackReason；动态段保留追加到末尾 user 的旧路径。</summary>
     private void FlushSystemSegments(MessageFlowContext context)
     {
         var messages = context.ContextMessages;
@@ -1674,35 +1691,79 @@ public class ChatFlowCore(
                 fallbackReason = support.FallbackReason ?? SystemHistoryFallbackReasons.NotSupported;
             }
         }
+
+        var current = GetCurrentSystemSections(context);
+        var systemState = SystemUpdateComposer.BuildState(current);
+        var previous = LoadCommittedSystemSections(context);
+        IReadOnlyList<String> updates = [];
+        var fullText = String.Empty;
+        Dictionary<String, String> committedState;
+        if (effective == ChatSystemUpdateMode.InHistory)
+        {
+            // 历史内模式把本轮临时尾注（三明治/多轮提醒）与原 TailSegments 一起纳入命名段状态：
+            // 先从原位置摘下临时 system，再按 runtime → 贡献者段 → tail 的稳定顺序统一投递增量。
+            // 这样下一轮历史回放能逐字重建上一轮请求，缓存前缀不会在 user 消息末尾或临时 system 处断开。
+            var stateSections = new List<SystemPromptSection>();
+            stateSections.AddRange(TakeRuntimeSystemSections(messages));
+            stateSections.AddRange(current);
+            for (var i = 0; i < context.TailSegments.Count; i++)
+            {
+                var text = context.TailSegments[i];
+                if (!text.IsNullOrWhiteSpace()) stateSections.Add(new SystemPromptSection($"tail#{i}", text));
+            }
+
+            updates = SystemUpdateComposer.BuildUpdates(previous, stateSections);
+            foreach (var update in updates)
+            {
+                var message = new AiChatMessage { Role = "system", Content = update };
+                message.Items[ChatContextKeys.SystemUpdate] = true;
+                messages.Add(message);
+            }
+            committedState = SystemUpdateComposer.BuildState(stateSections);
+        }
+        else
+        {
+            // 模型声明了历史内能力但协议未确认时，构建历史阶段可能已回放旧的 system 更新；全部撤掉，改为本轮最新完整段合并到顶部。
+            for (var i = messages.Count - 1; i >= 0; i--)
+            {
+                var message = messages[i];
+                if (message.Role.EqualIgnoreCase("system")
+                    && message.Items.TryGetValue(ChatContextKeys.SystemUpdate, out var isUpdate)
+                    && isUpdate is true)
+                    messages.RemoveAt(i);
+            }
+
+            fullText = String.Join("\n\n", systemState.Values);
+            if (!fullText.IsNullOrEmpty())
+            {
+                var system = messages.FirstOrDefault(m => m.Role.EqualIgnoreCase("system"));
+                if (system == null)
+                    messages.Insert(0, new AiChatMessage { Role = "system", Content = fullText });
+                else
+                    AppendContent(system, fullText);
+            }
+            committedState = new(StringComparer.Ordinal);
+        }
+
         var systemSetUpdate = new SystemSetUpdate
         {
             RequestedMode = requested,
             EffectiveMode = effective,
             FallbackReason = fallbackReason,
-            Segments = context.SystemSegments.Count,
-            Applied = context.SystemSegments.Count > 0,
+            Segments = systemState.Count,
+            Applied = effective == ChatSystemUpdateMode.InHistory ? updates.Count > 0 : !fullText.IsNullOrEmpty(),
         };
         context[ChatContextKeys.SystemSetUpdate] = systemSetUpdate;
         context[ChatContextKeys.SystemSetUpdateResult] = systemSetUpdate;
+        // 只有历史内模式才提交当前状态；回退顶部或未声明能力的轮次提交空状态，
+        // 以后切换回历史内模式时本轮全部段按新增投递，避免丢失未在历史中出现过的段。
+        context[ChatContextKeys.SystemSectionsState] = effective == ChatSystemUpdateMode.InHistory
+            ? committedState.ToJson()
+            : SystemUpdateComposer.SerializeState([]);
+        if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
+            messages[0].Items[ChatContextKeys.IsHead] = true;
 
-        if (context.SystemSegments.Count > 0)
-        {
-            var head = String.Join("\n\n", context.SystemSegments);
-            if (effective == ChatSystemUpdateMode.InHistory)
-            {
-                messages.Add(new AiChatMessage { Role = "system", Content = head });
-            }
-            else
-            {
-                var system = messages.FirstOrDefault(m => m.Role == "system");
-                if (system == null)
-                    messages.Insert(0, new AiChatMessage { Role = "system", Content = head });
-                else
-                    AppendContent(system, head);
-            }
-        }
-
-        if (context.TailSegments.Count > 0)
+        if (effective != ChatSystemUpdateMode.InHistory && context.TailSegments.Count > 0)
         {
             var tail = String.Join("\n\n", context.TailSegments);
             var user = messages.LastOrDefault(m => m.Role == "user");
@@ -1711,6 +1772,77 @@ public class ChatFlowCore(
             else
                 AppendContent(user, tail);
         }
+    }
+
+    /// <summary>摘下当前 user 之后、非历史回放标记的临时 system 消息，按原顺序登记为 runtime 命名段</summary>
+    /// <param name="messages">待发送消息列表</param>
+    /// <returns>按原顺序排列的 runtime 命名段</returns>
+    private static List<SystemPromptSection> TakeRuntimeSystemSections(IList<AiChatMessage> messages)
+    {
+        var lastUser = -1;
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            if (messages[i].Role.EqualIgnoreCase("user"))
+            {
+                lastUser = i;
+                break;
+            }
+        }
+
+        var texts = new List<String>();
+        if (lastUser >= 0)
+        {
+            for (var i = messages.Count - 1; i > lastUser; i--)
+            {
+                var message = messages[i];
+                if (!message.Role.EqualIgnoreCase("system")) continue;
+                if (message.Items.TryGetValue(ChatContextKeys.SystemUpdate, out var isUpdate) && isUpdate is true) continue;
+
+                if (message.Content is String text && !text.IsNullOrWhiteSpace()) texts.Insert(0, text);
+                messages.RemoveAt(i);
+            }
+        }
+
+        var list = new List<SystemPromptSection>(texts.Count);
+        for (var i = 0; i < texts.Count; i++)
+            list.Add(new SystemPromptSection($"runtime#{i}", texts[i]));
+        return list;
+    }
+
+    /// <summary>读取本轮命名系统段；没有贡献者或旧调用直接填充 SystemSegments 时按 legacy 序号登记</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <returns>本轮系统段列表</returns>
+    private static IList<SystemPromptSection> GetCurrentSystemSections(MessageFlowContext context)
+    {
+        if (context[ChatContextKeys.SystemSections] is IList<SystemPromptSection> named) return named;
+
+        var list = new List<SystemPromptSection>();
+        for (var i = 0; i < context.SystemSegments.Count; i++)
+        {
+            var text = context.SystemSegments[i];
+            if (!text.IsNullOrWhiteSpace()) list.Add(new SystemPromptSection($"legacy#{i}", text));
+        }
+        return list;
+    }
+
+    /// <summary>读取上一轮助手消息提交的系统段状态；无历史或没有提交记录时为空状态</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <returns>上一轮已提交段状态</returns>
+    private static Dictionary<String, String> LoadCommittedSystemSections(MessageFlowContext context)
+    {
+        var history = context.HistoryMessages;
+        if (history != null)
+        {
+            for (var i = history.Count - 1; i >= 0; i--)
+            {
+                var message = history[i];
+                if (!message.Role.EqualIgnoreCase("assistant")) continue;
+                if (message.SystemSections == null) continue;
+
+                return SystemUpdateComposer.ParseState(message.SystemSections);
+            }
+        }
+        return new(StringComparer.Ordinal);
     }
 
     /// <summary>沿委托链查找协议客户端的历史内系统更新能力；未确认支持的客户端一律回退合并顶部</summary>

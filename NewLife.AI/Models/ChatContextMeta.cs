@@ -173,4 +173,13 @@ public static class ChatContextKeys
 
     /// <summary>本轮思考分段列表（<see cref="ThinkingSegmentDto"/>）。仅包含用户可见的推理文本与耗时</summary>
     public const String ThinkingSegments = "ChatContext.ThinkingSegments";
+    /// <summary>本轮系统提示词命名段列表（<see cref="NewLife.AI.Turns.SystemPromptSection"/>）。稳定名称供跨轮比较增量</summary>
+    public const String SystemSections = "ChatContext.SystemSections";
+
+    /// <summary>本轮提交到助手消息的系统段完整状态 JSON；下一轮据此计算新增、替换和退役</summary>
+    public const String SystemSectionsState = "ChatContext.SystemSectionsState";
+
+    /// <summary>历史内回放或本轮新增的 system 更新消息标记。协议不支持时据此回退移除</summary>
+    public const String SystemUpdate = "ChatContext.SystemUpdate";
+
 }

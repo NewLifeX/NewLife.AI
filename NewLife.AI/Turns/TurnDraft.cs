@@ -11,6 +11,9 @@ public sealed class TurnDraft
     /// <summary>待注入的会话级稳定上下文片段</summary>
     public List<String> SystemSegments { get; } = [];
 
+    /// <summary>待提交的命名系统段。由核心在贡献者执行后按来源登记，稳定段名用于跨轮比较新增、替换或退役</summary>
+    public List<SystemPromptSection> SystemSections { get; } = [];
+
     /// <summary>待注入的轮次级动态上下文片段</summary>
     public List<String> TailSegments { get; } = [];
 

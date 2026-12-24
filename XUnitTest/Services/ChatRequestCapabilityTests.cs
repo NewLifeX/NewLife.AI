@@ -86,15 +86,39 @@ public class ChatRequestCapabilityTests
     }
 
     [Fact]
-    [DisplayName("内置协议客户端均未确认支持历史内 system—真实协议路径一律合并顶部并回退")]
-    public void SystemHistory_NoBuiltinProtocolClientClaimsSupport()
+    [DisplayName("仅 DeepSeek 客户端确认 Flash 系列历史内 system—其他内置协议客户端不误报")]
+    public void SystemHistory_DeepSeekClientConfirmsOnlyFlashModels()
     {
         var claimants = typeof(ChatRequestCapabilities).Assembly.GetTypes()
             .Where(t => t.IsClass && !t.IsAbstract && typeof(ISystemHistorySupport).IsAssignableFrom(t))
             .Select(t => t.FullName)
             .ToList();
 
-        Assert.Empty(claimants);
+        Assert.Equal([typeof(NewLife.AI.Clients.OpenAI.DeepSeekChatClient).FullName], claimants);
+
+        using var client = new NewLife.AI.Clients.OpenAI.DeepSeekChatClient("test-key");
+        var support = Assert.IsAssignableFrom<ISystemHistorySupport>(client);
+        Assert.True(support.GetSystemHistorySupport("deepseek-flash").Supported);
+        Assert.True(support.GetSystemHistorySupport("deepseek-v4.1-flash").Supported);
+        Assert.False(support.GetSystemHistorySupport("deepseek-v4-pro").Supported);
+        Assert.False(support.GetSystemHistorySupport("qwen3.6-plus").Supported);
+    }
+
+    [Theory]
+    [InlineData("deepseek-flash", null, true)]
+    [InlineData("deepseek-v4.1-flash", null, true)]
+    [InlineData("deepseek-v4-pro", null, false)]
+    [InlineData("deepseek-flash", "{\"SystemUpdateMode\":\"auto\"}", false)]
+    [InlineData("deepseek-flash", "{\"SystemUpdateMode\":\"in-history\"}", true)]
+    [DisplayName("能力默认值_DeepSeekFlash默认历史内_显式关闭或其他模型回退")]
+    public void Resolve_DeepSeekFlashDefaultInHistory(String code, String? settings, Boolean expected)
+    {
+        var model = new ModelConfig { Code = code, Settings = settings };
+
+        var capabilities = ChatModelCapabilities.Resolve(model);
+
+        Assert.Equal(expected, capabilities.SystemInHistory);
+        Assert.Equal(expected ? ChatSystemUpdateMode.InHistory : ChatSystemUpdateMode.MergeAtTop, capabilities.SystemMode);
     }
 
     [Theory]
@@ -151,14 +175,16 @@ public class ChatRequestCapabilityTests
         var chatRequest = Assert.IsType<ChatRequest>(client.LastRequest);
         Assert.Equal(ChatSystemUpdateMode.InHistory, chatRequest.Capabilities!.SystemMode);
         var messages = chatRequest.Messages;
-        Assert.Equal(5, messages.Count);
+        Assert.Equal(6, messages.Count);
         Assert.Equal("system", messages[0].Role);
         Assert.Equal("BASE", messages[0].Content as String);
         Assert.Equal("assistant", messages[2].Role);
-        Assert.Equal("q2\n\nTAIL", messages[3].Content as String);
-        var appended = messages[^1];
-        Assert.Equal("system", appended.Role);
-        Assert.Equal("UPDATE", appended.Content as String);
+        Assert.Equal("q2", messages[3].Content as String);
+        Assert.Equal("system", messages[4].Role);
+        Assert.Equal("UPDATE", messages[4].Content as String);
+        var tail = messages[5];
+        Assert.Equal("system", tail.Role);
+        Assert.Equal("TAIL", tail.Content as String);
 
         var record = Assert.IsType<SystemSetUpdate>(chatRequest[ChatContextKeys.SystemSetUpdate]);
         Assert.Equal(ChatSystemUpdateMode.InHistory, record.RequestedMode);

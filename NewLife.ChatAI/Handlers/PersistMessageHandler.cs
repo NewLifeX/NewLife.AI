@@ -120,6 +120,9 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
                 if (errorDetail.IsNullOrEmpty()) errorDetail = context.CancelMessage;
                 ApplyUsageToMessage(assistantMsg, context.Usage, context.HasError, errorDetail);
                 ApplyRequestParams(assistantMsg, context.ModelConfig, context);
+                // 保存本轮系统提示词命名段的完整状态；下一轮按状态差量把新增、替换和退役作为历史内 system 更新投递。
+                if (context[ChatContextKeys.SystemSectionsState] is String systemSections)
+                    assistantMsg.SystemSections = systemSections;
 
                 // 轮次状态：错误 → 失败；调用方取消 → 取消；其余正常保存 → 已完成。
                 // 后台停止不经过调用方令牌，完成后由 OnBackgroundCompleteAsync 按任务终态校正。

@@ -102,6 +102,14 @@ public partial class ChatMessage
     [BindColumn("ContextMeta", "请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源", "", ItemType = "json", ShowIn = "Auto,-List,-Search")]
     public String? ContextMeta { get => _ContextMeta; set { if (OnPropertyChanging("ContextMeta", value)) { _ContextMeta = value; OnPropertyChanged("ContextMeta"); } } }
 
+    private String? _SystemSections;
+    /// <summary>系统提示词段状态。role=assistant时存本轮提交的命名段完整状态 JSON，用于下一轮计算历史内 system 增量</summary>
+    [DisplayName("系统提示词段状态")]
+    [Description("系统提示词段状态。role=assistant时存本轮提交的命名段完整状态 JSON，用于下一轮计算历史内 system 增量")]
+    [DataObjectField(false, false, true, -1)]
+    [BindColumn("SystemSections", "系统提示词段状态。role=assistant时存本轮提交的命名段完整状态 JSON，用于下一轮计算历史内 system 增量", "", ItemType = "json", ShowIn = "Auto,-List,-Search")]
+    public String? SystemSections { get => _SystemSections; set { if (OnPropertyChanging("SystemSections", value)) { _SystemSections = value; OnPropertyChanged("SystemSections"); } } }
+
     private NewLife.AI.Models.ThinkingMode _ThinkingMode;
     /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
     [DisplayName("思考模式")]
@@ -326,6 +334,7 @@ public partial class ChatMessage
             "SystemTail" => _SystemTail,
             "Tools" => _Tools,
             "ContextMeta" => _ContextMeta,
+            "SystemSections" => _SystemSections,
             "ThinkingMode" => _ThinkingMode,
             "Attachments" => _Attachments,
             "SkillNames" => _SkillNames,
@@ -367,6 +376,7 @@ public partial class ChatMessage
                 case "SystemTail": _SystemTail = value?.ToString(); break;
                 case "Tools": _Tools = value?.ToString(); break;
                 case "ContextMeta": _ContextMeta = value?.ToString(); break;
+                case "SystemSections": _SystemSections = value?.ToString(); break;
                 case "ThinkingMode": _ThinkingMode = (NewLife.AI.Models.ThinkingMode)value.ToInt(); break;
                 case "Attachments": _Attachments = value?.ToString(); break;
                 case "SkillNames": _SkillNames = value?.ToString(); break;
@@ -493,6 +503,9 @@ public partial class ChatMessage
         /// <summary>请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源</summary>
         public static readonly Field ContextMeta = FindByName("ContextMeta");
 
+        /// <summary>系统提示词段状态。role=assistant时存本轮提交的命名段完整状态 JSON，用于下一轮计算历史内 system 增量</summary>
+        public static readonly Field SystemSections = FindByName("SystemSections");
+
         /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
         public static readonly Field ThinkingMode = FindByName("ThinkingMode");
 
@@ -603,6 +616,9 @@ public partial class ChatMessage
 
         /// <summary>请求元数据。JSON：版本、头/中/尾/工具哈希、历史消息Id、压缩/截断标记、模型参数、分段来源</summary>
         public const String ContextMeta = "ContextMeta";
+
+        /// <summary>系统提示词段状态。role=assistant时存本轮提交的命名段完整状态 JSON，用于下一轮计算历史内 system 增量</summary>
+        public const String SystemSections = "SystemSections";
 
         /// <summary>思考模式。Auto=0自动, Think=1思考, Fast=2快速</summary>
         public const String ThinkingMode = "ThinkingMode";

@@ -21,7 +21,7 @@ namespace NewLife.AI.Clients.OpenAI;
 [AiClientModel("deepseek-v4-pro", "DeepSeek V4 Pro", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 9.108, OutputPrice = 27.324, CachedInputPrice = 0.3036)]
 [AiClientModel("deepseek-v4-flash", "DeepSeek V4 Flash", Code = "DeepSeek", Thinking = true, FunctionCalling = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 2.07, OutputPrice = 8.28, CachedInputPrice = 0.0414)]
 [AiClientModel("deepseek-v4-flash-vision-exp", "DeepSeek V4 Flash Vision", Code = "DeepSeek", Thinking = true, FunctionCalling = true, Vision = true, ContextLength = 1048576, MaxOutputTokens = 393216, ReasoningEfforts = "low,high,max", InputPrice = 2.07, OutputPrice = 8.28, CachedInputPrice = 0.0414)]
-public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
+public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient, ISystemHistorySupport
 {
     #region 属性
     /// <inheritdoc/>
@@ -42,6 +42,17 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient
     #endregion
 
     #region 辅助
+    /// <summary>探测 DeepSeek Flash 系列的历史内系统更新能力。只有已知支持该语义的模型才确认，其余一律保守回退</summary>
+    /// <param name="model">本次请求的模型编码；为空时使用客户端默认模型</param>
+    /// <returns>能力探测结果</returns>
+    public SystemHistorySupport GetSystemHistorySupport(String? model)
+    {
+        var code = model.IsNullOrWhiteSpace() ? _options.Model : model;
+        return SystemHistoryModels.IsDeepSeekFlash(code)
+            ? SystemHistorySupport.Enabled
+            : SystemHistorySupport.Unsupported(SystemHistoryFallbackReasons.NotSupported);
+    }
+
     /// <summary>构建 DeepSeek 专属请求体</summary>
     /// <remarks>
     /// 在标准 OpenAI 请求基础上做两项调整：
