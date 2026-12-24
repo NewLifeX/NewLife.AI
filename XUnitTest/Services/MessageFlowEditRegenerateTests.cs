@@ -171,6 +171,69 @@ public class MessageFlowEditRegenerateTests : IClassFixture<ChatAIWebAppFactory>
     }
 
     [DatabaseFact]
+    [DisplayName("并发：普通生成进行中编辑历史消息会等待整轮结束，不删除正在写入的助手消息")]
+    public async Task EditAndResend_WaitsForActiveTurn()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var original = AddUserMessage(conversation.Id, "ORIGINAL_Q1_WAIT", model);
+        var previous = AddAssistantMessage(conversation.Id, "ORIGINAL_A1_WAIT", model);
+        var client = new GatedChatClient("新回答");
+        try
+        {
+            using var handlerServices = CreateHandlerServices(setting);
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+
+            var firstTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id,
+                    new SendMessageRequest("第二轮", ThinkingMode.Auto, null), 1, CancellationToken.None))
+                {
+                }
+            });
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var activeBeforeEdit = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(4, activeBeforeEdit.Count);
+
+            var editEvents = new ConcurrentQueue<ChatStreamEvent>();
+            var editTask = Task.Run(async () =>
+            {
+                await foreach (var ev in flow.EditAndResendStreamAsync(original.Id, "编辑后的问题", 1, CancellationToken.None))
+                    editEvents.Enqueue(ev);
+            });
+            await Task.Delay(200);
+
+            // 仍在生成的第一轮持有会话锁：编辑不得先删消息、改原文或进入模型。
+            Assert.Equal(1, Volatile.Read(ref client.Calls));
+            Assert.False(editTask.IsCompleted);
+            var duringEdit = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(4, duringEdit.Count);
+            Assert.Equal("ORIGINAL_Q1_WAIT", DbChatMessage.FindById(original.Id)!.Content);
+            Assert.Equal(TurnStatus.Running, DbChatMessage.FindById(activeBeforeEdit[3].Id)!.TurnStatus);
+
+            client.Release.TrySetResult(true);
+            await Task.WhenAll(firstTask, editTask).WaitAsync(TimeSpan.FromSeconds(20));
+
+            Assert.Equal(2, Volatile.Read(ref client.Calls));
+            AssertNoError(editEvents.ToArray());
+            var active = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(2, active.Count);
+            Assert.Equal(original.Id, active[0].Id);
+            Assert.Equal("编辑后的问题", active[0].Content);
+            Assert.Equal("新回答", active[1].Content);
+            Assert.True(previous.Id > original.Id);
+        }
+        finally
+        {
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
     [DisplayName("非流式重生成失败—完成处理器收口为 Failed，不留 Running 占位")]
     public async Task RegenerateMessage_ProviderFailure_PersistsFailed()
     {

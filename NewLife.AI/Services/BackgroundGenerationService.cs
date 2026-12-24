@@ -89,8 +89,8 @@ public class BackgroundGenerationService(ILog log)
 
         if (_tasks.TryGetValue(messageId, out var task))
         {
-            task.Run.TryCancel();
-            task.Status = BackgroundTaskStatus.Cancelled;
+            // 已完成/已失败的任务在保留期内仍可查询；迟到的停止请求不能把终态伪装成取消。
+            if (task.Run.TryCancel()) task.Status = BackgroundTaskStatus.Cancelled;
         }
     }
 

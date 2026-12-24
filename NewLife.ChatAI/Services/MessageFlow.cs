@@ -120,6 +120,25 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     protected static ValueTask<IDisposable> LockConversationAsync(Int64 conversationId, CancellationToken cancellationToken = default)
         => _conversationGates.LockAsync($"conversation:{conversationId}", cancellationToken);
 
+    /// <summary>会话互斥租约。HTTP 连接只负责订阅；生成任务启动后由独立生产任务持有锁直到终态落库。</summary>
+    private sealed class ConversationTurnLease(IDisposable gate) : IDisposable
+    {
+        private IDisposable? _gate = gate;
+        private Int32 _transferred;
+
+        /// <summary>把锁的所有权交给独立生产任务。原调用方的 using 不再释放，由生产任务在终态收尾后释放。</summary>
+        public void Transfer() => Volatile.Write(ref _transferred, 1);
+
+        /// <summary>由当前持有者释放会话锁，重复调用只生效一次。</summary>
+        public void Release() => Interlocked.Exchange(ref _gate, null)?.Dispose();
+
+        /// <summary>原调用方退出时仅在尚未移交所有权的情况下释放，避免断线订阅提前放锁。</summary>
+        public void Dispose()
+        {
+            if (Volatile.Read(ref _transferred) == 0) Release();
+        }
+    }
+
     /// <summary>创建模型客户端。派生类可覆盖，用于测试或替换客户端实现。</summary>
     /// <param name="model">模型配置</param>
     /// <returns>客户端实例；不可用时返回 null</returns>
@@ -406,9 +425,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (regeneration == null) return null;
         if (GetTurnRun(messageId) is { Status: TurnStatus.Running }) return null;
 
+        var located = DbChatMessage.FindById(messageId);
+        using var conversationLease = located != null
+            ? new ConversationTurnLease(await LockConversationAsync(located.ConversationId, cancellationToken).ConfigureAwait(false))
+            : null;
+
         // Step1: 验证参数与准备
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.Regenerate;
+        flow[ChatContextKeys.FreshSnapshot] = true;
         if (flow.Error != null) return null;
 
         // 原地重置旧回复：保留消息编号与排序位置，后续消息不受影响；上下文只取该消息之前的历史
@@ -464,7 +489,17 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <returns>SSE 事件流</returns>
     public virtual async IAsyncEnumerable<ChatStreamEvent> EditAndResendStreamAsync(Int64 messageId, String newContent, IReadOnlyList<String>? attachmentIds, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken, ChatEnvironment? environment = null)
     {
-        // Step 1: 验证参数与准备
+        // Step 1: 验证参数并取得会话互斥。编辑会删除后续消息，必须与同会话生成整轮串行，
+        // 否则用户在第一轮仍在生成时编辑历史消息，会删掉正在写入的助手占位或交错改写上下文。
+        var probe = CreateFlowContext(messageId, "user", null, null, userId);
+        if (probe.Error != null)
+        {
+            yield return ChatStreamEvent.ErrorEvent(probe.Error.Code, probe.Error.Message);
+            yield break;
+        }
+
+        using var conversationLease = new ConversationTurnLease(
+            await LockConversationAsync(probe.UserMessage!.ConversationId, cancellationToken).ConfigureAwait(false));
         var flow = CreateFlowContext(messageId, "user", null, null, userId);
         flow.Kind = FlowKind.EditAndResendStream;
         flow["NewUserContent"] = newContent;
@@ -505,7 +540,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         // Step3: 执行轮次插件位与步骤循环（持久化由 PersistMessageHandler 完成处理器完成），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
-        await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, null, cancellationToken).ConfigureAwait(false))
+        await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, null, conversationLease, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
 
@@ -532,9 +567,21 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             yield break;
         }
 
-        // Step 1: 验证参数与准备
+        // 同一会话整轮串行；重生成会重置并重写消息，不能与仍在生成的任务并行。
+        var probe = CreateFlowContext(messageId, "assistant", null, null, userId);
+        if (probe.Error != null)
+        {
+            yield return ChatStreamEvent.ErrorEvent(probe.Error.Code, probe.Error.Message);
+            yield break;
+        }
+
+        using var conversationLease = new ConversationTurnLease(
+            await LockConversationAsync(probe.AssistantMessage!.ConversationId, cancellationToken).ConfigureAwait(false));
+
+        // Step 1: 在会话锁内重新读取最新消息并准备
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.RegenerateStream;
+        flow[ChatContextKeys.FreshSnapshot] = true;
         if (flow.Error != null)
         {
             yield return ChatStreamEvent.ErrorEvent(flow.Error.Code, flow.Error.Message);
@@ -570,7 +617,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         // Step3: 执行轮次插件位与步骤循环（持久化由 PersistMessageHandler 完成处理器完成），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
-        await foreach (var ev in RunChainAsync(flow, assistantMessage.Id, null, cancellationToken).ConfigureAwait(false))
+        await foreach (var ev in RunChainAsync(flow, assistantMessage.Id, null, conversationLease, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
 
@@ -608,18 +655,18 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     public virtual async IAsyncEnumerable<ChatStreamEvent> StreamMessageAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         IDisposable? gate = null;
-        IDisposable? conversationGate = null;
+        ConversationTurnLease? conversationLease = null;
         if (!request.ClientRequestId.IsNullOrEmpty())
             gate = await _requestGates.LockAsync($"{conversationId}:{request.ClientRequestId}", cancellationToken).ConfigureAwait(false);
         try
         {
-            conversationGate = await LockConversationAsync(conversationId, cancellationToken).ConfigureAwait(false);
-            await foreach (var ev in StreamMessageCoreAsync(conversationId, request, userId, cancellationToken).ConfigureAwait(false))
+            conversationLease = new ConversationTurnLease(await LockConversationAsync(conversationId, cancellationToken).ConfigureAwait(false));
+            await foreach (var ev in StreamMessageCoreAsync(conversationId, request, userId, conversationLease, cancellationToken).ConfigureAwait(false))
                 yield return ev;
         }
         finally
         {
-            conversationGate?.Dispose();
+            conversationLease?.Dispose();
             gate?.Dispose();
         }
     }
@@ -630,7 +677,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="userId">当前用户编号</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>SSE 事件流</returns>
-    private async IAsyncEnumerable<ChatStreamEvent> StreamMessageCoreAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamEvent> StreamMessageCoreAsync(Int64 conversationId, SendMessageRequest request, Int32 userId, ConversationTurnLease conversationLease, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var clientRequestId = request.ClientRequestId;
         var requestHash = clientRequestId.IsNullOrEmpty() ? null : ComputeRequestHash(request);
@@ -751,13 +798,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 记录请求选项供 Handler 读取
         if (request.Options is { Count: > 0 })
         {
+            flow["RequestOptions"] = new Dictionary<String, Object?>(request.Options);
             foreach (var kv in request.Options)
                 flow[kv.Key] = kv.Value;
         }
 
         // Step3: 执行轮次插件位与步骤循环（准入 → 准备 → 模型/工具 → 校验 → 完成处理器），
         // 由 RunChainAsync 统一处理后台/前台双分支回放与 message_done 收尾
-        await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, span, cancellationToken).ConfigureAwait(false))
+        await foreach (var ev in RunChainAsync(flow, assistantMsg.Id, span, conversationLease, cancellationToken).ConfigureAwait(false))
             yield return ev;
     }
 
@@ -909,7 +957,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="ambientSpan">入口已让出执行权（message_start 已 yield）前的追踪埋点。async iterator 跨 yield 不保留 AsyncLocal，
     /// 前台生成任务启动前需重新挂载；无则传 null</param>
     /// <param name="cancellationToken">取消令牌</param>
-    private async IAsyncEnumerable<ChatStreamEvent> RunChainAsync(MessageFlowContext flow, Int64 messageId, ISpan? ambientSpan, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<ChatStreamEvent> RunChainAsync(MessageFlowContext flow, Int64 messageId, ISpan? ambientSpan, ConversationTurnLease? conversationLease, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var useBackground = backgroundService != null && setting.BackgroundGeneration;
         if (useBackground)
@@ -919,7 +967,19 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             backgroundService!.Register(
                 messageId,
                 ExecuteBackgroundStreamAsync(flow, messageId, CancellationToken.None),
-                task => OnBackgroundCompleteAsync(task, flow));
+                async task =>
+                {
+                    try
+                    {
+                        await OnBackgroundCompleteAsync(task, flow).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        // 后台任务先写完终态和兜底消息，再交给同会话下一轮进入。
+                        conversationLease?.Release();
+                    }
+                });
+            conversationLease?.Transfer();
 
             var hasError = false;
             var hasDone = false;
@@ -963,7 +1023,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
                 // 只有显式停止（/stop → TurnRun.TryCancel）会取消本轮令牌。
                 if (ambientSpan != null) DefaultSpan.Current = ambientSpan;
                 var run = _turnHost.GetOrCreateRun(messageId, flow.Conversation?.Id ?? 0);
-                _ = ProduceForegroundAsync(flow, run);
+                _ = ProduceForegroundAsync(flow, run, conversationLease);
+                conversationLease?.Transfer();
                 await foreach (var ev in run.ReadEventsAsync(0, cancellationToken).ConfigureAwait(false))
                     yield return ev;
             }
@@ -982,7 +1043,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <summary>前台轮次生产任务。把事件写入运行记录并在提交后写入唯一成功终态；失败与取消走统一终态。</summary>
     /// <param name="flow">流程上下文</param>
     /// <param name="run">本轮运行记录</param>
-    private async Task ProduceForegroundAsync(MessageFlowContext flow, TurnRun run)
+    /// <param name="conversationLease">会话互斥租约，生产任务在终态收尾后释放</param>
+    private async Task ProduceForegroundAsync(MessageFlowContext flow, TurnRun run, ConversationTurnLease? conversationLease)
     {
         using var liveness = _turnLiveness?.Begin(run.MessageId);
         var token = run.CancellationToken;
@@ -1040,6 +1102,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         }
         finally
         {
+            conversationLease?.Release();
             // 完成后保留 5 分钟供跨请求回放；新轮次覆盖同一消息编号时只清理自己这一份记录
             var host = _turnHost;
             var messageId = run.MessageId;
@@ -1664,6 +1727,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 
         context.HasError = true;
         context.FinishReason = "error";
+        context.CancelCode ??= ev.Code;
+        context.CancelMessage ??= ev.Message;
         if (context is MessageFlowContext flow) flow.DeferredError = ev;
 
         return ev;

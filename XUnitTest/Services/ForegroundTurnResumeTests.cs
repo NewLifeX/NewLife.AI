@@ -105,6 +105,68 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
     }
 
     [DatabaseFact]
+    [DisplayName("前台断线—会话互斥仍由生产任务持有，同会话第二条消息不得在首轮结束前进入模型")]
+    public async Task StreamMessage_SubscriptionCancelled_SecondSendWaitsForProducer()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var previousBackground = setting.BackgroundGeneration;
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var client = new GatedChatClient("互斥测试回答");
+
+        try
+        {
+            setting.BackgroundGeneration = false;
+            var persist = new PersistMessageHandler(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
+                .BuildServiceProvider();
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var first = new SendMessageRequest("第一轮", ThinkingMode.Auto, null) { ClientRequestId = "serial-first-" + Guid.NewGuid().ToString("N") };
+            var second = new SendMessageRequest("第二轮", ThinkingMode.Auto, null) { ClientRequestId = "serial-second-" + Guid.NewGuid().ToString("N") };
+
+            using var subscription = new CancellationTokenSource();
+            var consumeTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id, first, 1, subscription.Token)) { }
+            });
+
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(1, client.Calls);
+            subscription.Cancel();
+            await consumeTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var beforeSecond = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count;
+
+            // 第一条连接已断开，但独立生产任务仍在等待模型。第二条消息必须等待同一会话锁，
+            // 不能在首轮结束前插入消息或并行进入模型。
+            var secondTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id, second, 1, CancellationToken.None)) { }
+            });
+            await Task.Delay(200);
+            Assert.Equal(1, client.Calls);
+            Assert.Equal(beforeSecond, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+            Assert.False(secondTask.IsCompleted);
+
+            client.Release.TrySetResult(true);
+            await secondTask.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(2, client.Calls);
+
+            var messages = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id);
+            Assert.Equal(2, messages.Count(e => e.Role == "assistant" && e.TurnStatus == TurnStatus.Completed));
+        }
+        finally
+        {
+            setting.BackgroundGeneration = previousBackground;
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
     [DisplayName("前台停止—取消正在等待的模型调用且不补发成功终态")]
     public async Task StopGenerate_Foreground_CancelsWithoutDone()
     {
@@ -145,6 +207,60 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
             await foreach (var ev in flow.AttachTurnAsync(assistantId))
                 events.Add(ev);
             Assert.DoesNotContain(events, e => e.Type == "message_done");
+        }
+        finally
+        {
+            setting.BackgroundGeneration = previousBackground;
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("前台在门禁等待时停止—完成处理器仍收口，消息不能停留在进行中")]
+    public async Task StopGenerate_DuringGate_PersistsCancelled()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var previousBackground = setting.BackgroundGeneration;
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var gate = new BlockingGate();
+        var client = new GatedChatClient("不应调用模型");
+        var completion = new RecordingCompletedHandler();
+
+        try
+        {
+            setting.BackgroundGeneration = false;
+            var persist = new PersistMessageHandler(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<ITurnGate>(gate)
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
+                .AddSingleton<ITurnCompletedHandler>(completion)
+                .BuildServiceProvider();
+            var flow = new TestFlow(modelService, setting, client, handlerServices);
+            var request = new SendMessageRequest("门禁等待中停止", ThinkingMode.Auto, null) { ClientRequestId = "gate-stop-" + Guid.NewGuid().ToString("N") };
+
+            var consumeTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id, request, 1, CancellationToken.None)) { }
+            });
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var assistantId = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Last(e => e.Role == "assistant").Id;
+            Assert.Equal(TurnStatus.Running, DbChatMessage.FindById(assistantId)!.TurnStatus);
+
+            await flow.StopGenerateAsync(assistantId, CancellationToken.None);
+            await consumeTask.WaitAsync(TimeSpan.FromSeconds(10));
+            var run = await WaitForTerminalRunAsync(flow, assistantId);
+            Assert.NotNull(run);
+            Assert.Equal(TurnStatus.Cancelled, run!.Status);
+            Assert.Equal(0, client.Calls);
+            // 显式停止会先把 TurnRun 迁到取消终态，再等待生产任务结束；完成处理器与落库允许稍晚，
+            // 但必须在有限时间内收口，不能一直停留在 Running。
+            await WaitUntilAsync(() => completion.Calls == 1 && completion.LastStatus == TurnStatus.Cancelled);
+            await WaitUntilAsync(() => DbChatMessage.FindById(assistantId)?.TurnStatus == TurnStatus.Cancelled);
+            Assert.Equal("CANCELLED", DbChatMessage.FindById(assistantId)!.ErrorCode);
         }
         finally
         {
@@ -222,6 +338,65 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
             Assert.Equal("后台完成回答", stored!.Content);
             var storedUser = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).First(e => e.Role == "user");
             Assert.Contains("TestFlow", storedUser.ContextMeta);
+        }
+        finally
+        {
+            setting.BackgroundGeneration = previousBackground;
+            client.Release.TrySetResult(true);
+            Cleanup(conversation.Id);
+        }
+    }
+
+    [DatabaseFact]
+    [DisplayName("后台断线—后台生成收尾前同会话第二条消息必须等待，生产任务结束后正常释放锁")]
+    public async Task StreamMessage_BackgroundSubscriptionCancelled_SecondSendWaitsForProducer()
+    {
+        var services = _factory.Services;
+        var modelService = services.GetRequiredService<ModelService>();
+        var setting = services.GetRequiredService<ChatSetting>();
+        var background = services.GetRequiredService<BackgroundGenerationService>();
+        var previousBackground = setting.BackgroundGeneration;
+        var model = FindEnabledModel(modelService);
+        var conversation = CreateConversation(model);
+        var client = new GatedChatClient("后台互斥回答");
+
+        try
+        {
+            setting.BackgroundGeneration = true;
+            var persist = new PersistMessageHandler(setting);
+            using var handlerServices = new ServiceCollection()
+                .AddSingleton<ITurnContributor>(persist)
+                .AddSingleton<ITurnCompletedHandler>(persist)
+                .AddSingleton<ITurnHost>(new CompositeTurnHost(new InMemoryTurnHost(), background))
+                .BuildServiceProvider();
+            var flow = new TestFlow(modelService, setting, client, handlerServices, background);
+            var first = new SendMessageRequest("后台第一轮", ThinkingMode.Auto, null) { ClientRequestId = "bg-serial-first-" + Guid.NewGuid().ToString("N") };
+            var second = new SendMessageRequest("后台第二轮", ThinkingMode.Auto, null) { ClientRequestId = "bg-serial-second-" + Guid.NewGuid().ToString("N") };
+
+            using var subscription = new CancellationTokenSource();
+            var firstTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id, first, 1, subscription.Token)) { }
+            });
+            await client.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            subscription.Cancel();
+            await firstTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var beforeSecond = DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count;
+
+            var secondTask = Task.Run(async () =>
+            {
+                await foreach (var _ in flow.StreamMessageAsync(conversation.Id, second, 1, CancellationToken.None)) { }
+            });
+            await Task.Delay(200);
+            Assert.Equal(1, client.Calls);
+            Assert.Equal(beforeSecond, DbChatMessage.FindAllByConversationIdOrdered(conversation.Id).Count);
+            Assert.False(secondTask.IsCompleted);
+
+            client.Release.TrySetResult(true);
+            await secondTask.WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(2, client.Calls);
+            await WaitUntilAsync(() => DbChatMessage.FindAllByConversationIdOrdered(conversation.Id)
+                .Count(e => e.Role == "assistant" && e.TurnStatus == TurnStatus.Completed) == 2);
         }
         finally
         {
@@ -355,14 +530,18 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
 
     private sealed class GatedChatClient(String reply) : IChatClient
     {
+        private Int32 _calls;
+
         public TaskCompletionSource<Boolean> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<Boolean> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Int32 Calls => Volatile.Read(ref _calls);
 
         public Task<IChatResponse> GetResponseAsync(IChatRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
 
         public async IAsyncEnumerable<IChatResponse> GetStreamingResponseAsync(IChatRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _calls);
             Entered.TrySetResult(true);
             await Release.Task.WaitAsync(cancellationToken);
 
@@ -388,5 +567,30 @@ public class ForegroundTurnResumeTests : IClassFixture<ChatAIWebAppFactory>
         }
 
         public void Dispose() { }
+    }
+
+    private sealed class BlockingGate : ITurnGate
+    {
+        public TaskCompletionSource<Boolean> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async ValueTask<TurnGateResult> CheckAsync(TurnGateContext context, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult(true);
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return TurnGateResult.Allow();
+        }
+    }
+
+    private sealed class RecordingCompletedHandler : ITurnCompletedHandler
+    {
+        public Int32 Calls;
+        public TurnStatus? LastStatus;
+
+        public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Calls);
+            LastStatus = completed.Status;
+            return ValueTask.CompletedTask;
+        }
     }
 }

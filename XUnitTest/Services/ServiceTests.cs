@@ -263,6 +263,22 @@ public class ServiceTests
     }
 
     [Fact]
+    [DisplayName("BackgroundGenerationService—完成后迟到的 Stop 不把 Completed 改成 Cancelled")]
+    public async Task BackgroundGenerationService_StopAfterCompletion_KeepsCompleted()
+    {
+        var svc = new BackgroundGenerationService(Logger.Null);
+        svc.Register(3002, EmptyStream());
+        for (var i = 0; i < 50 && svc.GetTask(3002)?.Status == BackgroundTaskStatus.Running; i++)
+            await Task.Delay(20);
+
+        svc.Stop(3002);
+
+        var task = svc.GetTask(3002)!;
+        Assert.Equal(BackgroundTaskStatus.Completed, task.Status);
+        Assert.Equal(TurnStatus.Completed, task.Run.Status);
+    }
+
+    [Fact]
     [DisplayName("BackgroundGenerationService—content_delta 事件累积到 ContentBuilder")]
     public async Task BackgroundGenerationService_ContentDelta_Accumulated()
     {
