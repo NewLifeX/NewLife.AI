@@ -434,6 +434,8 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.Regenerate;
         flow[ChatContextKeys.FreshSnapshot] = true;
+        // 同一助手消息可被多次重生成，每次都是新的计费用量；唯一来源保留每轮记录并避免被“按消息幂等”吞掉
+        flow[ChatContextKeys.UsageSource] = "Chat.Regenerate:" + Guid.NewGuid().ToString("N").Substring(0, 16);
         if (flow.Error != null) return null;
 
         // 原地重置旧回复：保留消息编号与排序位置，后续消息不受影响；上下文只取该消息之前的历史
@@ -582,6 +584,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         var flow = CreateFlowContext(messageId, "assistant", null, null, userId);
         flow.Kind = FlowKind.RegenerateStream;
         flow[ChatContextKeys.FreshSnapshot] = true;
+        flow[ChatContextKeys.UsageSource] = "Chat.Regenerate:" + Guid.NewGuid().ToString("N").Substring(0, 16);
         if (flow.Error != null)
         {
             yield return ChatStreamEvent.ErrorEvent(flow.Error.Code, flow.Error.Message);
@@ -631,6 +634,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         msg.ToolNames = null;
         msg.ToolCalls = null;
         msg.ServerToolCalls = null;
+        msg.ArticleIds = null;
         msg.ModelName = null;
         msg.MaxTokens = 0;
         msg.Temperature = 0;
