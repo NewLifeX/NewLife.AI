@@ -48,6 +48,9 @@ public enum ChatSystemUpdateMode
 
     /// <summary>保留初始 system，将新增 system 段追加到历史中</summary>
     InHistory = 1,
+
+    /// <summary>保留初始 system，把会变化的上下文作为带来源标记的 user 角色提醒追加到当前输入之后</summary>
+    AppendReminder = 2,
 }
 
 /// <summary>工具新增投递方式</summary>

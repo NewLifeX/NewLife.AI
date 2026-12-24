@@ -1757,6 +1757,12 @@ public class ChatFlowCore(
         var messages = context.ContextMessages;
         if (messages == null || messages.Count == 0) return;
 
+        if (context[ChatContextKeys.AppendOnlyPrompt] is true)
+        {
+            FlushAppendOnly(context, messages);
+            return;
+        }
+
         var capabilities = context.Options.Capabilities ?? ChatRequestCapabilities.Conservative;
         var requested = capabilities.SystemMode;
         var effective = requested;
@@ -1851,6 +1857,69 @@ public class ChatFlowCore(
             else
                 AppendContent(user, tail);
         }
+    }
+
+    /// <summary>追加式投递：稳定上下文变化时追加一份完整快照，当前轮的临时上下文每轮单独追加。
+    /// 旧历史、首条 system 和工具表均不改写；两条正文都保存到助手状态，供下一轮逐字回放。</summary>
+    /// <param name="context">消息流上下文</param>
+    /// <param name="messages">待发送消息</param>
+    private static void FlushAppendOnly(MessageFlowContext context, IList<AiChatMessage> messages)
+    {
+        // 旧格式转换或入口混用时可能还留着历史内 system 增量；新路径只用 user 角色提醒。
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            var message = messages[i];
+            if (message.Role.EqualIgnoreCase("system")
+                && message.Items.TryGetValue(ChatContextKeys.SystemUpdate, out var isUpdate)
+                && isUpdate is true)
+                messages.RemoveAt(i);
+        }
+
+        var runtime = TakeRuntimeSystemSections(messages);
+        var current = GetCurrentSystemSections(context);
+        var baseline = messages.FirstOrDefault(e => e.Role.EqualIgnoreCase("system"))?.Content as String;
+        var stable = String.Join("\n\n", current.Select(e => e.Text?.Trim()).Where(e => !e.IsNullOrWhiteSpace()));
+        var turnParts = runtime.Select(e => e.Text).Concat(context.TailSegments)
+            .Select(e => e?.Trim()).Where(e => !e.IsNullOrWhiteSpace()).ToList();
+        var turn = String.Join("\n\n", turnParts);
+
+        var previous = LoadCommittedSystemSections(context);
+        var hadSnapshot = previous.TryGetValue(PromptReminder.StableStateKey, out var previousStable);
+        if ((!hadSnapshot && !stable.IsNullOrWhiteSpace()) || (hadSnapshot && !String.Equals(previousStable, stable, StringComparison.Ordinal)))
+        {
+            messages.Add(new AiChatMessage
+            {
+                Role = "user",
+                Content = PromptReminder.RenderSnapshot(stable, PromptReminder.Revision(stable)),
+            });
+        }
+        if (!turn.IsNullOrWhiteSpace())
+        {
+            messages.Add(new AiChatMessage
+            {
+                Role = "user",
+                Content = PromptReminder.RenderTurn(turn),
+            });
+        }
+
+        var committed = new Dictionary<String, String>(StringComparer.Ordinal)
+        {
+            [PromptReminder.StableStateKey] = stable,
+            [PromptReminder.TurnStateKey] = turn,
+        };
+        if (!baseline.IsNullOrEmpty()) committed[PromptReminder.BaselineStateKey] = baseline;
+        context[ChatContextKeys.SystemSectionsState] = committed.ToJson();
+        var result = new SystemSetUpdate
+        {
+            RequestedMode = ChatSystemUpdateMode.AppendReminder,
+            EffectiveMode = ChatSystemUpdateMode.AppendReminder,
+            Segments = current.Count,
+            Applied = true,
+        };
+        context[ChatContextKeys.SystemSetUpdate] = result;
+        context[ChatContextKeys.SystemSetUpdateResult] = result;
+        if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
+            messages[0].Items[ChatContextKeys.IsHead] = true;
     }
 
     /// <summary>摘下当前 user 之后、非历史回放标记的临时 system 消息，按原顺序登记为 runtime 命名段</summary>

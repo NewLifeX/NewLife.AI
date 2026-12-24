@@ -191,4 +191,7 @@ public static class ChatContextKeys
 
     /// <summary>历史内回放或本轮新增的 system 更新消息标记。协议不支持时据此回退移除</summary>
     public const String SystemUpdate = "ChatContext.SystemUpdate";
+
+    /// <summary>启用追加式上下文提醒。服务器补充内容作为带来源标记的 user 消息追加，不再改写首条 system 或历史 user。</summary>
+    public const String AppendOnlyPrompt = "ChatContext.AppendOnlyPrompt";
 }

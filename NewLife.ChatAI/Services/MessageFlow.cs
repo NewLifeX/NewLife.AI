@@ -1371,7 +1371,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         using var span = tracer?.NewSpan("ai:BuildContext");
 
         ApplyClientEnvironment(flow, null);
-        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, flow.HistoryMessages, currentContent, flow.Environment);
+        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, flow.HistoryMessages, currentContent, flow.Environment, flow[ChatContextKeys.AppendOnlyPrompt] is true);
         flow.ContextMessages = contextMessages;
         DefaultSpan.Current?.AppendTag(contextMessages.Join("\n"));
 
@@ -1401,7 +1401,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 历史已由 LoadHistoryMessages 按块对齐裁剪，这里不再二次按条数裁剪：
         // 二次裁剪会逐条改变请求开头，与窗口对齐策略冲突，反而使这一轮的缓存前缀全部失效
         ApplyClientEnvironment(flow, null);
-        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, beforeMessages, null, flow.Environment);
+        var contextMessages = BuildContextMessages(flow.UserId, flow.ModelConfig, beforeMessages, null, flow.Environment, flow[ChatContextKeys.AppendOnlyPrompt] is true);
         flow.ContextMessages = contextMessages;
         DefaultSpan.Current?.AppendTag(contextMessages.Join("\n"));
 
@@ -1415,13 +1415,13 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="currentContent">当前用户消息内容（有值且历史超过 4 条时追加优先级提示）</param>
     /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
     /// <returns>OpenAI ChatMessage 格式的消息列表</returns>
-    protected virtual IList<AiChatMessage> BuildContextMessages(Int32 userId, ModelConfig? modelConfig, IList<DbChatMessage> history, String? currentContent = null, ChatEnvironment? environment = null)
+    protected virtual IList<AiChatMessage> BuildContextMessages(Int32 userId, ModelConfig? modelConfig, IList<DbChatMessage> history, String? currentContent = null, ChatEnvironment? environment = null, Boolean appendOnly = false)
     {
         var messages = new List<AiChatMessage>();
 
         // 注入系统提示词
         var userHistoryCount = history.Count(e => e.Role == "user");
-        var systemMsg = BuildSystemMessage(userId, modelConfig, userHistoryCount, tracer, environment);
+        var systemMsg = BuildSystemMessage(userId, modelConfig, userHistoryCount, tracer, environment, !appendOnly);
         if (systemMsg != null) messages.Add(systemMsg);
 
         // 声明历史内系统更新的模型：按助手消息提交的状态差量回放历史 system 更新，
@@ -1429,9 +1429,57 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         // 协议最终是否确认由 ChatFlowCore 判定；未确认时它会移除带标记的回放消息并回退顶部合并。
         var replaySystemUpdates = modelConfig != null && ChatModelCapabilities.Resolve(modelConfig).SystemInHistory;
         var committedSections = new Dictionary<String, String>(StringComparer.Ordinal);
+        String? appendStable = null;
+        String? storedBaseline = null;
         foreach (var msg in history)
         {
             if (ShouldSkipHistoryMessage(msg)) continue;
+
+            if (msg.Role.EqualIgnoreCase("assistant") && msg.SystemSections != null)
+            {
+                var appendState = SystemUpdateComposer.ParseState(msg.SystemSections);
+                if (PromptReminder.IsAppendOnly(appendState))
+                {
+                    appendState.TryGetValue(PromptReminder.StableStateKey, out var stable);
+                    stable ??= String.Empty;
+                    appendState.TryGetValue(PromptReminder.TurnStateKey, out var turn);
+                    turn ??= String.Empty;
+                    if (appendState.TryGetValue(PromptReminder.BaselineStateKey, out var baseline)) storedBaseline = baseline;
+                    if (appendStable == null || !String.Equals(appendStable, stable, StringComparison.Ordinal))
+                    {
+                        messages.Add(new AiChatMessage
+                        {
+                            Role = "user",
+                            Content = PromptReminder.RenderSnapshot(stable, PromptReminder.Revision(stable)),
+                        });
+                    }
+                    appendStable = stable;
+                    if (!turn.IsNullOrWhiteSpace())
+                    {
+                        messages.Add(new AiChatMessage
+                        {
+                            Role = "user",
+                            Content = PromptReminder.RenderTurn(turn),
+                        });
+                    }
+                }
+            }
+
+            if (replaySystemUpdates && msg.Role.EqualIgnoreCase("assistant") && msg.SystemSections != null)
+            {
+                var currentSections = SystemUpdateComposer.ParseState(msg.SystemSections);
+                if (!PromptReminder.IsAppendOnly(currentSections))
+                {
+                    var updates = SystemUpdateComposer.BuildUpdates(committedSections, currentSections);
+                    foreach (var update in updates)
+                    {
+                        var updateMessage = new AiChatMessage { Role = "system", Content = update };
+                        updateMessage.Items[ChatContextKeys.SystemUpdate] = true;
+                        messages.Add(updateMessage);
+                    }
+                    committedSections = currentSections;
+                }
+            }
 
             if (msg.Role == "assistant" && !msg.ToolCalls.IsNullOrEmpty())
             {
@@ -1461,6 +1509,14 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
             }
         }
 
+        if (storedBaseline != null)
+        {
+            if (messages.Count > 0 && messages[0].Role.EqualIgnoreCase("system"))
+                messages[0].Content = storedBaseline;
+            else
+                messages.Insert(0, new AiChatMessage { Role = "system", Content = storedBaseline });
+        }
+
         // 提示缓存断点必须在追加任何每轮临时内容之前标记当前 user 消息，
         // 否则断点会落在会变化的提示文本上，后续轮次无法复用
         if (modelConfig != null)
@@ -1469,7 +1525,7 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
         if (!currentContent.IsNullOrEmpty() && userHistoryCount >= 2)
         {
             var nudge = $"请直接针对用户最新的问题进行回答：{currentContent}";
-            if (modelConfig != null && IsHoistedSystemProtocol(modelConfig) && messages.LastOrDefault(m => m.Role.EqualIgnoreCase("user")) is { } lastUser)
+            if (!appendOnly && modelConfig != null && IsHoistedSystemProtocol(modelConfig) && messages.LastOrDefault(m => m.Role.EqualIgnoreCase("user")) is { } lastUser)
             {
                 // Anthropic/Gemini/Bedrock 会把 system 提升到顶层，尾部 system 会被合并回开头；
                 // 追加到当前 user 消息末尾，保持首条 system 稳定
@@ -2096,14 +2152,15 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
     /// <param name="userHistoryCount">当前上下文中历史消息条数。保留参数以兼容既有调用；多轮提示段恒注入，保证同一会话每轮 system 完全一致以命中前缀缓存</param>
     /// <param name="tracer">追踪器（可选）</param>
     /// <param name="environment">本轮环境信息。为空时按服务器本地时区与当前 UI 文化生成</param>
+    /// <param name="includeEnvironment">是否把日期与位置放入系统基线。追加式会话不放入，避免每天变化导致头部失效</param>
     /// <returns>系统消息，无提示词时返回 null</returns>
-    public static AiChatMessage? BuildSystemMessage(Int32 userId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, ChatEnvironment? environment = null)
+    public static AiChatMessage? BuildSystemMessage(Int32 userId, ModelConfig? model, Int32 userHistoryCount = 0, ITracer? tracer = null, ChatEnvironment? environment = null, Boolean includeEnvironment = true)
     {
         using var span = tracer?.NewSpan("ai:BuildSystemMessage", new { userId, model?.Name, userHistoryCount });
         var parts = new List<String>();
 
         // 0. 环境锚点（置首，确保 AI 在处理"今天"/"2号那天"/"在哪"等表达时有明确锚点）
-        AddEnvironmentAnchor(parts, environment, userId, true);
+        if (includeEnvironment) AddEnvironmentAnchor(parts, environment, userId, true);
 
         // 1. 当前用户基础信息（基类只拼 DisplayName/Name/Roles，不查部门——派生类按需增强）
         AddUserBasicInfo(parts, userId);

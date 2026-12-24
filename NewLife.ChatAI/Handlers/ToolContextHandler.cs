@@ -55,6 +55,25 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         lastUserContent ??= messages.LastOrDefault(m => m.Role == "user")?.Content as String;
         lastAssistantContent ??= messages.LastOrDefault(m => m.Role == "assistant")?.Content as String;
 
+        // 追加式上下文会话不再按问题、历史或向量改变工具面。模型需要长尾工具时通过资源检索装载定义；
+        // 顶层仅保留入口允许的系统工具，避免每轮从 tools 段开始让前缀缓存失效。
+        if (context[ChatContextKeys.AppendOnlyPrompt] is true)
+        {
+            var fixedTools = StableToolSet.Build(providers, hiddenTools);
+            var searchable = fixedTools.Any(t => t.Function?.Name == "search_resources");
+            if (!searchable && definitionProvider != null)
+            {
+                draft.SelectedTools.Add(ToolDefinitionProvider.ToolName);
+                fixedTools = StableToolSet.Build(providers, hiddenTools, true);
+            }
+            foreach (var tool in fixedTools)
+            {
+                if (tool.Function?.Name is { } name) draft.SelectedTools.Add(name);
+            }
+            context["ToolSelectionMode"] = "stable-core";
+            return;
+        }
+
         // 工具集随历史只增不减（粘滞）：工具定义位于请求前缀最前部，
         // 若随当前轮关键词来回增删，供应商前缀缓存（DeepSeek/OpenAI 上下文缓存）会从工具段开始整体失效
         var userText = BuildTriggerText(messages, "user");
