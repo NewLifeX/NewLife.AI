@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
@@ -190,20 +190,20 @@ public class NativeToolSyncServiceTests
     }
 
     [Fact]
-    [DisplayName("query_date_info 标注为系统工具（IsSystem=true）")]
-    public void QueryDateInfo_IsSystemTool()
+    [DisplayName("query_date_info 为按需工具，不再常驻注入（IsSystem=false）")]
+    public void QueryDateInfo_IsNotSystemTool()
     {
         var method = typeof(HolidayToolService).GetMethod(nameof(HolidayToolService.QueryDateInfo))!;
         var attr = method.GetCustomAttribute<ToolDescriptionAttribute>()!;
-        Assert.True(attr.IsSystem);
+        Assert.False(attr.IsSystem);
     }
 
     [Fact]
-    [DisplayName("get_current_user 标注为系统工具（IsSystem=true）")]
-    public void GetCurrentUser_IsSystemTool()
+    [DisplayName("get_current_user 为按需工具，不再常驻注入（IsSystem=false）")]
+    public void GetCurrentUser_IsNotSystemTool()
     {
         var method = typeof(CurrentUserTool).GetMethod(nameof(CurrentUserTool.GetCurrentUser))!;
         var attr = method.GetCustomAttribute<ToolDescriptionAttribute>()!;
-        Assert.True(attr.IsSystem);
+        Assert.False(attr.IsSystem);
     }
 }

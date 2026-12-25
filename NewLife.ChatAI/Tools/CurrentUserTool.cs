@@ -5,14 +5,14 @@ using XCode.Membership;
 
 namespace NewLife.ChatAI.Tools;
 
-/// <summary>当前用户工具服务。提供当前请求用户的详细档案（含 IP 地址、所在城市与地理地址），作为系统工具自动注入每次 LLM 请求，供 AI 按需查询</summary>
+/// <summary>当前用户工具服务。提供当前请求用户的详细档案（含 IP 地址、所在城市与地理地址），由模型在需要时检索并装载使用</summary>
 /// <remarks>初始化当前用户工具服务</remarks>
 public class CurrentUserTool
 {
     #region 工具方法
 
     /// <summary>获取当前登录用户的详细信息，包括用户名、昵称、邮箱、手机号、编码、角色、部门、性别、年龄、生日、备注，以及来访 IP 地址、所在城市和详细地理地址等档案数据。当用户询问"我是谁"、"我的IP"、"我在哪"或需要个人信息时调用</summary>
-    [ToolDescription("get_current_user", Category = "基础", Triggers = "who am i,my profile,my ip,my account", IsSystem = true)]
+    [ToolDescription("get_current_user", Category = "基础", Triggers = "who am i,my profile,my ip,my account", IsSystem = false)]
     [DisplayName("Current User")]
     [Description("Get details of the current signed-in user, including user name, display name, email, mobile, code, roles, department, gender, age, birthday, and remark, plus the visitor IP address, city, and detailed geo location")]
     public String GetCurrentUser()
