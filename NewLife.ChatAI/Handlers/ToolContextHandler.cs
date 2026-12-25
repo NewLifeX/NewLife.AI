@@ -100,6 +100,23 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
                 .Select(tc => tc.Function?.Name)
                 .OfType<String>());
 
+            // 首轮工作包等事前装载但尚未调用过的工具，也随上轮实际注入名单保留；
+            // 只恢复当前入口仍可见且未隐藏的工具，避免每轮丢失已准备好的能力。
+            if (context is MessageFlowContext flowHistoryInjected)
+            {
+                foreach (var message in flowHistoryInjected.HistoryMessages)
+                {
+                    if (!message.Role.EqualIgnoreCase("user") || message.ToolNames.IsNullOrEmpty()) continue;
+                    AddAvailable(message.ToolNames.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                }
+            }
+
+            // 追加式分支不再择机重算，但入口隐藏规则必须硬生效；显式引用或历史遗留都不能把隐藏工具带回本轮。
+            if (hiddenTools is { Count: > 0 })
+            {
+                foreach (var name in hiddenTools) draft.SelectedTools.Remove(name);
+            }
+
             context["ToolSelectionMode"] = "stable-core";
             return;
         }
