@@ -292,4 +292,132 @@ public class DeepSeekWebToolsTests
         Assert.True(sawEvent);
         Assert.True(sawCalls);
     }
+
+    [Fact]
+    [DisplayName("DeepSeek联网工具_非思考模式存在客户端工具_自动联网不声明服务端工具")]
+    public async Task FastMode_ClientTools_AutoWebSearchSkipped()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(ResponseJson));
+        using var client = CreateClient(handler);
+
+        var request = new ChatRequest
+        {
+            Model = "deepseek-flash",
+            EnableThinking = false,
+            Tools = [new ChatTool { Function = new FunctionDefinition { Name = "lookup_cargo" } }],
+            Messages = [new ChatMessage { Role = "user", Content = "根据最近的货量安排车辆" }],
+        };
+
+        await client.GetResponseAsync(request);
+
+        var body = handler.LastRequestBody!;
+        Assert.Contains("\"lookup_cargo\"", body);
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", body);
+        Assert.DoesNotContain("deepseek_web_search", body);
+        Assert.DoesNotContain("deepseek_read_url", body);
+        Assert.Null(request.EnableWebSearch);
+    }
+
+    [Fact]
+    [DisplayName("DeepSeek联网工具_非思考模式显式联网且存在客户端工具_跳过服务端工具且不开启思考")]
+    public async Task FastMode_ExplicitWebSearch_WithClientTools_SkipsWebToolsWithoutEnablingThinking()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(ResponseJson));
+        using var client = CreateClient(handler);
+
+        var request = new ChatRequest
+        {
+            Model = "deepseek-flash",
+            EnableThinking = false,
+            EnableWebSearch = true,
+            Tools = [new ChatTool { Function = new FunctionDefinition { Name = "lookup_cargo" } }],
+            Messages =
+            [
+                new ChatMessage { Role = "user", Content = "上一轮的问题" },
+                new ChatMessage { Role = "assistant", Content = "上一轮的回答" },
+                new ChatMessage { Role = "user", Content = "请帮我搜索最新的消息" },
+            ],
+        };
+
+        await client.GetResponseAsync(request);
+
+        var body = handler.LastRequestBody!;
+        Assert.Contains("\"lookup_cargo\"", body);
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", body);
+        Assert.DoesNotContain("deepseek_web_search", body);
+        Assert.DoesNotContain("deepseek_read_url", body);
+        Assert.DoesNotContain("\"reasoning_content\"", body);
+    }
+
+    [Fact]
+    [DisplayName("DeepSeek思考模式带工具_为缺失思考的历史assistant补空串")]
+    public async Task ThinkingWithTools_FillsMissingReasoningContent()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(ResponseJson));
+        using var client = CreateClient(handler);
+
+        var request = new ChatRequest
+        {
+            Model = "deepseek-flash",
+            EnableThinking = true,
+            Tools = [new ChatTool { Function = new FunctionDefinition { Name = "lookup_cargo" } }],
+            Messages =
+            [
+                new ChatMessage { Role = "user", Content = "上一轮的问题" },
+                new ChatMessage { Role = "assistant", Content = "上一轮的回答" },
+                new ChatMessage { Role = "user", Content = "请帮我搜索今天的新闻" },
+            ],
+        };
+
+        await client.GetResponseAsync(request);
+
+        var body = handler.LastRequestBody!;
+        Assert.Contains("\"deepseek_web_search\"", body);
+        Assert.Contains("\"reasoning_content\":\"\"", body);
+    }
+
+    [Fact]
+    [DisplayName("DeepSeek联网工具_非思考模式没有客户端工具_自动联网也不声明")]
+    public async Task FastMode_NoClientTools_AutoWebSearchSkipped()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(ResponseJson));
+        using var client = CreateClient(handler);
+
+        var request = new ChatRequest
+        {
+            Model = "deepseek-flash",
+            EnableThinking = false,
+            Messages = [new ChatMessage { Role = "user", Content = "请帮我搜索今天的新闻" }],
+        };
+
+        await client.GetResponseAsync(request);
+
+        var body = handler.LastRequestBody!;
+        Assert.DoesNotContain("deepseek_web_search", body);
+        Assert.DoesNotContain("deepseek_read_url", body);
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", body);
+    }
+
+    [Fact]
+    [DisplayName("DeepSeek联网工具_非思考模式显式联网且没有客户端工具_仍声明服务端工具")]
+    public async Task FastMode_ExplicitWebSearch_NoClientTools_StillDeclared()
+    {
+        var handler = new StubHttpMessageHandler(_ => StubHttpMessageHandler.Json(ResponseJson));
+        using var client = CreateClient(handler);
+
+        var request = new ChatRequest
+        {
+            Model = "deepseek-flash",
+            EnableThinking = false,
+            EnableWebSearch = true,
+            Messages = [new ChatMessage { Role = "user", Content = "hello" }],
+        };
+
+        await client.GetResponseAsync(request);
+
+        var body = handler.LastRequestBody!;
+        Assert.Contains("\"deepseek_web_search\"", body);
+        Assert.Contains("\"deepseek_read_url\"", body);
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", body);
+    }
 }

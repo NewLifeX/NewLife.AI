@@ -55,10 +55,11 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient, ISystemHisto
 
     /// <summary>构建 DeepSeek 专属请求体</summary>
     /// <remarks>
-    /// 在标准 OpenAI 请求基础上做两项调整：
+    /// 在标准 OpenAI 请求基础上做多项调整：
     /// <list type="number">
     /// <item>将 <c>enable_thinking</c> 替换为 DeepSeek 协议的 <c>thinking: {type: "enabled"|"disabled"}</c></item>
     /// <item>deepseek-reasoner 不支持采样调参与工具调用，相关字段一律移除，避免无谓噪音</item>
+    /// <item>官方约束：客户端工具与 <c>deepseek_web_search</c> 同时声明时，必须处于思考模式；快速（非思考）模式不自动联网，显式联网在存在客户端工具时也跳过服务端工具声明，绝不擅自开启思考</item>
     /// </list>
     /// </remarks>
     /// <param name="request">统一请求接口</param>
@@ -96,48 +97,105 @@ public class DeepSeekChatClient : OpenAIClientBase, IBalanceClient, ISystemHisto
             request[ChatOptions.EnableTitleKey] is Boolean enableTitle && enableTitle)
             dic["title"] = new Dictionary<String, Object> { ["enabled"] = true };
 
-        // 服务端联网工具：仅 deepseek-flash 支持；未显式指定时按用户提问自动判断
+        // 服务端联网工具：仅 deepseek-flash 支持；未显式指定时，仅思考模式按用户提问自动判断
         var enableWebSearch = (request as ChatOptions)?.EnableWebSearch
             ?? (request as ChatCompletionRequest)?.EnableWebSearch
             ?? request["EnableWebSearch"] as Boolean?;
-        if (enableWebSearch == null && HasWebSearchIntent(request))
+        if (enableWebSearch == null && !IsThinkingDisabled(dic) && HasWebSearchIntent(request))
             enableWebSearch = true;
         if (enableWebSearch == true &&
             model.Contains("deepseek-flash", StringComparison.OrdinalIgnoreCase) &&
             !(request.ToolChoice is String tc && tc.EqualIgnoreCase("none")))
         {
-            var tools = new List<Object>();
-            if (dic.TryGetValue("tools", out var toolsObj) && toolsObj is IList<Object> existing)
+            // DeepSeek 官方约束：客户端函数工具与 deepseek_web_search 同时声明时，必须处于思考模式，否则返回 400。
+            // 思考模式由调用方决定，这里不擅自切换；非思考模式已有客户端工具时只能放弃声明联网工具。
+            if (IsThinkingDisabled(dic) && HasClientTools(dic))
             {
-                foreach (var item in existing)
-                {
-                    // 避免重复声明；同名服务端工具只能出现一次
-                    if (item is IDictionary<String, Object> d &&
-                        d.TryGetValue("type", out var type) &&
-                        type is String s &&
-                        (s.EqualIgnoreCase("deepseek_web_search") || s.EqualIgnoreCase("deepseek_read_url")))
-                        continue;
-                    tools.Add(item);
-                }
+                Log.Info("[{0}] 非思考模式已声明客户端工具，跳过 DeepSeek 联网工具声明", Name);
             }
-            tools.Insert(0, new Dictionary<String, Object> { ["type"] = "deepseek_web_search", ["name"] = "deepseek_web_search" });
-            tools.Insert(1, new Dictionary<String, Object> { ["type"] = "deepseek_read_url", ["name"] = "deepseek_read_url" });
-            dic["tools"] = tools;
-            // 服务端工具不能被 tool_choice 强制指定，但函数工具需要 auto 才能继续调用
-            dic["tool_choice"] = "auto";
+            else
+            {
+                var tools = new List<Object>();
+                if (dic.TryGetValue("tools", out var toolsObj) && toolsObj is IList<Object> existing)
+                {
+                    foreach (var item in existing)
+                    {
+                        // 避免重复声明；同名服务端工具只能出现一次
+                        if (item is IDictionary<String, Object> d &&
+                            d.TryGetValue("type", out var type) &&
+                            type is String s &&
+                            (s.EqualIgnoreCase("deepseek_web_search") || s.EqualIgnoreCase("deepseek_read_url")))
+                            continue;
+                        tools.Add(item);
+                    }
+                }
+                tools.Insert(0, new Dictionary<String, Object> { ["type"] = "deepseek_web_search", ["name"] = "deepseek_web_search" });
+                tools.Insert(1, new Dictionary<String, Object> { ["type"] = "deepseek_read_url", ["name"] = "deepseek_read_url" });
+                dic["tools"] = tools;
+                // 服务端工具不能被 tool_choice 强制指定，但函数工具需要 auto 才能继续调用
+                dic["tool_choice"] = "auto";
 
-            // 声明联网工具后，以下参数由服务端接管，传入会被忽略（官方文档）
-            dic.Remove("temperature");
-            dic.Remove("top_p");
-            dic.Remove("presence_penalty");
-            dic.Remove("frequency_penalty");
-            dic.Remove("stop");
-            dic.Remove("seed");
-            dic.Remove("n");
-            dic.Remove("parallel_tool_calls");
+                // 声明联网工具后，以下参数由服务端接管，传入会被忽略（官方文档）
+                dic.Remove("temperature");
+                dic.Remove("top_p");
+                dic.Remove("presence_penalty");
+                dic.Remove("frequency_penalty");
+                dic.Remove("stop");
+                dic.Remove("seed");
+                dic.Remove("n");
+                dic.Remove("parallel_tool_calls");
+            }
         }
 
+        // DeepSeek 思考模式且请求带 tools 时，历史 assistant 必须完整回传 reasoning_content。
+        // 快速模式产生的历史没有思考内容，缺失时以空串占位，避免切换到思考模式后 400。
+        if (!IsThinkingDisabled(dic) && HasTools(dic) &&
+            dic.TryGetValue("messages", out var messageValue) && messageValue is IList<Object> messages)
+            FillMissingReasoningContent(messages);
+
         return dic;
+    }
+
+    /// <summary>判断请求体是否显式关闭思考模式</summary>
+    private static Boolean IsThinkingDisabled(IDictionary<String, Object> body) =>
+        body.TryGetValue("thinking", out var thinking) &&
+        thinking is IDictionary<String, Object> thinkingDic &&
+        thinkingDic.TryGetValue("type", out var type) &&
+        type is String text && text.EqualIgnoreCase("disabled");
+
+    /// <summary>判断请求体是否声明了客户端函数工具</summary>
+    private static Boolean HasClientTools(IDictionary<String, Object> body)
+    {
+        if (!body.TryGetValue("tools", out var value) || value is not IList<Object> tools) return false;
+
+        foreach (var item in tools)
+        {
+            if (item is IDictionary<String, Object> tool &&
+                tool.TryGetValue("type", out var type) &&
+                type is String text &&
+                !text.EqualIgnoreCase("deepseek_web_search") &&
+                !text.EqualIgnoreCase("deepseek_read_url"))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>判断请求体是否声明了工具</summary>
+    private static Boolean HasTools(IDictionary<String, Object> body) =>
+        body.TryGetValue("tools", out var value) && value is IList<Object> tools && tools.Count > 0;
+
+    /// <summary>为缺失 reasoning_content 的历史 assistant 消息补空串</summary>
+    private static void FillMissingReasoningContent(IList<Object> messages)
+    {
+        foreach (var item in messages)
+        {
+            if (item is IDictionary<String, Object> message &&
+                message.TryGetValue("role", out var role) &&
+                role is String text && text.EqualIgnoreCase("assistant") &&
+                !message.ContainsKey("reasoning_content"))
+                message["reasoning_content"] = "";
+        }
     }
 
     // 搜索意图关键词：与 DashScope 的自动搜索保持同一套判断
