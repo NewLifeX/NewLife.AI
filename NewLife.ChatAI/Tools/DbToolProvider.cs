@@ -16,7 +16,7 @@ namespace NewLife.ChatAI.Tools;
 /// <param name="registry">原生工具注册表（持有全部 .NET 工具实现）</param>
 /// <param name="chatSetting">AI对话系统配置</param>
 /// <param name="customToolSource">外部工具来源，应用层注册；为空时只提供内置工具</param>
-public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting, ICustomToolSource? customToolSource = null) : IToolProvider, IToolNameResolver
+public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting, ICustomToolSource? customToolSource = null) : IToolProvider, IToolNameResolver, IToolSemanticsProvider
 {
     #region 别名解析
     /// <inheritdoc/>
@@ -24,6 +24,9 @@ public class DbToolProvider(ToolRegistry registry, IChatSetting chatSetting, ICu
 
     /// <inheritdoc/>
     public String ResolveName(String name) => registry.ResolveName(name);
+
+    /// <inheritdoc/>
+    public ToolExecutionSemantics? GetToolSemantics(String toolName) => registry.GetToolSemantics(toolName);
     #endregion
 
     #region 缓存

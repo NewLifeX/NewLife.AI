@@ -12,25 +12,30 @@ internal sealed class ToolResultPipeline
     public const Int32 PruneHeadChars = 4096;
     /// <summary>裁剪后保留的尾部 Unicode 代码点数</summary>
     public const Int32 PruneTailChars = 1024;
+    /// <summary>未启用运行预算时，同参失败默认可尝试的总次数（首次调用加两次重试）</summary>
+    public const Int32 DefaultFailureAttempts = 3;
 
     private readonly Func<IStepDeduplicationPolicy> _getDedupPolicy;
     private readonly Func<IStepToolResultFactory> _getResultFactory;
     private readonly Func<IToolResultStorage?> _getResultStorage;
     private readonly Func<RunBudget?> _resolveBudget;
     private readonly Action<String, Object[]> _writeLog;
+    private readonly Func<String, ToolExecutionSemantics> _getToolSemantics;
 
     public ToolResultPipeline(
         Func<IStepDeduplicationPolicy> getDedupPolicy,
         Func<IStepToolResultFactory> getResultFactory,
         Func<IToolResultStorage?> getResultStorage,
         Func<RunBudget?> resolveBudget,
-        Action<String, Object[]> writeLog)
+        Action<String, Object[]> writeLog,
+        Func<String, ToolExecutionSemantics> getToolSemantics)
     {
         _getDedupPolicy = getDedupPolicy;
         _getResultFactory = getResultFactory;
         _getResultStorage = getResultStorage;
         _resolveBudget = resolveBudget;
         _writeLog = writeLog;
+        _getToolSemantics = getToolSemantics;
     }
 
     /// <summary>工具执行前的跳过判定：同轮/跨轮去重命中与跨轮重复失败拦截返回占位结果（不执行工具，前端不渲染卡片）；
@@ -53,12 +58,18 @@ internal sealed class ToolResultPipeline
             return dup;
         }
 
-        // 跨轮重复失败拦截：相同工具+参数已在本请求失败过 → 不再执行，回传失败原因引导模型修改参数/换工具
+        // 跨轮同参失败拦截：只读或幂等工具允许有限次重试；破坏性/非幂等工具失败一次即拦，防重复副作用。
+        // 达到上限后回传最后一次失败原因，引导模型修改参数或换工具。
         var failedKey = name + "|" + (tc.Function.Arguments ?? "");
         if (!name.EqualIgnoreCase("ask_user") && state.FailedKeys.TryGetValue(failedKey, out var failedReason))
         {
-            state.RejectedCalls++;
-            return _getResultFactory().BuildRepeatFailureResult(name, failedReason);
+            var maximum = GetFailureAttemptLimit(name);
+            state.FailureAttempts.TryGetValue(failedKey, out var attempts);
+            if (maximum > 0 && attempts >= maximum)
+            {
+                state.RejectedCalls++;
+                return _getResultFactory().BuildRepeatFailureResult(name, failedReason);
+            }
         }
 
         // 单调用重复上限：同名同参调用次数达到上限时只拒绝本次调用，循环继续
@@ -114,11 +125,27 @@ internal sealed class ToolResultPipeline
                 sessionDedupKeys.Add(key);
         }
 
-        // 失败登记：同参失败写入请求级集合，供后续轮次相同调用直接拦截（防反复重试同一失败调用）
-        if (toolResult.IsError && !state.FailedKeys.ContainsKey(key))
+        var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
+
+        // 失败登记：同参失败写入请求级集合；后续同参调用只在工具的只读/幂等语义允许时重试。
+        // TOOL_NOT_AVAILABLE 只是“定义尚未装载”的前置条件错误，不是参数或执行失败；指引要求装载后同参直接调用，
+        // 因此不能登记为同参失败，否则装载成功后的重试仍会被 TrySkipToolCall 拦截。
+        var repeatPlaceholder = toolResult is ToolResult tr3 && tr3["RepeatFailure"] is true;
+        if (toolResult.IsError)
         {
-            var reason = ToolResultHelper.ProjectUser(toolResult) ?? ToolResultHelper.ProjectLlm(toolResult, name);
-            state.FailedKeys[key] = ToolResultHelper.TruncateSummary(reason) ?? "Unknown error";
+            if (!repeatPlaceholder && !IsToolNotAvailable(llmContent))
+            {
+                if (!state.FailedKeys.ContainsKey(key))
+                    state.FailedKeys[key] = ToolResultHelper.TruncateSummary(ToolResultHelper.ProjectUser(toolResult) ?? llmContent) ?? "Unknown error";
+                state.FailureAttempts.TryGetValue(key, out var attempts);
+                state.FailureAttempts[key] = attempts + 1;
+            }
+        }
+        else
+        {
+            // 重试成功后清除失败记忆，后续再出现同参调用时重新获得完整尝试额度。
+            state.FailedKeys.Remove(key);
+            state.FailureAttempts.Remove(key);
         }
 
         var elapsedMs = toolResult is ToolResult tr2 ? tr2["ElapsedMs"].ToLong() : 0;
@@ -128,7 +155,6 @@ internal sealed class ToolResultPipeline
         state.Steps.Add(summary);
 
         // LLM 消息：提取 Llm 受众内容；无 Llm 内容时写占位（OpenAI 要求每个 tool_call 必须有对应 role=tool 回复）
-        var llmContent = ToolResultHelper.ProjectLlm(toolResult, name);
         var llmResult = PruneAndExternalizeResult(llmContent, tc.Id, name, request?.ConversationId);
         workMessages.Add(new ChatMessage
         {
@@ -171,6 +197,22 @@ internal sealed class ToolResultPipeline
             return _getResultFactory().BuildDedupResult(toolName, L.T("Duplicate of an earlier call; execution skipped"));
         }
         return null;
+    }
+
+    /// <summary>是否为“工具定义尚未装载”的可恢复前置条件错误；装载后相同参数应允许重试</summary>
+    private static Boolean IsToolNotAvailable(String? llmContent)
+        => !llmContent.IsNullOrEmpty() && llmContent!.Contains("\"error_code\":\"TOOL_NOT_AVAILABLE\"", StringComparison.Ordinal);
+
+    /// <summary>同参数失败允许的总尝试次数。未启用运行预算时，可重试工具默认 3 次，破坏性/非幂等工具仅 1 次。</summary>
+    /// <param name="toolName">工具名称</param>
+    /// <returns>允许尝试次数；0 表示不限</returns>
+    private Int32 GetFailureAttemptLimit(String toolName)
+    {
+        var semantics = _getToolSemantics(toolName);
+        if (!semantics.CanRetryAfterFailure) return 1;
+
+        var budget = _resolveBudget();
+        return budget == null ? DefaultFailureAttempts : budget.MaxRepeatedCalls;
     }
 
     /// <summary>按 DSH 工具结果裁剪策略处理模型可见结果：超过 8192 个代码点才保留头部 4096 与尾部 1024，中间插入省略标记。

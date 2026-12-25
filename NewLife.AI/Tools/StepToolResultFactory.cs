@@ -27,6 +27,8 @@ public sealed class StepToolResultFactory : IStepToolResultFactory
         var dupInfo = $"{{\"kind\":\"repeat_failure\",\"for_user\":\"{L.T("Identical call already failed; duplicate execution skipped")}\"}}";
         var why = reason.IsNullOrEmpty() ? L.T("Unknown reason") : reason;
         var llmText = L.T("[Repeated failure: {0}] The same arguments failed earlier: {1}. Do not retry as-is; change the arguments or switch to another tool or approach.", toolName, why);
-        return ToolResult.ForAudiences(dupInfo, llmText, true);
+        var result = ToolResult.ForAudiences(dupInfo, llmText, true);
+        result["RepeatFailure"] = true;
+        return result;
     }
 }

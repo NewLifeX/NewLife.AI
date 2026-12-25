@@ -1047,7 +1047,20 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
 
     /// <summary>创建读取当前实例策略与配置的结果处理协作者；不缓存配置值</summary>
     private ToolResultPipeline CreateResultPipeline()
-        => new(() => DedupPolicy, () => ToolResultFactory, () => ResultStorage, ResolveBudget, WriteLog);
+        => new(() => DedupPolicy, () => ToolResultFactory, () => ResultStorage, ResolveBudget, WriteLog, ResolveToolSemantics);
+
+    /// <summary>读取工具声明语义（ReadOnly/Destructive/Idempotent）；提供者未声明时采用默认的可幂等重试语义</summary>
+    /// <param name="toolName">工具名称</param>
+    /// <returns>工具执行语义</returns>
+    private ToolExecutionSemantics ResolveToolSemantics(String toolName)
+    {
+        foreach (var provider in Providers)
+        {
+            if (provider is IToolSemanticsProvider resolver && resolver.GetToolSemantics(toolName) is { } semantics)
+                return semantics;
+        }
+        return ToolExecutionSemantics.Default;
+    }
 
     /// <summary>创建读取当前实例策略与配置的运行守卫；不缓存配置值</summary>
     private ToolRunGuard CreateRunGuard()

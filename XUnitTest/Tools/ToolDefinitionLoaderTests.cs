@@ -133,6 +133,32 @@ public class ToolDefinitionLoaderTests
     }
 
     [Fact]
+    [DisplayName("未装载失败后按指引装载，下一步同参调用可正常执行")]
+    public async Task LoadedAfterUnavailableFailure_SameArguments_Executes()
+    {
+        var inner = new ScriptedClient();
+        inner.Enqueue(ToolRound(("b1", "beta", "{\"value\":7}")));
+        inner.Enqueue(LoaderRound("beta"));
+        inner.Enqueue(ToolRound(("b2", "beta", "{\"value\":7}")));
+        inner.Enqueue(Final("done"));
+        var provider = new RecordingProvider();
+        provider.Tools.Add(Tool("beta", "beta-ok", "value"));
+
+        using var client = new ToolChatClient(inner, provider, new ToolDefinitionProvider())
+        {
+            SelectedTools = SelectedWithLoader(),
+        };
+        var response = await client.GetResponseAsync(NewRequest());
+
+        Assert.Equal("done", response.Text);
+        Assert.Equal(4, inner.ToolSnapshots.Count);
+        // 首次未装载只是可用性错误，不是参数或执行失败；装载后的同参调用必须真实执行，不能被同参失败缓存拦截
+        var call = Assert.Single(provider.Calls);
+        Assert.Equal("beta", call.ToolName);
+        Assert.Equal("{\"value\":7}", call.Arguments);
+    }
+
+    [Fact]
     [DisplayName("未装载工具且本轮只有 search_resources 时，错误给出 search_resources 装载指引")]
     public async Task UnloadedTool_ErrorSuggestsContextAwareSearch()
     {

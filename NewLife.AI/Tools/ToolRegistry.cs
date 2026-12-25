@@ -20,7 +20,7 @@ namespace NewLife.AI.Tools;
 /// <b>线程契约</b>：注册应在服务启动阶段（并发请求到达前）完成——内部集合（工具列表/处理器/别名/系统名）在注册后为只读并发读安全；
 /// 运行时动态注册（AddTool/AddTools）与并发请求同时发生存在竞态，非受支持场景。同名工具重复注册时保留首次注册并记录警告日志。
 /// </remarks>
-public class ToolRegistry : IToolProvider, IToolNameResolver
+public class ToolRegistry : IToolProvider, IToolNameResolver, IToolSemanticsProvider
 {
     #region 属性
     /// <summary>显示名称最大长度。内置工具表的 DisplayName 字段限制为 50 字符，超长会导致保存校验失败</summary>
@@ -39,6 +39,7 @@ public class ToolRegistry : IToolProvider, IToolNameResolver
     private readonly List<Type> _registeredTypes = [];
     private readonly Dictionary<String, Func<String?, ToolCallContext?, CancellationToken, Task<String>>> _handlers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<String, String> _aliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<String, ToolExecutionSemantics> _semantics = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<String> _systemNames = new(StringComparer.OrdinalIgnoreCase);
     #endregion
 
@@ -82,6 +83,16 @@ public class ToolRegistry : IToolProvider, IToolNameResolver
     {
         if (String.IsNullOrEmpty(name)) return name;
         return _aliases.TryGetValue(name, out var target) ? target : name;
+    }
+
+    /// <summary>获取工具声明中的只读、破坏性与幂等语义；别名会解析到目标工具</summary>
+    /// <param name="toolName">工具名称或别名</param>
+    /// <returns>已声明的工具语义；未注册时返回 null</returns>
+    public ToolExecutionSemantics? GetToolSemantics(String toolName)
+    {
+        if (toolName.IsNullOrEmpty()) return null;
+        if (_aliases.TryGetValue(toolName, out var target)) toolName = target;
+        return _semantics.TryGetValue(toolName, out var semantics) ? semantics : null;
     }
 
     /// <summary>判断工具名或别名是否已注册</summary>
@@ -452,6 +463,8 @@ public class ToolRegistry : IToolProvider, IToolNameResolver
         var attr = method.GetCustomAttribute<ToolDescriptionAttribute>(true);
         if (attr is { IsSystem: true })
             _systemNames.Add(toolName);
+        if (attr != null)
+            _semantics[toolName] = new ToolExecutionSemantics(attr.ReadOnly, attr.Destructive, attr.Idempotent);
 
         _tools.Add(tool);
         _handlers[toolName] = (args, ctx, ct) => InvokeMethodAsync(method, instance, args, ctx, ct);

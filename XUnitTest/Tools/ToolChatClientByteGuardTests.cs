@@ -77,6 +77,40 @@ public class ToolChatClientByteGuardTests
         }
     }
 
+    /// <summary>声明只读/破坏性/幂等语义的失败工具提供者</summary>
+    private sealed class SemanticsFailingToolProvider(ToolExecutionSemantics semantics) : IToolProvider, IToolSemanticsProvider
+    {
+        public Int32 CallCount { get; private set; }
+
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => [new ChatTool { Function = new FunctionDefinition { Name = "big_result", Description = "返回失败" } }];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return Task.FromResult<IToolResult>(ToolResult.ForAudiences("查询失败：数据库无连接", "错误码 ERR_CONN：数据库无连接，请修改查询条件或改用其他工具", true));
+        }
+
+        public ToolExecutionSemantics? GetToolSemantics(String toolName) => semantics;
+    }
+
+    /// <summary>先失败两次、再成功一次、之后继续失败的提供者，用于验证成功后失败记忆清零</summary>
+    private sealed class FlakyToolProvider : IToolProvider
+    {
+        public Int32 CallCount { get; private set; }
+
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => [new ChatTool { Function = new FunctionDefinition { Name = "big_result", Description = "时好时坏" } }];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return Task.FromResult<IToolResult>(CallCount == 3
+                ? new ToolResult("成功")
+                : ToolResult.ForAudiences("查询失败：数据库无连接", "错误码 ERR_CONN：数据库无连接，请修改查询条件或改用其他工具", true));
+        }
+    }
+
     /// <summary>前 toolRounds 轮返回工具调用、之后返回最终回复的假客户端；
     /// 记录每轮请求的消息数与调用次数。sameArgs=true 时每轮返回相同参数（模拟模型反复重试同一调用）</summary>
     private sealed class RecordingClient(Int32 toolRounds, Boolean sameArgs = false) : IChatClient
@@ -247,7 +281,7 @@ public class ToolChatClientByteGuardTests
     }
 
     [Fact]
-    [DisplayName("同参失败跨轮去重：不重复执行失败的相同调用")]
+    [DisplayName("同参失败有限重试：可重试工具共尝试三次后拦截")]
     public async Task ToolChatClient_FailedCallDedup_NoReExecute()
     {
         var provider = new FailingToolProvider();
@@ -261,9 +295,60 @@ public class ToolChatClientByteGuardTests
 
         await client.GetResponseAsync(request, default);
 
-        // 仅首次真实执行，后续 4 轮相同调用被失败去重拦截（回传失败原因引导模型改换思路）
-        Assert.Equal(1, provider.CallCount);
+        // 可重试工具：首次加两次重试，第 4、5 轮才被重复失败拦截
+        Assert.Equal(3, provider.CallCount);
         Assert.Equal(ToolLoopStopReason.Completed, client.StopReason);
+    }
+
+    [Theory]
+    [DisplayName("同参失败：破坏性或非幂等工具只允许尝试一次")]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task ToolChatClient_FailedCallDedup_NonRetryableTool_OneAttempt(Boolean readOnly, Boolean destructive, Boolean idempotent)
+    {
+        var provider = new SemanticsFailingToolProvider(new ToolExecutionSemantics(readOnly, destructive, idempotent));
+        var innerClient = new RecordingClient(5, sameArgs: true);
+        var client = new ToolChatClient(innerClient, provider)
+        {
+            ToolSetting = new ToolSetting(),
+        };
+
+        await client.GetResponseAsync(CreateRequest(), default);
+
+        Assert.Equal(1, provider.CallCount);
+    }
+
+    [Fact]
+    [DisplayName("同参失败：只读工具即使非幂等也可有限重试")]
+    public async Task ToolChatClient_FailedCallDedup_ReadOnlyTool_Retryable()
+    {
+        var provider = new SemanticsFailingToolProvider(new ToolExecutionSemantics(ReadOnly: true, Destructive: false, Idempotent: false));
+        var innerClient = new RecordingClient(5, sameArgs: true);
+        var client = new ToolChatClient(innerClient, provider)
+        {
+            ToolSetting = new ToolSetting(),
+        };
+
+        await client.GetResponseAsync(CreateRequest(), default);
+
+        Assert.Equal(3, provider.CallCount);
+    }
+
+    [Fact]
+    [DisplayName("同参失败：一次成功会清除失败记忆，后面的失败重新获得尝试额度")]
+    public async Task ToolChatClient_FailedCallDedup_SuccessResetsFailureMemory()
+    {
+        var provider = new FlakyToolProvider();
+        var innerClient = new RecordingClient(5, sameArgs: true);
+        var client = new ToolChatClient(innerClient, provider)
+        {
+            ToolSetting = new ToolSetting(),
+        };
+
+        await client.GetResponseAsync(CreateRequest(), default);
+
+        // 1、2 失败 → 3 成功清零 → 4、5 再次失败并各执行；未清零则第 5 次会被拦截
+        Assert.Equal(5, provider.CallCount);
     }
 
     [Fact]

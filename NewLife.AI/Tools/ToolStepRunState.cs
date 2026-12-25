@@ -29,6 +29,9 @@ internal sealed class ToolStepRunState
     /// <summary>已失败工具调用的参数键与首次失败原因</summary>
     public Dictionary<String, String> FailedKeys { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>同参数失败已发生的次数；达到工具语义允许的尝试上限后拦截</summary>
+    public Dictionary<String, Int32> FailureAttempts { get; } = new(StringComparer.Ordinal);
+
     /// <summary>同名同参工具调用的次数</summary>
     public Dictionary<String, Int32> CallCounts => _callCounts;
 
