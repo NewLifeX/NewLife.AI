@@ -49,6 +49,10 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
         var providers = toolProviders.ToArray();
         var hiddenTools = context[ChatContextKeys.HiddenToolNames] as ISet<String>;
         Boolean IsHidden(String? name) => !name.IsNullOrEmpty() && hiddenTools != null && hiddenTools.Contains(name);
+        var onDemandTools = context[ChatContextKeys.OnDemandToolNames] is IEnumerable<String> onDemandNames
+            ? new HashSet<String>(onDemandNames, StringComparer.OrdinalIgnoreCase)
+            : new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+        Boolean IsOnDemand(String? name) => !name.IsNullOrEmpty() && onDemandTools.Contains(name);
         var messages = context.ContextMessages;
         var lastUserContent = context.UserMessage?.Content;
         var lastAssistantContent = context.AssistantMessage?.Content;
@@ -68,7 +72,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             }
             foreach (var tool in fixedTools)
             {
-                if (tool.Function?.Name is { } name) draft.SelectedTools.Add(name);
+                if (tool.Function?.Name is { } name && !IsOnDemand(name)) draft.SelectedTools.Add(name);
             }
 
             // 固定表只承受系统核心和明确绑定的技能工具；按需检索得到的定义由工具循环在下一步追加。
@@ -218,12 +222,16 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             foreach (var name in normalized) draft.SelectedTools.Add(name);
         }
 
+        // 按需工具只能由触发词、显式引用、技能或历史带入；全量装载和自动补位都不能再次把它们变成常驻工具。
+        var autoTools = allTools
+            .Where(t => t.Function?.Name is { } name && (!IsOnDemand(name) || draft.SelectedTools.Contains(name)))
+            .ToList();
         var threshold = chatSetting.ToolSlotLimit;
 
-        // 全量模式：工具总数未超过仓位（或阈值 ≤ 0 表示无限制），直接全量加入 SelectedTools，不注入目录
-        if (threshold <= 0 || allTools.Count <= threshold)
+        // 全量模式：自动可选工具未超过仓位（或阈值 ≤ 0 表示无限制），直接全量加入 SelectedTools，不注入目录
+        if (threshold <= 0 || autoTools.Count <= threshold)
         {
-            foreach (var t in allTools)
+            foreach (var t in autoTools)
             {
                 if (t.Function?.Name is { } n)
                     draft.SelectedTools.Add(n);
@@ -241,7 +249,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             .SelectMany(p => p.GetTools(emptySet) ?? [])
             .Select(t => t.Function?.Name)
             .OfType<String>()
-            .Where(n => !IsHidden(n))
+            .Where(n => !IsHidden(n) && !IsOnDemand(n))
             .ToList();
         var systemNames = systemToolNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var remaining = threshold - draft.SelectedTools.Count;
@@ -262,7 +270,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             IList<String> aiTools = intent?.Tools ?? [];
             if (aiTools.Count == 0 && intentRouter is { IsEnabled: true } && (intent == null || !intent.ToolsEvaluated))
             {
-                var candidates = allTools
+                var candidates = autoTools
                     .Where(t => t.Function?.Name is { } name
                         && !draft.SelectedTools.Contains(name, StringComparer.OrdinalIgnoreCase)
                         && !systemNames.Contains(name))
@@ -290,7 +298,7 @@ public class ToolContextHandler(IEnumerable<IToolProvider> toolProviders, SkillS
             var queryVec = localEmbedder?.Embed(queryText);
             var terms = ResolveCapabilityTerms(intent, skill);
 
-            var ranked = allTools
+            var ranked = autoTools
                 .Where(t => t.Function?.Name is { } n && !draft.SelectedTools.Contains(n, StringComparer.OrdinalIgnoreCase))
                 .Select(t =>
                 {
