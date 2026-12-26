@@ -259,6 +259,43 @@ public class ToolChatClientStreamContractTests
     }
 
     [Fact]
+    [DisplayName("流式混合轮_先执行服务端工具，服务端事件保持内部，只公开客户端调用")]
+    public async Task Stream_MixedRound_ExecutesServerAndExposesOnlyClientCall()
+    {
+        var provider = new ServerToolProvider();
+        var inner = new FakeInnerClient();
+
+        var c1 = new ChatResponse { Object = "chat.completion.chunk" };
+        c1.AddToolCallDelta("call_server", "server_tool", "{}");
+        var c2 = new ChatResponse { Object = "chat.completion.chunk" };
+        c2.AddToolCallDelta("call_client", "client_tool", "{\"q\":1}", FinishReason.ToolCalls, 1);
+        inner.EnqueueStream(c1, c2);
+
+        using var client = new ToolChatClient(inner, provider);
+        var request = new ChatRequest
+        {
+            Model = "test-model",
+            Messages = [new ChatMessage { Role = "user", Content = "请同时调用两个工具" }],
+            Tools = [new ChatTool { Function = new FunctionDefinition { Name = "client_tool", Description = "客户端工具" } }],
+        };
+
+        var chunks = await DrainAsync(client, request);
+        var events = CollectEvents(chunks);
+
+        Assert.Equal(1, provider.CallCount);
+        Assert.Single(inner.Requests);
+        var serverEvents = events.Where(e => e.ToolCallId == "call_server").ToList();
+        Assert.NotEmpty(serverEvents);
+        Assert.All(serverEvents, e => Assert.True(e.IsInternal));
+        var publicClientStarts = events.Where(e => e.Type == "start" && e.ToolCallId == "call_client" && !e.IsInternal).ToList();
+        var publicClientDone = events.FirstOrDefault(e => e.Type == "done" && e.ToolCallId == "call_client" && !e.IsInternal);
+        Assert.NotEmpty(publicClientStarts);
+        Assert.NotNull(publicClientDone);
+        Assert.Equal("{\"q\":1}", publicClientDone!.Value);
+        Assert.Equal(ToolLoopStopReason.Passthrough, chunks.OfType<ChatResponse>().LastOrDefault(c => c.ToolRun != null)?.ToolRun?.StopReason);
+    }
+
+    [Fact]
     [DisplayName("流式ContextLimit_极小预算第一轮即中断")]
     public async Task Stream_ContextLimit_TinyBudget_StopsFirstRound()
     {

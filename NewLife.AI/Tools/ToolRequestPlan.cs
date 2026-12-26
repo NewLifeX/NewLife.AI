@@ -27,11 +27,17 @@ internal sealed class ToolRequestPlan
     /// <summary>工具 schema 的 Token 估算，循环外计算一次</summary>
     public Int32 ToolsTokens { get; init; }
 
-    /// <summary>判断本轮工具调用是否包含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）。含任一客户端工具时整轮透传</summary>
+    /// <summary>判断一个调用是否由客户端执行。只认本轮未由服务端工具表接管的客户端声明。</summary>
+    /// <param name="toolCall">模型返回的工具调用</param>
+    /// <returns>true 表示应交给客户端执行</returns>
+    public Boolean IsClientToolCall(ToolCall toolCall)
+        => toolCall.Function?.Name is { } name
+            && ClientToolNames.Contains(name)
+            && !HiddenToolNames.Contains(name);
+
+    /// <summary>判断本轮是否包含客户端工具调用</summary>
     /// <param name="toolCalls">本轮工具调用列表</param>
-    /// <returns>true=含客户端工具，需整轮透传</returns>
+    /// <returns>true=含客户端工具调用</returns>
     public Boolean HasClientToolCalls(IList<ToolCall> toolCalls)
-        => toolCalls.Any(tc => tc.Function?.Name != null
-            && ClientToolNames.Contains(tc.Function.Name)
-            && !HiddenToolNames.Contains(tc.Function.Name));
+        => toolCalls.Any(IsClientToolCall);
 }

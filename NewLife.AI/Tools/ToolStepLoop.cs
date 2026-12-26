@@ -188,6 +188,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var workOptions = plan.Options;
         var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
+        state.InitialMessageCount = workMessages.Count;
 
         var toolsTokens = plan.ToolsTokens;
 
@@ -380,12 +381,14 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             var toolNames = String.Join(",", toolCalls.Where(t => t.Function?.Name != null).Select(t => t.Function!.Name));
             span?.AppendTag($"toolCalls: {toolNames}");
 
-            // 混合工具分流：含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）的轮次整轮透传——
-            // 不执行、不追加 tool 结果，原样返回 tool_calls 由客户端执行后在下一次请求回传。
-            if (plan.HasClientToolCalls(toolCalls))
+            // 客户端工具分流：只由客户端执行的轮次直接透传。混合轮次继续走下面的服务端执行路径，
+            // 先把服务端调用执行完，再把剩下的客户端调用交出去；不能因为出现客户端工具就泄漏服务端调用。
+            var clientCalls = toolCalls.Where(plan.IsClientToolCall).ToList();
+            var serverCalls = toolCalls.Where(tc => !plan.IsClientToolCall(tc)).ToList();
+            if (clientCalls.Count > 0 && serverCalls.Count == 0)
             {
                 state.StopReason = ToolLoopStopReason.Passthrough;
-                WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
+                WriteLog("This turn contains only client-side tool calls; passing through: {0}", toolNames);
                 break;
             }
 
@@ -400,8 +403,9 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 Items = ToolReplayItems.CopyFrom(assistantMessage?.Items),
             });
 
-            // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求
-            if (await CreateDeferredApprovalsAsync(toolCalls, state, request, cancellationToken).ConfigureAwait(false))
+            // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求。
+            // 客户端调用不由服务端审批，混合轮次只检查服务端那一份。
+            if (await CreateDeferredApprovalsAsync(serverCalls, state, request, cancellationToken).ConfigureAwait(false))
             {
                 await ToolLoopEventDispatcher.FireApprovalRequiredAsync(BuildRunResult(state, accumulatedUsage), cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
                 break;
@@ -416,6 +420,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 var tc = toolCalls[i];
                 if (tc.Function == null) continue;
+                if (plan.IsClientToolCall(tc)) continue;
 
                 // 去重/失败拦截命中：直接返回占位任务（不执行）；否则启动真实执行
                 var skip = resultPipeline.TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
@@ -474,6 +479,17 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolResults = roundSummaries,
                 Messages = workMessages,
             }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
+
+            // 混合轮次：服务端调用已经执行并回填，但本轮仍欠客户端一份结果，不能继续向模型提问。
+            // 对外只留下客户端调用；服务端调用和结果已经进入私有工作消息，网关可按需要保存。
+            if (clientCalls.Count > 0 && state.StopReason == ToolLoopStopReason.Completed)
+            {
+                state.StopReason = ToolLoopStopReason.Passthrough;
+                assistantMessage!.ToolCalls = clientCalls;
+                response.Messages![0].FinishReason = FinishReason.ToolCalls;
+                WriteLog("Mixed tool round: executed {0} server call(s), returning {1} client call(s)", serverCalls.Count, clientCalls.Count);
+                break;
+            }
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
             if (state.BudgetExhausted) break;
@@ -554,6 +570,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
         var workOptions = plan.Options;
         var workMessages = CloneWorkMessages(request.Messages);
         state.Messages = workMessages;
+        state.InitialMessageCount = workMessages.Count;
 
         var toolsTokens = plan.ToolsTokens;
 
@@ -798,13 +815,15 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             var toolNames = String.Join(",", toolCalls.Where(t => t.Function?.Name != null).Select(t => t.Function!.Name));
             span?.AppendTag($"toolCalls: {toolNames}");
 
-            // 混合工具分流：含客户端工具（非任何 StarChat Provider 注册、仅客户端定义）的轮次整轮透传——
-            // 不执行、不追加 tool 结果，仅补发 start/done 事件，由客户端执行后在下一次请求回传
-            if (plan.HasClientToolCalls(toolCalls))
+            // 只有客户端调用的轮次直接透传。混合轮次先执行服务端调用，再把客户端调用补发出去；
+            // 服务端工具事件仍标记为内部事件，协议层不会把它们当成客户端待执行调用。
+            var clientCalls = toolCalls.Where(plan.IsClientToolCall).ToList();
+            var serverCalls = toolCalls.Where(tc => !plan.IsClientToolCall(tc)).ToList();
+            if (clientCalls.Count > 0 && serverCalls.Count == 0)
             {
                 round.ReleaseBuffers();
                 state.StopReason = ToolLoopStopReason.Passthrough;
-                WriteLog("This turn contains client-side tool calls; passing through: {0}", toolNames);
+                WriteLog("This turn contains only client-side tool calls; passing through: {0}", toolNames);
                 foreach (var tc in toolCalls)
                 {
                     if (tc.Function == null) continue;
@@ -842,8 +861,8 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 Items = ToolReplayItems.CopyFrom(round.ReplayItems),
             });
 
-            // 延迟审批：本轮需要审批时不执行任何工具，保存待审批单并结束请求
-            if (await CreateDeferredApprovalsAsync(toolCalls, state, request, cancellationToken).ConfigureAwait(false))
+            // 延迟审批只检查服务端调用；客户端调用不由服务端审批。
+            if (await CreateDeferredApprovalsAsync(serverCalls, state, request, cancellationToken).ConfigureAwait(false))
             {
                 var pendingRun = BuildRunResult(state, accumulatedUsage);
                 await ToolLoopEventDispatcher.FireApprovalRequiredAsync(pendingRun, cancellationToken, request, OnApprovalRequired, ToolObservers, WriteLog).ConfigureAwait(false);
@@ -864,6 +883,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             {
                 var tc = toolCalls[i];
                 if (tc.Function == null) continue;
+                if (plan.IsClientToolCall(tc)) continue;
 
                 // 去重/失败拦截命中：返回占位任务且不 yield start（前端不渲染重复卡片）
                 var skip = resultPipeline.TrySkipToolCall(tc, dedupKeys, sessionDedupKeys, state);
@@ -935,6 +955,26 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
                 ToolResults = roundSummaries,
                 Messages = workMessages,
             }, cancellationToken, OnTurnEnd, WriteLog).ConfigureAwait(false);
+
+            // 混合轮：服务端结果已经写回工作消息。把客户端调用作为公开事件交出后结束本次响应，
+            // 不继续请求模型，也不把服务端工具帧交给客户端。
+            if (clientCalls.Count > 0 && state.StopReason == ToolLoopStopReason.Completed)
+            {
+                state.StopReason = ToolLoopStopReason.Passthrough;
+                round.ReleaseBuffers();
+                WriteLog("Mixed tool round: executed {0} server call(s), returning {1} client call(s)", serverCalls.Count, clientCalls.Count);
+                foreach (var tc in clientCalls)
+                {
+                    if (tc.Function == null) continue;
+                    var args = tc.Function.Arguments.IsNullOrEmpty() ? "{}" : tc.Function.Arguments;
+                    yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("start", tc.Id, tc.Function.Name, args)] };
+                    yield return new ChatResponse { ToolCallEvents = [new ToolCallEventInfo("done", tc.Id, tc.Function.Name, args)] };
+                }
+                if ((usageEstimated || round.Usage == null) && accumulatedUsage != null)
+                    yield return new ChatResponse { Usage = accumulatedUsage };
+                yield return new ChatResponse { ToolRun = BuildRunResult(state, accumulatedUsage) };
+                yield break;
+            }
 
             // 预算或连续错误硬上限已触发：本轮工具结果已完整回传，结束循环
             if (state.BudgetExhausted)
@@ -1079,6 +1119,7 @@ public class ToolStepLoop(IChatClient innerClient, params IToolProvider[] provid
             Elapsed = state.Watch.Elapsed,
             Steps = state.Steps,
             Messages = state.Messages ?? [],
+            InitialMessageCount = state.InitialMessageCount,
             PendingApprovals = state.PendingApprovals,
             SelectedTools = state.SelectedTools?.ToList(),
         };

@@ -56,6 +56,9 @@ public class ToolRunResult
     /// <summary>运行结束时的完整工作消息。用于长任务续跑、完成钩子续接和审批恢复</summary>
     public IList<ChatMessage> Messages { get; set; } = [];
 
+    /// <summary>Messages 中进入工具循环前的消息数量。之后的部分是本次运行新增的工具调用与结果。</summary>
+    public Int32 InitialMessageCount { get; set; }
+
     /// <summary>等待人工审批的工具调用。非空时终止原因为 <see cref="ToolLoopStopReason.WaitingForApproval"/></summary>
     public IList<ToolApprovalRequest> PendingApprovals { get; set; } = [];
 
@@ -85,6 +88,9 @@ public class ToolRunResult
 
     /// <summary>本轮请求显式扩展选项的最小快照；审批恢复时回填到流程上下文</summary>
     public IDictionary<String, Object?>? RequestOptions { get; set; }
+
+    /// <summary>宿主附加的恢复上下文。用于保存只属于本轮宿主的投递目标等元数据，审批恢复时原样带回。</summary>
+    public IDictionary<String, Object?> HostData { get; set; } = new Dictionary<String, Object?>();
 
     /// <summary>出错时的错误摘要</summary>
     public String? Error { get; set; }

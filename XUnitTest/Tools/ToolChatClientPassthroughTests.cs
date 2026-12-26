@@ -12,8 +12,8 @@ using Xunit;
 
 namespace XUnitTest.Tools;
 
-/// <summary>ToolChatClient 混合工具分流测试。验证含客户端工具（无 Provider 路由）的轮次整轮透传不执行，
-/// 仅全部为 StarChat 工具时才由服务端执行（网关领域模式 + 客户端自带工具场景）</summary>
+/// <summary>ToolChatClient 混合工具分流测试。只有客户端调用的轮次直接透传；
+/// 混合轮次先执行服务端工具，只把客户端待执行调用交出去。</summary>
 [DisplayName("ToolChatClient混合工具分流测试")]
 public class ToolChatClientPassthroughTests
 {
@@ -133,7 +133,7 @@ public class ToolChatClientPassthroughTests
     }
 
     [Fact]
-    [DisplayName("含客户端工具时整轮透传不执行")]
+    [DisplayName("只含客户端工具时直接透传不执行")]
     public async Task ContainsClientTool_PassthroughWholeRound()
     {
         var provider = new ServerToolProvider();
@@ -150,8 +150,8 @@ public class ToolChatClientPassthroughTests
     }
 
     [Fact]
-    [DisplayName("混合轮（StarChat+客户端）整轮透传")]
-    public async Task MixedRound_PassthroughWholeRound()
+    [DisplayName("混合轮（StarChat+客户端）先执行服务端工具，只返回客户端调用")]
+    public async Task MixedRound_ExecutesServerThenReturnsOnlyClientCall()
     {
         var provider = new ServerToolProvider();
         var inner = new ScriptedClient(new[] { new[] { new[] { "server_tool", "{}" }, new[] { "client_tool", "{}" } } }, "不应到达");
@@ -159,9 +159,12 @@ public class ToolChatClientPassthroughTests
 
         var response = await client.GetResponseAsync(CreateRequest(), default);
 
-        Assert.Equal(0, provider.CallCount);  // 含客户端工具 → 整轮透传，服务端不执行
+        Assert.Equal(1, provider.CallCount);  // 服务端那一份必须先执行
         Assert.Equal(1, inner.CallCount);
         var names = response.Messages?.FirstOrDefault()?.Message?.ToolCalls?.Select(t => t.Function?.Name).ToList();
-        Assert.Equal(new[] { "server_tool", "client_tool" }, names);  // 原样返回全部 tool_calls
+        Assert.Equal(new[] { "client_tool" }, names);  // 只把客户端待执行调用交给客户端
+        var run = Assert.IsType<ChatResponse>(response).ToolRun;
+        Assert.Equal(ToolLoopStopReason.Passthrough, run?.StopReason);
+        Assert.Contains(run?.Messages ?? [], m => m.Role == "tool" && m.Content == "服务端执行成功");
     }
 }

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using NewLife.AI.Clients;
 using NewLife.AI.Clients.Anthropic;
 using NewLife.AI.Clients.OpenAI;
@@ -211,6 +212,31 @@ public class GatewayToolProtocolTests
     }
 
     [Fact]
+    [DisplayName("网关流式成功终态在完成处理器之后发出，给私有轨迹保存留出时序")]
+    public async Task GatewayStream_MessageDone_IsLastAfterCompletionHandlers()
+    {
+        var handler = new SeenCompletedHandler();
+        var services = new ServiceCollection()
+            .AddSingleton<ITurnCompletedHandler>(handler)
+            .BuildServiceProvider();
+        var client = new ScriptedStreamClient(streamRounds:
+        [
+            new IChatResponse[] { TextChunk("最终回答", FinishReason.Stop) },
+        ]);
+        var flow = new RecordingGatewayFlow(client, services, new CountingToolProvider(("noop", false)));
+
+        var events = await CollectAsync(flow.StreamGatewayAsync(
+            [new AiChatMessage { Role = "user", Content = "你好" }],
+            new ModelConfig { Code = "gateway-test", Name = "gateway-test" },
+            0, 0, null, CancellationToken.None));
+
+        Assert.True(handler.Seen);
+        Assert.True(handler.SawToolRun);
+        Assert.Equal("message_done", events[^1].Type);
+        Assert.DoesNotContain(events.Take(events.Count - 1), e => e.Type == "message_done");
+    }
+
+    [Fact]
     [DisplayName("服务端工具循环非流式：只返回最终答案，ClientToolCalls 为空但 ToolCalls 仍保留内部执行记录")]
     public async Task ServerToolLoop_NonStream_ReturnsFinalAnswerWithNoClientToolCalls()
     {
@@ -285,8 +311,8 @@ public class GatewayToolProtocolTests
     }
 
     [Fact]
-    [DisplayName("混合客户端工具轮仍整轮透传：事件不带内部标记，服务端不执行")]
-    public async Task MixedClientToolRound_StillPassesThroughAsClientTools()
+    [DisplayName("混合调用轮：先执行服务端工具，客户端只收到自己的工具事件")]
+    public async Task MixedClientToolRound_ExecutesServerAndExposesOnlyClientTool()
     {
         var provider = new CountingToolProvider(("server_tool", false));
         var client = new ScriptedStreamClient(
@@ -304,14 +330,46 @@ public class GatewayToolProtocolTests
 
         var events = await CollectAsync(core.StreamAsync(request));
 
-        Assert.Equal(0, provider.Calls);
+        Assert.Equal(1, provider.Calls);
         var toolEvents = events.Where(e => e.Type is "tool_call_start" or "tool_call_done").ToList();
         Assert.NotEmpty(toolEvents);
-        // 流式 early-start 预览可能先于“整轮透传”判定发出（内部标记），但整轮透传的完整 start/done 必须不带内部标记，网关会透传给客户端执行
+        // 服务端的提前预览与完整事件都必须是内部事件，不能从网关协议出去
+        var serverEvents = toolEvents.Where(e => e.ToolCallId == "call_s").ToList();
+        Assert.NotEmpty(serverEvents);
+        Assert.All(serverEvents, e => Assert.True(e.IsInternal));
+        // 只有客户端自己声明的调用不带内部标记
         var clientEvents = toolEvents.Where(e => !e.IsInternal).ToList();
         Assert.Contains(clientEvents, e => e.Type == "tool_call_done" && e.ToolCallId == "call_c");
-        Assert.Contains(clientEvents, e => e.Type == "tool_call_done" && e.ToolCallId == "call_s");
         Assert.Contains(clientEvents, e => e.Type == "tool_call_start" && e.ToolCallId == "call_c");
+        Assert.DoesNotContain(clientEvents, e => e.ToolCallId == "call_s");
+        Assert.Equal("tool_calls", Assert.Single(events, e => e.Type == "message_done").FinishReason);
+    }
+
+    [Fact]
+    [DisplayName("非流式混合调用：执行服务端工具，只把客户端调用列为待执行")]
+    public async Task MixedClientToolRound_NonStream_ExecutesServerAndReturnsOnlyClientPending()
+    {
+        var provider = new CountingToolProvider(("server_tool", false));
+        var client = new ScriptedStreamClient(streamRounds: [], responses:
+        [
+            MixedToolMessage(("call_s", "server_tool", "{}"), ("call_c", "client_tool", "{\"q\":1}")),
+        ]);
+        var core = new ChatFlowCore(client, tools: [provider], toolSetting: new StubToolSetting(), contributors: [new SelectToolsContributor("server_tool")]);
+        var request = CreateRequest(new ModelConfig { Code = "gateway-test" });
+        request.EnableTools = true;
+        request.EnableUsageByte = false;
+        request.Options.Tools = [new ChatTool { Type = "function", Function = new FunctionDefinition { Name = "client_tool" } }];
+
+        var result = await core.ChatAsync(request);
+
+        Assert.False(result.HasError);
+        Assert.Equal(1, provider.Calls);
+        Assert.Equal("tool_calls", result.FinishReason);
+        var pending = Assert.Single(result.ClientToolCalls);
+        Assert.Equal("call_c", pending.Id);
+        Assert.Equal("client_tool", pending.Name);
+        Assert.Contains(result.ToolCalls, t => t.Id == "call_s" && t.Status == ToolCallStatus.Done);
+        Assert.DoesNotContain(result.ClientToolCalls, t => t.Id == "call_s");
     }
 
     [Fact]
@@ -374,6 +432,23 @@ public class GatewayToolProtocolTests
                     Function = new FunctionCall { Name = name, Arguments = arguments },
                 },
             ],
+        };
+        return response;
+    }
+
+    private static ChatResponse MixedToolMessage(params (String Id, String Name, String Arguments)[] calls)
+    {
+        var response = new ChatResponse { Object = "chat.completion" };
+        var choice = response.Add(null, null, FinishReason.ToolCalls);
+        choice.Message = new AiChatMessage
+        {
+            Role = "assistant",
+            ToolCalls = calls.Select(call => new ToolCall
+            {
+                Id = call.Id,
+                Type = "function",
+                Function = new FunctionCall { Name = call.Name, Arguments = call.Arguments },
+            }).ToList(),
         };
         return response;
     }
@@ -494,6 +569,45 @@ public class GatewayToolProtocolTests
             var profile = base.CreateTurnProfile(request);
             profile.EnableTools = true;
             return profile;
+        }
+    }
+
+    private sealed class RecordingGatewayFlow : MessageFlowForGateway
+    {
+        private readonly IChatClient _client;
+        private readonly IToolProvider? _provider;
+
+        public RecordingGatewayFlow(IChatClient client, IServiceProvider services, IToolProvider? provider = null)
+            : base(null!, new ChatSetting(), null, Logger.Null, services)
+        {
+            _client = client;
+            _provider = provider;
+            if (provider != null) ToolProviders = [provider];
+        }
+
+        protected override TurnProfile CreateTurnProfile(ChatFlowRequest request)
+        {
+            var profile = base.CreateTurnProfile(request);
+            profile.EnableTools = _provider != null;
+            return profile;
+        }
+
+        protected override IChatClient? CreateClient(ModelConfig model) => _client;
+    }
+
+    private sealed class SeenCompletedHandler : ITurnCompletedHandler, ITurnSourceScope
+    {
+        public Boolean Seen { get; private set; }
+
+        public Boolean SawToolRun { get; private set; }
+
+        public ChatFlowSource SupportedSources => ChatFlowSource.Gateway;
+
+        public ValueTask HandleAsync(TurnCompleted completed, CancellationToken cancellationToken = default)
+        {
+            Seen = true;
+            SawToolRun = completed.Context?["ToolRun"] is ToolRunResult;
+            return ValueTask.CompletedTask;
         }
     }
     #endregion

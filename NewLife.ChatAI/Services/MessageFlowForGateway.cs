@@ -38,6 +38,9 @@ public class MessageFlowForGateway : MessageFlow
     /// 缺省时回退 AppKey.UserName，避免把密钥名称写成用户名</summary>
     public const String ConversationUserNameItemKey = "__GatewayConversationUserName";
 
+    /// <summary>密钥绑定的项目编号。只用于本轮权限和技能范围，不代表启用了项目上下文注入。</summary>
+    public const String ProjectIdItemKey = "__GatewayProjectId";
+
     /// <summary>检查上下文中的网关能力开关是否启用。键缺失（Web/渠道请求，或社区版网关）时默认启用，保证既有行为不变</summary>
     /// <param name="context">对话上下文</param>
     /// <param name="key">能力键，取 EnableXxxItemKey 常量</param>
@@ -88,12 +91,21 @@ public class MessageFlowForGateway : MessageFlow
     {
         var flow = CreateGatewayFlowContext(messages, modelConfig, userId, conversationId, request);
 
-        // 薄通道复用网关上下文；message_start 由网关协议层自行构建
+        // 薄通道复用网关上下文；message_start 由网关协议层自行构建。
+        // 成功终态必须等核心完成通知（含保存私有轨迹）之后再交出；先扣住 message_done，
+        // 继续消费可能跟在后面的观察者事件，最后才交给协议层写结束帧。
+        ChatStreamEvent? done = null;
         await foreach (var ev in StreamWithContextAsync(flow, CreateThinRequest(flow, modelConfig, userId, conversationId), cancellationToken).ConfigureAwait(false))
         {
             if (ev.Type == "message_start") continue;
+            if (ev.Type == "message_done")
+            {
+                done = ev;
+                continue;
+            }
             yield return ev;
         }
+        if (done != null) yield return done;
     }
 
     /// <summary>网关非流式对话入口。走薄通道直接获取 LLM 完整响应，无 SSE 流聚合开销</summary>
@@ -167,6 +179,9 @@ public class MessageFlowForGateway : MessageFlow
             request.Items[kv.Key] = kv.Value;
 
         var profile = CreateTurnProfile(request);
+        // 网关上下文已提前创建，核心不会再从薄请求合并 Items；Profile 新写入的项目和技能选择要回填到同一上下文。
+        foreach (var kv in request.Items)
+            flow.Items[kv.Key] = kv.Value;
         request.Profile = profile;
         request.EnableTools = profile.EnableTools;
         return request;

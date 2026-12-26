@@ -3,6 +3,23 @@ using NewLife.AI.Handlers;
 
 namespace NewLife.AI.Turns;
 
+/// <summary>入口本轮能承接的能力。工具要求只有被入口能力覆盖时才进入模型工具面。</summary>
+[Flags]
+public enum TurnCapability
+{
+    /// <summary>没有额外能力。</summary>
+    None = 0,
+
+    /// <summary>能向用户发起一次关联的问题并收回答案。</summary>
+    UserInteraction = 1,
+
+    /// <summary>能把结构化制品渲染到用户眼前。</summary>
+    RichArtifacts = 2,
+
+    /// <summary>能完成等待人工确认并在之后恢复当前轮次。</summary>
+    HumanApproval = 4,
+}
+
 /// <summary>一轮对话使用的插件组合快照。入口选择或覆盖配置，插件本身不再判断来源。</summary>
 /// <remarks>把当前已注册的十个插件位、步骤请求策略与工具开关装进同一对象，并支持打印核对。</remarks>
 public sealed class TurnProfile
@@ -18,6 +35,9 @@ public sealed class TurnProfile
 
     /// <summary>是否启用工具循环</summary>
     public Boolean EnableTools { get; set; }
+
+    /// <summary>入口能与用户完成哪些交互和展示。缺省不声明能力，需要交互或制品的工具不会出现。</summary>
+    public TurnCapability Capabilities { get; set; }
 
     /// <summary>工具需要审批时是否先挂起并在后续请求恢复（延迟审批）</summary>
     public Boolean DeferToolApprovals { get; set; }
@@ -92,5 +112,5 @@ public sealed class TurnProfile
     /// <summary>打印配置名称、开关与各插件数量，便于启动或排障时核对</summary>
     /// <returns>可读摘要</returns>
     public override String ToString()
-        => $"{Name}(persist={Persist}, tools={EnableTools}, policies={RequestPolicies.Count}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, requestObservers={RequestObservers.Count}, completed={CompletedHandlers.Count})";
+        => $"{Name}(persist={Persist}, tools={EnableTools}, capabilities={Capabilities}, policies={RequestPolicies.Count}, gates={Gates.Count}, contributors={Contributors.Count}, sources={AnswerSources.Count}, guards={OutputGuards.Count}, validators={Validators.Count}, rewriters={ResultRewriters.Count}, observers={StreamObservers.Count}, toolObservers={ToolObservers.Count}, requestObservers={RequestObservers.Count}, completed={CompletedHandlers.Count})";
 }

@@ -1287,6 +1287,7 @@ public class ChatFlowCore(
         // 管道外层通常是过滤器/字节统计等委托客户端，必须向内查找 ToolChatClient，否则停止原因被静默吞掉、前端得到空回复
         if (pipeline.FindInner<ToolChatClient>() is { } tcc)
         {
+            if (tcc.LastRun != null) context["ToolRun"] = tcc.LastRun;
             if (tcc.StopReason == ToolLoopStopReason.ContextLimit)
             {
                 Log.Warn("Context window budget exceeded; interrupting the tool call loop");

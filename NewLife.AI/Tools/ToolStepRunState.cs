@@ -44,6 +44,9 @@ internal sealed class ToolStepRunState
     /// <summary>工作消息列表</summary>
     public List<ChatMessage>? Messages { get; set; }
 
+    /// <summary>进入工具循环前的工作消息数量。运行结束后用它切出本次新增的工具轨迹。</summary>
+    public Int32 InitialMessageCount { get; set; }
+
     /// <summary>本次运行实际使用的工具选择集合快照，供运行结果交给宿主恢复审批</summary>
     public HashSet<String>? SelectedTools { get; set; }
 

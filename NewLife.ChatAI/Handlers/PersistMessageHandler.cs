@@ -25,7 +25,8 @@ public class PersistMessageHandler(ChatSetting setting) : ITurnContributor, ITur
             var sources = ChatFlowSource.Web | ChatFlowSource.Schedule | ChatFlowSource.SubAgent;
             if (setting.EnableGatewayDomainMode) sources |= ChatFlowSource.Gateway;
 #if STARCHAT
-            if (setting.EnableChannelDomainMode) sources |= ChatFlowSource.Channel;
+            // 内置 IM 入站始终保存对话，不再由全局领域模式开关决定是否持久化。
+            sources |= ChatFlowSource.Channel;
 #endif
             return sources;
         }
