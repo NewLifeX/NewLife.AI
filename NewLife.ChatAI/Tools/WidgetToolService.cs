@@ -6,7 +6,7 @@ using NewLife.Serialization;
 
 namespace NewLife.ChatAI.Tools;
 
-/// <summary>可视化 Widget 工具服务。在对话气泡中渲染 SVG 或 HTML 片段，用于流程图、时间线、表单预览、数据图表等可视化场景</summary>
+/// <summary>可视化 Widget 工具服务。在对话气泡中渲染 SVG 或小型 HTML 片段，用于流程图、信息卡、表单预览等嵌入式可视化场景</summary>
 /// <remarks>
 /// <para>设计理念：</para>
 /// <list type="bullet">
@@ -39,13 +39,18 @@ public class WidgetToolService(ILog log)
         @"<script\b[^>]*\bsrc\s*=\s*[""']?([^""'\s>]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /// <summary>识别完整 HTML 文档或带页面根标签的内容。整篇报告和演示必须走宿主提供的独立 HTML 制品工具。</summary>
+    private static readonly Regex _documentRegex = new(
+        @"^\uFEFF?\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html\b)|<body\b|</body\s*>|</html\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
     #endregion
 
     #region 工具方法
 
     /// <summary>渲染可视化 Widget 到对话气泡。AI 在需要绘制流程图、时间线、关系图、表单预览或数据图表时调用</summary>
     /// <param name="title">Widget 简短标题（≤ 30 字），用于卡片头部展示</param>
-    /// <param name="content">SVG 字符串（以 <c>&lt;svg</c> 开头）或 HTML 片段。大小 ≤ 200KB，不得包含远程 <c>&lt;script src=...&gt;</c></param>
+    /// <param name="content">SVG 字符串（以 <c>&lt;svg</c> 开头）或小型 HTML 片段。大小 ≤ 200KB，不得包含完整文档结构或远程 <c>&lt;script src=...&gt;</c></param>
     /// <param name="loadingMessage">加载占位文本（可选），渲染完成前展示</param>
     /// <param name="theme">主题提示：light（浅色）/ dark（深色）/ auto（跟随系统）</param>
     /// <param name="initialHeight">Widget 初始高度（px，80~1200），默认 480</param>
@@ -56,10 +61,10 @@ public class WidgetToolService(ILog log)
         AssistantTriggers = "visual widget,visualize,diagram",
         ReadOnly = true)]
     [DisplayName("Visual Widget")]
-    [Description("Render an SVG or HTML fragment inside the chat bubble. Use it for timelines and relationship diagrams (SVG), form previews and data cards (HTML), and statistical charts (SVG). Do not use it for Mermaid diagrams; output Mermaid as a ```mermaid code block in the reply instead. Limits: 200KB or less; <script src=...> only from trusted CDNs. Visual style: choose the information architecture (Bento/card flow/Grid), type hierarchy, and color system based on the topic. Use cool sans-serif tones for technical discussions, neutral colors with highlighted numbers for business reports, and gradients/glassmorphism/micro-animations for creative work. Always set font-family and color explicitly; do not rely on browser defaults.")]
+    [Description("Render a compact SVG or inline HTML fragment inside the chat bubble for information cards, diagrams and form previews. Use HTML only for small embedded cards that read well in a narrow chat column. Never pass a full standalone document, doctype/html/body tags, a long report, a slide deck, or a page that needs its own navigation, fixed sidebar, full-page search or presentation controls; those belong to the host's build_html tool (mode=report for a long report, mode=slides for a standalone presentation). Mermaid diagrams should be ordinary ```mermaid code blocks instead. Limits: 200KB or less; <script src=...> only from trusted CDNs. Choose the card's information structure and palette for the topic, set font-family and color explicitly, and avoid tiny card layouts built from full-page scaffolding.")]
     public ToolResult ShowWidget(
         [Description("Widget title (up to 30 characters), e.g. Order Status Flow")] String title,
-        [Description("SVG must start with <svg; HTML fragments must start with the root element and must not include <html><body>. Maximum 200KB; <script src=...> only from trusted CDNs. Do not pass Mermaid syntax (flowchart/graph/sequenceDiagram, etc.); output Mermaid as a ```mermaid code block in the reply")] String content,
+        [Description("SVG must start with <svg. HTML is supported only as a small inline fragment rooted at a normal element; it must not contain <!doctype>, <html>, <head>, <body>, <script src> or page-level navigation. Maximum 200KB. Do not pass Mermaid syntax (flowchart/graph/sequenceDiagram, etc.); output Mermaid as a ```mermaid code block in the reply")] String content,
         [Description("Placeholder text shown while loading (optional)")] String? loadingMessage = null,
         [Description("Theme hint: light / dark / auto (follow system). The generated HTML should pick background and text colors accordingly; not passed to the front-end renderer")] String? theme = null,
         [Description("Initial widget height in px (80-1200). Default 480. Use 300-400 for compact cards and 600-800 for large charts")] Int32? initialHeight = null,
@@ -84,6 +89,14 @@ public class WidgetToolService(ILog log)
         if (byteCount > MaxWidgetBytes)
             throw new ToolException(Localization.Translate("content exceeds the {0} KB limit (actual {1} KB)", MaxWidgetBytes / 1024, byteCount / 1024), "Trim the content and try again, split long text across multiple cards, or reply directly to the user.");
 
+        var trimmed = content.TrimStart();
+
+        // show_widget 只做嵌入式卡片；整页 HTML 必须走独立的 HTML 作品工具，避免被聊天区宽度和自动高度截断。
+        if (!trimmed.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) && _documentRegex.IsMatch(content))
+            throw new ToolException(
+                "show_widget only accepts compact inline HTML fragments",
+                "A standalone report or slide deck must use the host's build_html tool. Remove doctype/html/body and page-level layout; use show_widget only for a small HTML card embedded in this reply.");
+
         // 远程脚本白名单校验：仅允许受信任 CDN 的 <script src=...>，其余域名一律拒绝（防供应链投毒）
         // 注意：必须在 HtmlDecode 之后执行，防止实体编码绕过白名单检测
         foreach (Match m in _scriptSrcRegex.Matches(content))
@@ -95,7 +108,6 @@ public class WidgetToolService(ILog log)
         }
 
         // 类型判定：SVG 优先（去除首部空白后以 <svg 开头）
-        var trimmed = content.TrimStart();
         var kind = trimmed.StartsWith("<svg", StringComparison.OrdinalIgnoreCase) ? "svg" : "html";
 
         // widgetId 复用工具调用 ID，便于前端去重
