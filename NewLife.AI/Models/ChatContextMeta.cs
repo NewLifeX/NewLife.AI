@@ -162,6 +162,12 @@ public static class ChatContextKeys
     /// <summary>显式全量工具模式。审批恢复保存的 SelectedTools 为 null 时用于恢复“不筛选”的原始语义，不能与空集合混淆</summary>
     public const String FullToolSet = "ChatContext.FullToolSet";
 
+    /// <summary>渠道发言人映射到的用户编号。仅用于公开称呼解析，不作为本轮个人上下文的用户编号</summary>
+    public const String ChannelActorUserId = "ChannelActorUserId";
+
+    /// <summary>渠道发言人的安全公开显示名。只保存公开称呼，不保存个人档案</summary>
+    public const String ChannelActorDisplayName = "ChannelActorDisplayName";
+
     /// <summary>系统增量能力的最终结果副本。请求观察者会清空待记录的 SystemSetUpdate，应用结果必须从这个稳定键读取</summary>
     public const String SystemSetUpdateResult = "ChatContext.SystemSetUpdateResult";
 

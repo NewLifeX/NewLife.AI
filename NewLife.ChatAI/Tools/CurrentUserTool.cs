@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using NewLife.AI.Handlers;
+using NewLife.AI.Models;
 using NewLife.AI.Tools;
 using NewLife.Collections;
 using XCode.Membership;
@@ -11,12 +13,19 @@ public class CurrentUserTool
 {
     #region 工具方法
 
-    /// <summary>获取当前登录用户的详细信息，包括用户名、昵称、邮箱、手机号、编码、角色、部门、性别、年龄、生日、备注，以及来访 IP 地址、所在城市和详细地理地址等档案数据。当用户询问"我是谁"、"我的IP"、"我在哪"或需要个人信息时调用</summary>
+    /// <summary>获取当前登录用户的详细信息，包括用户名、昵称、邮箱、手机号、编码、角色、部门、性别、年龄、生日、备注，以及来访 IP 地址、所在城市和详细地理地址等档案数据。当用户询问"我是谁"、"我的IP"、"我在哪"或需要个人信息时调用。渠道入口只返回安全公开显示名，不返回账号档案。</summary>
     [ToolDescription("get_current_user", Category = "基础", Triggers = "who am i,my profile,my ip,my account", IsSystem = false)]
     [DisplayName("Current User")]
-    [Description("Get details of the current signed-in user, including user name, display name, email, mobile, code, roles, department, gender, age, birthday, and remark, plus the visitor IP address, city, and detailed geo location")]
-    public String GetCurrentUser()
+    [Description("Get details of the current signed-in user, including user name, display name, email, mobile, code, roles, department, gender, age, birthday, and remark, plus the visitor IP address, city, and detailed geo location. In channel conversations only the safe public display name is available.")]
+    public String GetCurrentUser(ToolCallContext? context = null)
     {
+        var chatContext = context?.Request?["IChatContext"] as IChatContext;
+        var isChannel = chatContext?.Source == ChatFlowSource.Channel
+            || context?.Request?[ChatContextKeys.ChannelActorUserId] != null
+            || context?.Request?[ChatContextKeys.ChannelActorDisplayName] != null
+            || chatContext?.Conversation?.Source.EqualIgnoreCase("Channel") == true;
+        if (isChannel) return GetChannelDisplayName(context, chatContext);
+
         var user = ManageProvider.User;
         if (user == null) return "当前为匿名访问或 API 密钥访问，无法获取用户详情";
 
@@ -68,6 +77,22 @@ public class CurrentUserTool
         if (!user.Remark.IsNullOrEmpty()) sb.AppendLine($"detail: {user.Remark}");
 
         return sb.Return(true).TrimEnd();
+    }
+
+    /// <summary>渠道入口只返回安全公开称呼。未绑定或没有公开显示名时返回空结果，绝不读取当前登录账号的档案。</summary>
+    /// <param name="context">工具调用上下文</param>
+    /// <param name="chatContext">本轮对话上下文</param>
+    /// <returns>安全公开称呼；没有时为空字符串</returns>
+    private static String GetChannelDisplayName(ToolCallContext? context, IChatContext? chatContext)
+    {
+        var name = context?.Request?[ChatContextKeys.ChannelActorDisplayName] as String;
+        if (name.IsNullOrWhiteSpace()) name = chatContext?.Conversation?.UserName;
+        if (name.IsNullOrWhiteSpace()) return String.Empty;
+
+        var text = name.Trim().Replace('\r', ' ').Replace('\n', ' ').Replace('|', '/');
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        if (text.Length > 80) text = text[..80];
+        return text.IsNullOrWhiteSpace() ? String.Empty : $"displayName: {text}";
     }
 
     #endregion
