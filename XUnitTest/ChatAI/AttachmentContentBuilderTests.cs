@@ -144,6 +144,15 @@ public class AttachmentContentBuilderTests
         Assert.Null(AttachmentContentBuilder.BuildVisionImage(data));
     }
 
+    [Fact]
+    [DisplayName("视觉图片—IHDR 块长度错误不发送给模型")]
+    public void VisionImage_InvalidIhdrLength_Rejected()
+    {
+        // IHDR 长度必须是 13 字节；这里声明为 12，即使宽高字节有效也应拒绝。
+        Byte[] data = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 12, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0];
+        Assert.Null(AttachmentContentBuilder.BuildVisionImage(data));
+    }
+
     [Theory]
     [InlineData("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")]
     [InlineData("GIF89a000000000000")]
