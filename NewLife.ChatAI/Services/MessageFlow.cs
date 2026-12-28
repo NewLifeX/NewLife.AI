@@ -1996,46 +1996,11 @@ public class MessageFlow(ModelService modelService, BackgroundGenerationService?
 #endif
     }
 
-    /// <summary>合并流式 tool_call 增量到收集列表。与 <see cref="ToolChatClient"/> 中的 MergeToolCallDelta 保持一致，
-    /// 用于透传模式（无 ToolChatClient 时）将原始客户端流式返回的 tool_call delta 累积为完整工具调用描述</summary>
+    /// <summary>合并流式 tool_call 增量到收集列表。复用 <see cref="ToolCallDeltaMerger"/>，用于透传模式将原始客户端流式返回的 tool_call delta 累积为完整工具调用描述</summary>
     /// <param name="collector">累积列表</param>
     /// <param name="delta">增量 tool_call</param>
     protected static void MergeToolCallDelta(List<AiToolCall> collector, AiToolCall delta)
-    {
-        if (delta == null) return;
-
-        AiToolCall? existing = null;
-        if (!String.IsNullOrEmpty(delta.Id))
-            existing = collector.FirstOrDefault(t => t.Id == delta.Id);
-        else if (delta.Index != null)
-            existing = collector.FirstOrDefault(t => t.Index == delta.Index);
-        else if (collector.Count > 0)
-            existing = collector[^1];  // 兜底取最后一个（单工具调用时常见）
-
-        if (existing == null && !String.IsNullOrEmpty(delta.Id))
-        {
-            collector.Add(new AiToolCall
-            {
-                Index = delta.Index,
-                Id = delta.Id,
-                Type = delta.Type,
-                Function = new AiFunctionCall
-                {
-                    Name = delta.Function?.Name ?? String.Empty,
-                    Arguments = delta.Function?.Arguments ?? String.Empty,
-                },
-            });
-            return;
-        }
-
-        if (existing?.Function != null && delta.Function != null)
-        {
-            if (!String.IsNullOrEmpty(delta.Function.Name))
-                existing.Function.Name += delta.Function.Name;
-            if (!String.IsNullOrEmpty(delta.Function.Arguments))
-                existing.Function.Arguments += delta.Function.Arguments;
-        }
-    }
+        => ToolCallDeltaMerger.Merge(collector, delta);
 
     /// <summary>根据用户回应风格设置采样参数。仅在请求未显式指定时设置</summary>
     /// <param name="chatOptions">聊天选项</param>
