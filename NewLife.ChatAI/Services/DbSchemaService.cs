@@ -476,9 +476,11 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             };
             entity.Insert();
             result.Added++;
+            TableMetadataAuditService.WriteInsert(entity, "同步新增");
             return;
         }
 
+        var oldValues = TableMetadataAuditService.Snapshot(row);
         IDataTable? oldTable = null;
         try { oldTable = row.GetDataTable(); }
         catch (Exception ex) { Log.Warn("[SyncOne] Invalid existing XML of table [{0}]: {1}", row.TableName, ex.Message); }
@@ -492,6 +494,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         row.SyncTime = DateTime.Now;
         row.Update();
         result.Updated++;
+        TableMetadataAuditService.WriteUpdate(row, "同步结构", oldValues, overwriteDescriptions ? "模式：覆盖已有说明" : "模式：保留已有说明");
     }
 
     /// <summary>合并数据库结构与已有说明。默认保留已有非空说明</summary>

@@ -471,6 +471,8 @@
 "A database connection is required": "必須選擇資料庫連線"
 "Table metadata does not exist": "資料表中介資料不存在"
 "Please select table metadata first!": "請先選擇資料表中介資料！"
+"Table metadata does not support bulk import; use structure sync or AI organize": "表元資料不支援批次匯入，請使用結構同步或 AI 整理"
+"Table metadata does not support clearing or restoring; use structure sync or AI organize": "表元資料不支援清空或還原，請使用結構同步或 AI 整理"
 "Please select no more than 20 tables at a time": "一次最多選擇 20 個資料表"
 "AI organize completed; {0} descriptions changed": "AI 整理完成，變更 {0} 條說明"
 "AI organize completed; {0} descriptions changed, AI-maintained fields updated": "AI 整理完成，變更 {0} 條說明並更新AI維護欄位"

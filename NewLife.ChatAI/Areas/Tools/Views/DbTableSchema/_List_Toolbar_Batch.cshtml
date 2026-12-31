@@ -1,7 +1,15 @@
+@using System
 @using NewLife.Common
 @{
     var set = ViewBag.PageSetting as PageSetting ?? PageSetting.Global;
+    var auditCategory = Localization.Translate(NewLife.ChatAI.Entity.DbTableSchema.Meta.Table.DataTable.DisplayName);
+    var auditStart = DateTime.Today.AddMonths(-3).ToString("yyyy-MM-dd");
+    var auditEnd = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd");
+    var auditUrl = $"/Admin/Log?category={Uri.EscapeDataString(auditCategory)}&dtStart={auditStart}&dtEnd={auditEnd}";
 }
+<a class="btn btn-default btn-sm" href="@auditUrl" target="_blank" title="查看最近三个月的表元数据变更" rel="noopener">
+    <i class="fa fa-history"></i> 元数据审计日志（近3个月）
+</a>
 @if (set.EnableSelect)
 {
     <button type="button" class="btn btn-info btn-sm" data-action="action" data-url="@Url.Action("SyncSelect", new { overwriteDescriptions = false })" data-fields="keys" disabled>

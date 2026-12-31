@@ -471,6 +471,8 @@
 "A database connection is required": "必须选择数据库连接"
 "Table metadata does not exist": "表元数据不存在"
 "Please select table metadata first!": "请先选择表元数据！"
+"Table metadata does not support bulk import; use structure sync or AI organize": "表元数据不支持批量导入，请使用结构同步或 AI 整理"
+"Table metadata does not support clearing or restoring; use structure sync or AI organize": "表元数据不支持清空或还原，请使用结构同步或 AI 整理"
 "Please select no more than 20 tables at a time": "一次最多选择 20 张表"
 "AI organize completed; {0} descriptions changed": "AI 整理完成，变更 {0} 条说明"
 "AI organize completed; {0} descriptions changed, AI-maintained fields updated": "AI 整理完成，变更 {0} 条说明并更新AI维护字段"
