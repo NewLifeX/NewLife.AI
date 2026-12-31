@@ -39,20 +39,20 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         {
             var df = ListFields.AddListField("Columns", null, "Enable");
             df.DisplayName = "字段边界";
-            df.Url = "Columns?id={Id}";
+            df.Url = "/Tools/DbTableSchema/Columns?id={Id}";
             df.GetValue = e => Localization.Translate("Manage");
         }
         {
             var df = ListFields.AddListField("Sync", null, "Enable");
             df.DisplayName = "刷新结构";
-            df.Url = "SyncRow?id={Id}&overwriteDescriptions=false";
+            df.Url = "/Tools/DbTableSchema/SyncRow?id={Id}&overwriteDescriptions=false";
             df.DataAction = "action";
             df.GetValue = e => Localization.Translate("Sync");
         }
         {
             var df = ListFields.AddListField("Organize", null, "Enable");
             df.DisplayName = "AI整理";
-            df.Url = "OrganizeRow?id={Id}&overwriteExisting=false";
+            df.Url = "/Tools/DbTableSchema/OrganizeRow?id={Id}&overwriteExisting=false";
             df.DataAction = "action";
             df.GetValue = e => Localization.Translate("Organize");
         }
