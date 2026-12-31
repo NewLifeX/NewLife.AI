@@ -473,6 +473,7 @@
 "Please select table metadata first!": "請先選擇資料表中介資料！"
 "Please select no more than 20 tables at a time": "一次最多選擇 20 個資料表"
 "AI organize completed; {0} descriptions changed": "AI 整理完成，變更 {0} 條說明"
+"AI organize completed; {0} descriptions changed and display name updated": "AI 整理完成，變更 {0} 條說明並更新中文名"
 "AI organize completed: {0} succeeded, {1} failed": "AI 整理完成：成功 {0} 個，失敗 {1} 個"
 "Select at least one field for the whitelist": "白名單至少需要選擇一個欄位"
 "Field [{0}] does not exist in the table structure": "資料表結構中不存在欄位 [{0}]"

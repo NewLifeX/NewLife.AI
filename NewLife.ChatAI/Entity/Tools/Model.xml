@@ -129,6 +129,7 @@
         <Column Name="Id" DataType="Int32" Identity="True" PrimaryKey="True" Description="编号" />
         <Column Name="ConfigId" DataType="Int32" Map="DbAccessConfig@Id@$@ConnectorName" Description="连接器。所属数据库连接" />
         <Column Name="TableName" DataType="String" Master="True" Length="200" Description="表名。数据库物理表名" />
+        <Column Name="DisplayName" DataType="String" Length="100" Description="中文名。用于列表、搜索和AI识别，留空表示未设置" />
         <Column Name="Description" DataType="String" Length="1000" Description="表说明。从XML自动同步，供搜索与列表展示" />
         <Column Name="Xml" DataType="String" ItemType="xml" ShowIn="Auto,-List,-Search" Length="-1" Description="表结构XML。单张表的XCode结构，支持字段注释/索引/类型" />
         <Column Name="RoleIds" DataType="String" Length="500" Description="角色组。逗号分隔角色ID，命中才可使用该表；为空不限制" Category="安全" />

@@ -48,6 +48,14 @@ public partial class DbTableSchema
     [BindColumn("TableName", "表名。数据库物理表名", "", Master = true)]
     public String? TableName { get => _TableName; set { if (OnPropertyChanging("TableName", value)) { _TableName = value; OnPropertyChanged("TableName"); } } }
 
+    private String? _DisplayName;
+    /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+    [DisplayName("中文名")]
+    [Description("中文名。用于列表、搜索和AI识别，留空表示未设置")]
+    [DataObjectField(false, false, true, 100)]
+    [BindColumn("DisplayName", "中文名。用于列表、搜索和AI识别，留空表示未设置", "")]
+    public String? DisplayName { get => _DisplayName; set { if (OnPropertyChanging("DisplayName", value)) { _DisplayName = value; OnPropertyChanged("DisplayName"); } } }
+
     private String? _Description;
     /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
     [DisplayName("表说明")]
@@ -206,6 +214,7 @@ public partial class DbTableSchema
             "Id" => _Id,
             "ConfigId" => _ConfigId,
             "TableName" => _TableName,
+            "DisplayName" => _DisplayName,
             "Description" => _Description,
             "Xml" => _Xml,
             "RoleIds" => _RoleIds,
@@ -232,6 +241,7 @@ public partial class DbTableSchema
                 case "Id": _Id = value.ToInt(); break;
                 case "ConfigId": _ConfigId = value.ToInt(); break;
                 case "TableName": _TableName = value?.ToString(); break;
+                case "DisplayName": _DisplayName = value?.ToString(); break;
                 case "Description": _Description = value?.ToString(); break;
                 case "Xml": _Xml = value?.ToString(); break;
                 case "RoleIds": _RoleIds = value?.ToString(); break;
@@ -360,6 +370,9 @@ public partial class DbTableSchema
         /// <summary>表名。数据库物理表名</summary>
         public static readonly Field TableName = FindByName("TableName");
 
+        /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+        public static readonly Field DisplayName = FindByName("DisplayName");
+
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public static readonly Field Description = FindByName("Description");
 
@@ -425,6 +438,9 @@ public partial class DbTableSchema
 
         /// <summary>表名。数据库物理表名</summary>
         public const String TableName = "TableName";
+
+        /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+        public const String DisplayName = "DisplayName";
 
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public const String Description = "Description";

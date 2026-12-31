@@ -216,7 +216,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         TableOrganizeResult result;
         try
         {
-            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting).ConfigureAwait(false);
+            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -225,6 +225,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         if (!result.Success) return JsonRefresh(result.Error ?? Localization.Translate("AI organize failed"));
 
         entity.Xml = result.Xml;
+        entity.DisplayName = result.DisplayName;
         try
         {
             entity.Update();
@@ -233,9 +234,12 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         {
             return JsonRefresh(ex.Message);
         }
-        WriteAudit(overwriteExisting ? "AI整理（重写说明）" : "AI整理（补空说明）", $"{entity.TableName}：变更 {result.ChangedDescriptions} 条说明", entity.Id);
+        var changedText = result.DisplayNameChanged ? $"{result.ChangedDescriptions} 条说明并更新中文名" : $"{result.ChangedDescriptions} 条说明";
+        WriteAudit(overwriteExisting ? "AI整理（重写说明）" : "AI整理（补空说明）", $"{entity.TableName}：变更 {changedText}", entity.Id);
 
-        return JsonRefresh(Localization.Translate("AI organize completed; {0} descriptions changed", result.ChangedDescriptions));
+        return JsonRefresh(result.DisplayNameChanged
+            ? Localization.Translate("AI organize completed; {0} descriptions changed and display name updated", result.ChangedDescriptions)
+            : Localization.Translate("AI organize completed; {0} descriptions changed", result.ChangedDescriptions));
     }
 
     /// <summary>批量AI整理选中的表说明</summary>
@@ -263,7 +267,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             TableOrganizeResult result;
             try
             {
-                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting).ConfigureAwait(false);
+                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -279,6 +283,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             }
 
             entity.Xml = result.Xml;
+            entity.DisplayName = result.DisplayName;
             try
             {
                 entity.Update();
@@ -290,7 +295,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
                 continue;
             }
             success++;
-            WriteAudit(overwriteExisting ? "批量AI整理（重写说明）" : "批量AI整理（补空说明）", $"{entity.TableName}：变更 {result.ChangedDescriptions} 条说明", entity.Id);
+            var changedText = result.DisplayNameChanged ? $"{result.ChangedDescriptions} 条说明并更新中文名" : $"{result.ChangedDescriptions} 条说明";
+            WriteAudit(overwriteExisting ? "批量AI整理（重写说明）" : "批量AI整理（补空说明）", $"{entity.TableName}：变更 {changedText}", entity.Id);
         }
 
         var summary = Localization.Translate("AI organize completed: {0} succeeded, {1} failed", success, failed);

@@ -473,6 +473,7 @@
 "Please select table metadata first!": "请先选择表元数据！"
 "Please select no more than 20 tables at a time": "一次最多选择 20 张表"
 "AI organize completed; {0} descriptions changed": "AI 整理完成，变更 {0} 条说明"
+"AI organize completed; {0} descriptions changed and display name updated": "AI 整理完成，变更 {0} 条说明并更新中文名"
 "AI organize completed: {0} succeeded, {1} failed": "AI 整理完成：成功 {0} 个，失败 {1} 个"
 "Select at least one field for the whitelist": "白名单至少需要选择一个字段"
 "Field [{0}] does not exist in the table structure": "表结构中不存在字段 [{0}]"
