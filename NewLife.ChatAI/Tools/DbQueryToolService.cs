@@ -409,8 +409,8 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         // 1. 表→连接映射摘要（AI 后续调用 run_sql 时据此选择正确连接）
         // 表顺序与 SearchTables 返回一致：精确匹配优先，同级按相关度降序
         sb.AppendLine("## 表→连接映射");
-        sb.AppendLine("| 表名 | 所属连接 | 数据库类型 | 元数据 | 说明 |");
-        sb.AppendLine("|------|---------|-----------|--------|------|");
+        sb.AppendLine("| 表名 | 中文名 | 所属连接 | 数据库类型 | 元数据 | 说明 |");
+        sb.AppendLine("|------|--------|---------|-----------|--------|------|");
         foreach (var kv in groups)
         {
             var cn = kv.Key;
@@ -419,8 +419,10 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
             {
                 var table = info.Table;
                 var tableName = (table.TableName ?? "").Replace("|", "\\|");
+                var displayName = (info.DisplayName ?? "").Replace("|", "\\|");
+                if (displayName.IsNullOrEmpty()) displayName = "—";
                 var desc = (table.Description ?? "").Replace("|", "\\|");
-                sb.AppendLine($"| {tableName} | {cn} | {dbType} | {info.SourceName} | {desc} |");
+                sb.AppendLine($"| {tableName} | {displayName} | {cn} | {dbType} | {info.SourceName} | {desc} |");
             }
         }
         sb.AppendLine();

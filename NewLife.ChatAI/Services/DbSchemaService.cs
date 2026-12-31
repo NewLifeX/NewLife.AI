@@ -72,7 +72,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
                 var totalScore = 0;
                 foreach (var kw in kwList)
                 {
-                    var (tier, score) = CalculateMatchLevel(kw, info.Table);
+                    var (tier, score) = CalculateMatchLevel(kw, info);
                     if (tier > bestTier) bestTier = tier;
                     totalScore += score;
                 }
@@ -127,18 +127,18 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
         if (names.Count == 0) return tables;
 
-        var lookup = new Dictionary<String, IDataTable>(StringComparer.OrdinalIgnoreCase);
+        var lookup = new Dictionary<String, TableSchemaInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var info in tables)
         {
             var name = info.Table.TableName ?? info.Table.Name;
-            if (!name.IsNullOrEmpty()) lookup[name] = info.Table;
+            if (!name.IsNullOrEmpty()) lookup[name] = info;
         }
 
         var result = new List<TableSchemaInfo>();
         foreach (var name in names)
         {
-            if (lookup.TryGetValue(name, out var table))
-                result.Add(new TableSchemaInfo { Table = table, Source = tables.First(e => ReferenceEquals(e.Table, table)).Source });
+            if (lookup.TryGetValue(name, out var info))
+                result.Add(info);
         }
 
         return result;
@@ -227,7 +227,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         var dict = new Dictionary<String, TableSchemaInfo>(StringComparer.OrdinalIgnoreCase);
         var order = new List<String>();
 
-        void Add(IDataTable table, SchemaSource source)
+        void Add(IDataTable table, SchemaSource source, String? displayName = null)
         {
             var name = table.TableName ?? table.Name;
             if (name.IsNullOrEmpty()) return;
@@ -235,7 +235,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             if (!dict.ContainsKey(name)) order.Add(name);
             table.TableName = name;
             table.ConnName = connName;
-            dict[name] = new TableSchemaInfo { Table = table, Source = source };
+            dict[name] = new TableSchemaInfo { Table = table, Source = source, DisplayName = displayName };
         }
 
         try
@@ -257,7 +257,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             Log.Warn("[SearchTables] Failed to read entity tables of connection [{0}]: {1}", connName, ex.Message);
         }
 
-        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata);
+        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata, info.DisplayName);
 
         return order.Select(e => dict[e]).ToList();
     }
@@ -286,7 +286,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
                 table.TableName = name;
                 table.ConnName = connName;
-                list.Add(new TableSchemaInfo { Table = table, Source = SchemaSource.Metadata });
+                list.Add(new TableSchemaInfo { Table = table, Source = SchemaSource.Metadata, DisplayName = row.DisplayName });
             }
             catch (Exception ex)
             {
@@ -460,6 +460,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             {
                 ConfigId = cfg.Id,
                 TableName = name,
+                DisplayName = DbTableSchema.ExtractDisplayName(newTable.Description),
                 Xml = DAL.Export([newTable]),
                 Description = newTable.Description,
                 SyncTime = DateTime.Now,
@@ -477,6 +478,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         var merged = MergeDescriptions(oldTable, newTable, overwriteDescriptions);
         merged.ConnName = cfg.ConnName;
         row.TableName = merged.TableName ?? merged.Name;
+        if (row.DisplayName.IsNullOrEmpty()) row.DisplayName = DbTableSchema.ExtractDisplayName(merged.Description);
         row.Xml = DAL.Export([merged]);
         row.Description = merged.Description;
         row.SyncTime = DateTime.Now;
@@ -623,19 +625,27 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
     /// Tier 0 = 注释/字段匹配。返回 (-1, 0) 表示无匹配。
     /// </remarks>
     /// <param name="keyword">关键字</param>
-    /// <param name="table">表结构</param>
+    /// <param name="info">表结构与中文名</param>
     /// <returns>匹配层级与分数</returns>
-    private static (Int32 Tier, Int32 Score) CalculateMatchLevel(String keyword, IDataTable table)
+    private static (Int32 Tier, Int32 Score) CalculateMatchLevel(String keyword, TableSchemaInfo info)
     {
+        var table = info.Table;
         var tableName = table.TableName ?? table.Name ?? "";
+        var displayName = info.DisplayName ?? "";
         var description = table.Description ?? "";
 
         if (tableName.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return (3, 100);
+        if (!displayName.IsNullOrEmpty() && displayName.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+            return (3, 90);
         if (tableName.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
             return (2, 50);
+        if (!displayName.IsNullOrEmpty() && displayName.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
+            return (2, 45);
         if (tableName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
             return (1, 20);
+        if (!displayName.IsNullOrEmpty() && displayName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            return (1, 15);
         if (description.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return (0, 30);
         if (description.Contains(keyword, StringComparison.OrdinalIgnoreCase))
@@ -695,6 +705,9 @@ public class TableSchemaInfo
         SchemaSource.Entity => "实体",
         _ => "反向",
     };
+
+    /// <summary>中文名。仅整理元数据填写，其他来源为空</summary>
+    public String? DisplayName { get; set; }
 }
 
 /// <summary>表同步结果</summary>
