@@ -413,30 +413,38 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(0.345m, 2.76m, 0.0345m, 0);
         else if (modelId.StartsWith("gpt-5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(8.625m, 69m, 0.8625m, 0);
-        // GPT-6 系列（2026-12 官方：6.2 Astra 8/40、6.2 Sol 2/10、Astra 10/50、6.1 Sol 2/10、6.1 Terra 1/5、Luna 0.1/0.5 USD，×6.9）
+        // GPT-6 系列（2026-12 短上下文标准价：6.3/6.2 Astra 8/40、6.2 Sol 2/10、Astra 10/50、6.1 Sol 2/10、6.1 Terra 1/5、Luna 0.1/0.5 USD，×6.9）
+        else if (modelId.StartsWith("gpt-6.3-astra", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(55.2m, 276m, 2.76m, 69m);
         else if (modelId.StartsWith("gpt-6.2-astra", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(55.2m, 276m, 2.76m, 69m);
         else if (modelId.StartsWith("gpt-6.2-sol", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(13.8m, 69m, 0.69m, 17.25m);
         else if (modelId.StartsWith("gpt-6-astra", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(69m, 345m, 6.9m, 0);
+            return new AiModelPricing(69m, 345m, 6.9m, 86.25m);
         else if (modelId.StartsWith("gpt-6.1-sol", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("gpt-6-sol", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(13.8m, 69m, 0.69m, 0);
+            return new AiModelPricing(13.8m, 69m, 0.69m, 17.25m);
         else if (modelId.StartsWith("gpt-6.1-terra", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("gpt-6-terra", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(6.9m, 34.5m, 0.345m, 0);
+            return new AiModelPricing(6.9m, 34.5m, 0.345m, 8.625m);
         else if (modelId.StartsWith("gpt-6-luna", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(0.69m, 3.45m, 0.069m, 0);
+            return new AiModelPricing(0.69m, 3.45m, 0.069m, 0.8625m);
         // o 系列推理
         else if (modelId.StartsWith("o4-mini", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(7.59m, 30.36m, 1.898m, 0);
+        else if (modelId.StartsWith("o3-pro", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(138m, 552m, 0, 0);
         else if (modelId.StartsWith("o3-mini", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(7.59m, 30.36m, 1.898m, 0);
+            return new AiModelPricing(7.59m, 30.36m, 3.795m, 0);
         else if (modelId.StartsWith("o3", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(69m, 276m, 6.9m, 0);
+            return new AiModelPricing(13.8m, 55.2m, 3.45m, 0);
+        else if (modelId.StartsWith("o1-pro", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(1035m, 4140m, 0, 0);
+        else if (modelId.StartsWith("o1-mini", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(7.59m, 30.36m, 3.795m, 0);
         else if (modelId.StartsWith("o1", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(103.5m, 414m, 10.35m, 0);
+            return new AiModelPricing(103.5m, 414m, 51.75m, 0);
         // Claude 系列（非 Bedrock）
         else if (modelId.StartsWith("claude-opus-5.5", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("claude-opus-5-5", StringComparison.OrdinalIgnoreCase) ||
@@ -474,7 +482,9 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(9m, 27m, 0.3m, 0);
         else if (modelId.StartsWith("deepseek", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(1m, 2m, 0.02m, 1m);
-        // Qwen 新一代旗舰（百炼官方 10/30、缓存命中 0.5、缓存创建 12.5）
+        // Qwen 新一代旗舰（百炼官方：qwen4-max 10/30/0.5/12.5，开源版 qwen4-35b-a3b 0.4/2.4/0.02/0.5）
+        else if (modelId.StartsWith("qwen4-35b-a3b", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(0.4m, 2.4m, 0.02m, 0.5m);
         else if (modelId.StartsWith("qwen4-max", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(10m, 30m, 0.5m, 12.5m);
         // Kimi K3 系列（官方 13/68、缓存 1.3、写缓存 13）
@@ -484,9 +494,14 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
         else if (modelId.StartsWith("kimi-k3.1-pro", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("kimi-k3-1-pro", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(13m, 68m, 1.3m, 13m);
+        else if (modelId.StartsWith("kimi-k3.2-flash", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("kimi-k3-2-flash", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(2m, 8m, 0.04m, 2m);
         else if (modelId.StartsWith("kimi-k3", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(20m, 100m, 2m, 20m);
-        // 智谱 GLM-5.3 系列
+        // 智谱 GLM-5.4 / 5.3 系列（2026-12：5.4 与 5.3 同价 8/28、缓存 2）
+        else if (modelId.StartsWith("glm-5.4", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(8m, 28m, 2m, 0);
         else if (modelId.StartsWith("glm-5.3-prime", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(19.32m, 60.72m, 3.864m, 0);
         else if (modelId.StartsWith("glm-5.3-flashx", StringComparison.OrdinalIgnoreCase))
@@ -496,15 +511,22 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(0.8m, 2.8m, 0.23m, 0);
         else if (modelId.StartsWith("glm-5.3", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(8m, 28m, 2m, 0);
-        // 腾讯 Hy4 系列
+        // 腾讯 Hy4 系列（限时五折延至 2027-03-31；Hy4 当前 3/9、缓存 0.15，目录价 6/18/0.3）
         else if (modelId.StartsWith("hy4-flash", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.5m, 2m, 0.02m, 0);
         else if (modelId.StartsWith("hy4", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(6m, 18m, 0.3m, 0);
-        // 百度 ERNIE 5.5 Flash（原价 2/8，活动价 1/4）
+            return new AiModelPricing(3m, 9m, 0.15m, 0);
+        // 百度 ERNIE（ERNIE-Light-DT 8/28/0.8；ERNIE 5.5 Flash 2026-12 官方公告下调至 4 折：高峰 0.8/3.2、缓存 0.08，目录价 2/8/0.2）
+        else if (modelId.StartsWith("ernie-light-dt", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(8m, 28m, 0.8m, 0);
         else if (modelId.StartsWith("ernie-5.5", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(2m, 8m, 0.2m, 0);
-        // 字节豆包 Seed 系列（火山方舟）
+            return new AiModelPricing(0.8m, 3.2m, 0.08m, 0);
+        // 字节豆包 Seed 系列（火山方舟；Seed Evolving 自 2026-12-16 起降价至 3/15、缓存 0.15）
+        else if (modelId.StartsWith("doubao-seed-evolving", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(3m, 15m, 0.15m, 0);
+        else if (modelId.StartsWith("doubao-seed-2.2", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("doubao-seed-2-2", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(3m, 15m, 0.15m, 0);
         else if (modelId.StartsWith("doubao-seed-2.1", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("doubao-seed-2-1", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(6m, 30m, 1.2m, 0);
@@ -513,12 +535,17 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
             return new AiModelPricing(3.2m, 16m, 0.64m, 0);
         else if (modelId.StartsWith("doubao-1.5-pro-32k", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.8m, 2m, 0.16m, 0);
-        // 讯飞星火 X2.6（小参数版限时免费）
+        // 讯飞星火 X2.6（限时六折延至 2027-01-31 10:00，现价 0.9/3.6、缓存 0.08；目录价 1.5/6/0.14；小参数版仍免费）
         else if (modelId.StartsWith("spark-x2.6-4b", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("spark-x2.6-1.7b", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0, 0, 0, 0);
         else if (modelId.StartsWith("spark-x2.6", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(0.9m, 3.6m, 0.08m, 0);
+        // MiniMax M4 系列（2026-12：M4 5/20、Highspeed 10/40、缓存命中 0.3/0.6）
+        else if (modelId.StartsWith("minimax-m4-highspeed", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(10m, 40m, 0.6m, 0);
+        else if (modelId.StartsWith("minimax-m4", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(5m, 20m, 0.3m, 0);
         // MiniMax M3 系列（M3 的 >512K 输入档按 2 倍价，探测取短档）
         else if (modelId.StartsWith("minimax-m3.1-flash", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(1m, 4m, 0.1m, 0);
@@ -529,24 +556,28 @@ public class OpenAIClientBase : AiClientBase, IModelListClient
                  modelId.StartsWith("stepfun/step-5", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(7m, 20m, 0.7m, 0);
         else if (modelId.StartsWith("xiaomi/mimo-v2.6-pro-ultraspeed", StringComparison.OrdinalIgnoreCase))
-            return new AiModelPricing(30m, 60m, 1.4m, 0);
+            return new AiModelPricing(30m, 60m, 0.25m, 0);
         else if (modelId.StartsWith("mimo-v2.6-pro-ultraspeed", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(30m, 60m, 0.25m, 0);
         else if (modelId.StartsWith("mimo-v2.6-pro", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(3m, 6m, 0.025m, 0);
         else if (modelId.StartsWith("mimo-v2.6-flash", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(1m, 2m, 0.02m, 0);
-        // xAI Grok 4.x（官方 USD ×6.9）
+        // xAI Grok 4.x（官方 USD ×6.9；Grok 4.5 缓存命中 0.30，4.6/4.7 为 0.50）
         else if (modelId.StartsWith("grok-4.7", StringComparison.OrdinalIgnoreCase) ||
-                 modelId.StartsWith("grok-4.6", StringComparison.OrdinalIgnoreCase) ||
-                 modelId.StartsWith("grok-4.5", StringComparison.OrdinalIgnoreCase))
+                 modelId.StartsWith("grok-4.6", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(13.8m, 41.4m, 3.45m, 0);
+        else if (modelId.StartsWith("grok-4.5", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(13.8m, 41.4m, 2.07m, 0);
         else if (modelId.StartsWith("grok-4.3", StringComparison.OrdinalIgnoreCase) ||
                  modelId.StartsWith("grok-4.2", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(8.625m, 17.25m, 1.38m, 0);
         else if (modelId.StartsWith("grok-build", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(6.9m, 13.8m, 1.38m, 0);
-        // Google Gemini 4 / 3.8 Flash（USD ×6.9；Carbon/Argon 自 2026-12-01 起为 4/0.2/20 标准价）
+        // Google Gemini 4 / Helium / 3.8 Flash（USD ×6.9；Carbon/Argon 自 2026-12-01 起为 4/0.2/20 标准价；Helium 与 Hydrogen 同价；3.8 Flash 当前仍为 2026-12-31 前体验价）
+        else if (modelId.StartsWith("gemini-helium", StringComparison.OrdinalIgnoreCase) ||
+                 modelId.StartsWith("gemini-4-helium", StringComparison.OrdinalIgnoreCase))
+            return new AiModelPricing(10.35m, 51.75m, 0.5175m, 0);
         else if (modelId.StartsWith("gemini-4-neon", StringComparison.OrdinalIgnoreCase))
             return new AiModelPricing(20.7m, 103.5m, 1.035m, 0);
         else if (modelId.StartsWith("gemini-4-hydrogen", StringComparison.OrdinalIgnoreCase))
