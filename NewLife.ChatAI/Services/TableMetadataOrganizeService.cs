@@ -177,7 +177,7 @@ public class TableMetadataOrganizeService(ModelService modelService, ILog log)
     {
         if (!modelCode.IsNullOrEmpty() && modelService.ResolveModelByCode(modelCode) is { } specified) return specified;
 
-        var config = ModelConfig.FindAllEnabled().FirstOrDefault();
+        var config = modelService.ResolveModelOrDefault(0);
         if (config == null) throw new InvalidOperationException(Localization.Translate("No available model is configured"));
 
         return config;
