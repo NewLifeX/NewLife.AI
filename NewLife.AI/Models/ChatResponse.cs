@@ -1,4 +1,4 @@
-﻿using System.Runtime.Serialization;
+using System.Runtime.Serialization;
 using NewLife.AI.Clients;
 using NewLife.AI.Tools;
 
@@ -336,4 +336,5 @@ public class UsageDetails
 /// <param name="LlmResult">LLM 摘要。done 事件专用，role=tool 历史回放时优先使用；null 时回退到 Value</param>
 /// <param name="Round">工具调用所属 LLM 轮次（从 1 开始）。用于历史回放按轮展开 assistant(tool_calls) 与 tool 结果</param>
 /// <param name="IsInternal">是否服务端内部已执行工具的事件。true 表示工具由服务端工具循环执行，网关不得当成客户端待执行工具；false 表示客户端待执行透传</param>
-public record ToolCallEventInfo(String Type, String ToolCallId, String Name, String? Value, String? LlmResult = null, Int32? Round = null, Boolean IsInternal = false);
+/// <param name="DurationMs">工具执行耗时（毫秒）。done/error 事件携带</param>
+public record ToolCallEventInfo(String Type, String ToolCallId, String Name, String? Value, String? LlmResult = null, Int32? Round = null, Boolean IsInternal = false, Int64? DurationMs = null);

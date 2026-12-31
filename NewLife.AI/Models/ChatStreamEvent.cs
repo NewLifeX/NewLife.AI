@@ -1,4 +1,4 @@
-﻿using NewLife.Log;
+using NewLife.Log;
 
 namespace NewLife.AI.Models;
 
@@ -38,6 +38,9 @@ public class ChatStreamEvent
 
     /// <summary>工具返回结果</summary>
     public String? Result { get; set; }
+
+    /// <summary>工具执行耗时（毫秒）。tool_call_done / tool_call_error 时携带</summary>
+    public Int64? DurationMs { get; set; }
 
     /// <summary>错误信息</summary>
     public String? Error { get; set; }
