@@ -24,4 +24,10 @@
     <button type="button" class="btn btn-danger btn-sm" data-action="action" data-url="@Url.Action("OrganizeSelect", new { overwriteExisting = true })" data-fields="keys" disabled>
         批量AI整理（重写说明）
     </button>
+    <button type="button" class="btn btn-success btn-sm" data-action="action" data-url="@Url.Action("LockSelect")" data-fields="keys" disabled title="锁定后 AI 整理会跳过选中的表">
+        <i class="fa fa-lock"></i> 批量锁定
+    </button>
+    <button type="button" class="btn btn-default btn-sm" data-action="action" data-url="@Url.Action("UnlockSelect")" data-fields="keys" disabled title="解除锁定后允许 AI 整理">
+        <i class="fa fa-unlock"></i> 批量解锁
+    </button>
 }

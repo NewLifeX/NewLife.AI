@@ -21,6 +21,7 @@ public static class TableMetadataAuditService
         (nameof(DbTableSchema.Description), "表说明"),
         (nameof(DbTableSchema.UsageGuide), "使用说明"),
         (nameof(DbTableSchema.SqlExample), "SQL示例"),
+        (nameof(DbTableSchema.IsLocked), "AI锁定"),
         (nameof(DbTableSchema.Xml), "表结构"),
         (nameof(DbTableSchema.RoleIds), "角色组"),
         (nameof(DbTableSchema.WhiteColumns), "字段白名单"),
@@ -46,6 +47,7 @@ public static class TableMetadataAuditService
             [nameof(DbTableSchema.Description)] = entity.Description,
             [nameof(DbTableSchema.UsageGuide)] = entity.UsageGuide,
             [nameof(DbTableSchema.SqlExample)] = entity.SqlExample,
+            [nameof(DbTableSchema.IsLocked)] = entity.IsLocked,
             [nameof(DbTableSchema.Xml)] = entity.Xml,
             [nameof(DbTableSchema.RoleIds)] = entity.RoleIds,
             [nameof(DbTableSchema.WhiteColumns)] = entity.WhiteColumns,
@@ -189,6 +191,7 @@ public static class TableMetadataAuditService
         nameof(DbTableSchema.Description) => entity.Description,
         nameof(DbTableSchema.UsageGuide) => entity.UsageGuide,
         nameof(DbTableSchema.SqlExample) => entity.SqlExample,
+        nameof(DbTableSchema.IsLocked) => entity.IsLocked,
         nameof(DbTableSchema.Xml) => entity.Xml,
         nameof(DbTableSchema.RoleIds) => entity.RoleIds,
         nameof(DbTableSchema.WhiteColumns) => entity.WhiteColumns,
@@ -221,6 +224,7 @@ public static class TableMetadataAuditService
             case nameof(DbTableSchema.ConfigId):
                 return FormatConfig(Utility.ToInt(value));
             case nameof(DbTableSchema.Enable):
+            case nameof(DbTableSchema.IsLocked):
                 return Utility.ToBoolean(value) ? "是" : "否";
             case nameof(DbTableSchema.MaxRows):
             case nameof(DbTableSchema.Timeout):
@@ -277,6 +281,8 @@ public static class TableMetadataAuditService
 
         var sql = GetValue(values, nameof(DbTableSchema.SqlExample)) as String;
         if (!sql.IsNullOrWhiteSpace()) parts.Add($"SQL示例{QuotePreview(sql, 80)}");
+
+        if (Utility.ToBoolean(GetValue(values, nameof(DbTableSchema.IsLocked)))) parts.Add("AI锁定");
 
         return String.Join("；", parts);
     }

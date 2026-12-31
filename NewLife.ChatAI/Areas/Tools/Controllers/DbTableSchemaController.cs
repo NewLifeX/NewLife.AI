@@ -85,11 +85,12 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     {
         var configId = p["configId"].ToInt(-1);
         var enable = p["enable"]?.ToBoolean();
+        var isLocked = p["isLocked"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return DbTableSchema.Search(configId, enable, start, end, p["Q"], p);
+        return DbTableSchema.Search(configId, enable, isLocked, start, end, p["Q"], p);
     }
 
     /// <summary>新增时如果只填了表名，自动从数据库导入结构 XML</summary>
@@ -198,6 +199,44 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         return count;
     }
 
+    /// <summary>批量锁定选中的表元数据，锁定后 AI 整理跳过这些表</summary>
+    /// <returns>操作结果</returns>
+    [EntityAuthorize(PermissionFlags.Update)]
+    public ActionResult LockSelect() => SetLockSelect(true);
+
+    /// <summary>批量解锁选中的表元数据</summary>
+    /// <returns>操作结果</returns>
+    [EntityAuthorize(PermissionFlags.Update)]
+    public ActionResult UnlockSelect() => SetLockSelect(false);
+
+    /// <summary>批量修改表元数据的 AI 锁定状态并逐表写入审计</summary>
+    /// <param name="isLocked">是否锁定</param>
+    /// <returns>操作结果</returns>
+    private ActionResult SetLockSelect(Boolean isLocked)
+    {
+        var ids = SelectKeys;
+        if (ids == null || ids.Length == 0) return JsonRefresh(Localization.Translate("Please select table metadata first!"));
+
+        var count = 0;
+        foreach (var id in ids.Distinct())
+        {
+            var entity = DbTableSchema.FindById(id.ToInt());
+            if (entity == null || entity.IsLocked == isLocked) continue;
+
+            var oldValues = TableMetadataAuditService.Snapshot(entity);
+            entity.IsLocked = isLocked;
+            var rs = entity.Update();
+            if (rs > 0)
+            {
+                count += rs;
+                TableMetadataAuditService.WriteUpdate(entity, isLocked ? "批量锁定" : "批量解锁", oldValues);
+            }
+        }
+
+        var message = isLocked ? Localization.Translate("Locked {0} tables", count) : Localization.Translate("Unlocked {0} tables", count);
+        return JsonRefresh(message);
+    }
+
     /// <summary>拦截会绕过字段校验和审计的批量导入</summary>
     /// <param name="file">上传文件</param>
     /// <returns>拒绝导入的结果</returns>
@@ -290,6 +329,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     {
         var entity = DbTableSchema.FindById(id);
         if (entity == null) return JsonRefresh(Localization.Translate("Table metadata does not exist"));
+        if (entity.IsLocked) return JsonRefresh(Localization.Translate("Table metadata is locked; AI organize skipped"));
         if (entity.Xml.IsNullOrWhiteSpace()) return JsonRefresh(Localization.Translate("Table structure XML cannot be empty"));
 
         TableOrganizeResult result;
@@ -337,11 +377,22 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
 
         var success = 0;
         var failed = 0;
+        var skipped = 0;
         var errors = new List<String>();
         foreach (var id in ids)
         {
             var entity = DbTableSchema.FindById(id.ToInt());
-            if (entity == null || entity.Xml.IsNullOrWhiteSpace())
+            if (entity == null)
+            {
+                failed++;
+                continue;
+            }
+            if (entity.IsLocked)
+            {
+                skipped++;
+                continue;
+            }
+            if (entity.Xml.IsNullOrWhiteSpace())
             {
                 failed++;
                 continue;
@@ -382,7 +433,9 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             TableMetadataAuditService.WriteUpdate(entity, "AI整理", oldValues, BuildOrganizeAuditNote(overwriteExisting, sqlValid, sqlError, true));
         }
 
-        var summary = Localization.Translate("AI organize completed: {0} succeeded, {1} failed", success, failed);
+        var summary = skipped > 0
+            ? Localization.Translate("AI organize completed: {0} succeeded, {1} failed, {2} skipped because locked", success, failed, skipped)
+            : Localization.Translate("AI organize completed: {0} succeeded, {1} failed", success, failed);
         if (failed > 0)
             TableMetadataAuditService.WriteAudit("AI整理失败", summary + (errors.Count > 0 ? "；" + errors.Join("；") : ""), 0, false);
 

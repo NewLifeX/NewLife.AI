@@ -133,6 +133,7 @@
         <Column Name="Description" DataType="String" Length="1000" Description="表说明。从XML自动同步，供搜索与列表展示" />
         <Column Name="UsageGuide" DataType="String" Length="1000" Description="使用说明。由AI维护的查询约定、默认过滤、易错点等" />
         <Column Name="SqlExample" DataType="String" Length="1000" Description="SQL示例。查询本表数据的一条常用只读SQL，由AI维护" />
+        <Column Name="IsLocked" DataType="Boolean" DefaultValue="false" Description="AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步" />
         <Column Name="Xml" DataType="String" ItemType="xml" ShowIn="Auto,-List,-Search" Length="-1" Description="表结构XML。单张表的XCode结构，支持字段注释/索引/类型" />
         <Column Name="RoleIds" DataType="String" Length="500" Description="角色组。逗号分隔角色ID，命中才可使用该表；为空不限制" Category="安全" />
         <Column Name="WhiteColumns" DataType="String" Length="2000" Description="字段白名单。设置后只返回这些字段，支持*和?通配" Category="安全" />
