@@ -427,10 +427,47 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         }
         sb.AppendLine();
 
-        // 2. 分隔：详细表结构 XML
+        // 2. 使用说明与 SQL 示例（仅整理元数据且 AI 已生成时返回）
+        var usage = new List<(String ConnName, TableSchemaInfo Info)>();
+        foreach (var kv in groups)
+        {
+            foreach (var info in kv.Value)
+            {
+                if (!info.UsageGuide.IsNullOrWhiteSpace() || !info.SqlExample.IsNullOrWhiteSpace())
+                    usage.Add((kv.Key, info));
+            }
+        }
+        var shownUsage = usage.Take(3).ToList();
+        if (shownUsage.Count > 0)
+        {
+            sb.AppendLine("## 表使用说明与SQL示例");
+            sb.AppendLine("> 以下内容由AI整理，仅作参考；请以当前表结构、权限和实际数据为准。SQL示例为只读查询，执行前可按需调整筛选条件。");
+            foreach (var (conn, info) in shownUsage)
+            {
+                var name = info.Table.TableName ?? info.Table.Name ?? "";
+                sb.AppendLine($"### {name}（连接：{conn}）");
+                if (!info.UsageGuide.IsNullOrWhiteSpace())
+                {
+                    sb.AppendLine("#### 使用说明");
+                    sb.AppendLine(info.UsageGuide.Trim());
+                }
+                if (!info.SqlExample.IsNullOrWhiteSpace())
+                {
+                    sb.AppendLine("#### SQL示例");
+                    sb.AppendLine("```sql");
+                    sb.AppendLine(info.SqlExample.Trim());
+                    sb.AppendLine("```");
+                }
+                sb.AppendLine();
+            }
+            if (usage.Count > shownUsage.Count)
+                sb.AppendLine($"其余 {usage.Count - shownUsage.Count} 张表的使用说明与SQL示例因每次最多展示 3 张而省略。");
+        }
+
+        // 3. 分隔：详细表结构 XML
         sb.AppendLine("---");
 
-        // 3. 每个连接的表结构详情
+        // 4. 每个连接的表结构详情
         foreach (var kv in groups)
         {
             var header = BuildConnectionHeader(kv.Key);
