@@ -64,6 +64,22 @@ public partial class DbTableSchema
     [BindColumn("Description", "表说明。从XML自动同步，供搜索与列表展示", "")]
     public String? Description { get => _Description; set { if (OnPropertyChanging("Description", value)) { _Description = value; OnPropertyChanged("Description"); } } }
 
+    private String? _UsageGuide;
+    /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+    [DisplayName("使用说明")]
+    [Description("使用说明。由AI维护的查询约定、默认过滤、易错点等")]
+    [DataObjectField(false, false, true, 1000)]
+    [BindColumn("UsageGuide", "使用说明。由AI维护的查询约定、默认过滤、易错点等", "")]
+    public String? UsageGuide { get => _UsageGuide; set { if (OnPropertyChanging("UsageGuide", value)) { _UsageGuide = value; OnPropertyChanged("UsageGuide"); } } }
+
+    private String? _SqlExample;
+    /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+    [DisplayName("SQL示例")]
+    [Description("SQL示例。查询本表数据的一条常用只读SQL，由AI维护")]
+    [DataObjectField(false, false, true, 1000)]
+    [BindColumn("SqlExample", "SQL示例。查询本表数据的一条常用只读SQL，由AI维护", "")]
+    public String? SqlExample { get => _SqlExample; set { if (OnPropertyChanging("SqlExample", value)) { _SqlExample = value; OnPropertyChanged("SqlExample"); } } }
+
     private String? _Xml;
     /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
     [DisplayName("表结构XML")]
@@ -216,6 +232,8 @@ public partial class DbTableSchema
             "TableName" => _TableName,
             "DisplayName" => _DisplayName,
             "Description" => _Description,
+            "UsageGuide" => _UsageGuide,
+            "SqlExample" => _SqlExample,
             "Xml" => _Xml,
             "RoleIds" => _RoleIds,
             "WhiteColumns" => _WhiteColumns,
@@ -243,6 +261,8 @@ public partial class DbTableSchema
                 case "TableName": _TableName = value?.ToString(); break;
                 case "DisplayName": _DisplayName = value?.ToString(); break;
                 case "Description": _Description = value?.ToString(); break;
+                case "UsageGuide": _UsageGuide = value?.ToString(); break;
+                case "SqlExample": _SqlExample = value?.ToString(); break;
                 case "Xml": _Xml = value?.ToString(); break;
                 case "RoleIds": _RoleIds = value?.ToString(); break;
                 case "WhiteColumns": _WhiteColumns = value?.ToString(); break;
@@ -376,6 +396,12 @@ public partial class DbTableSchema
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public static readonly Field Description = FindByName("Description");
 
+        /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+        public static readonly Field UsageGuide = FindByName("UsageGuide");
+
+        /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+        public static readonly Field SqlExample = FindByName("SqlExample");
+
         /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
         public static readonly Field Xml = FindByName("Xml");
 
@@ -444,6 +470,12 @@ public partial class DbTableSchema
 
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public const String Description = "Description";
+
+        /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+        public const String UsageGuide = "UsageGuide";
+
+        /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+        public const String SqlExample = "SqlExample";
 
         /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
         public const String Xml = "Xml";

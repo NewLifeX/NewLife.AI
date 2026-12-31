@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using System.Data;
 using NewLife;
 using NewLife.Caching;
 using NewLife.ChatAI.Tools;
@@ -227,7 +228,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         var dict = new Dictionary<String, TableSchemaInfo>(StringComparer.OrdinalIgnoreCase);
         var order = new List<String>();
 
-        void Add(IDataTable table, SchemaSource source, String? displayName = null)
+        void Add(IDataTable table, SchemaSource source, String? displayName = null, String? usageGuide = null, String? sqlExample = null)
         {
             var name = table.TableName ?? table.Name;
             if (name.IsNullOrEmpty()) return;
@@ -235,7 +236,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             if (!dict.ContainsKey(name)) order.Add(name);
             table.TableName = name;
             table.ConnName = connName;
-            dict[name] = new TableSchemaInfo { Table = table, Source = source, DisplayName = displayName };
+            dict[name] = new TableSchemaInfo { Table = table, Source = source, DisplayName = displayName, UsageGuide = usageGuide, SqlExample = sqlExample };
         }
 
         try
@@ -257,7 +258,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             Log.Warn("[SearchTables] Failed to read entity tables of connection [{0}]: {1}", connName, ex.Message);
         }
 
-        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata, info.DisplayName);
+        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata, info.DisplayName, info.UsageGuide, info.SqlExample);
 
         return order.Select(e => dict[e]).ToList();
     }
@@ -286,7 +287,14 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
                 table.TableName = name;
                 table.ConnName = connName;
-                list.Add(new TableSchemaInfo { Table = table, Source = SchemaSource.Metadata, DisplayName = row.DisplayName });
+                list.Add(new TableSchemaInfo
+                {
+                    Table = table,
+                    Source = SchemaSource.Metadata,
+                    DisplayName = row.DisplayName,
+                    UsageGuide = row.UsageGuide,
+                    SqlExample = row.SqlExample,
+                });
             }
             catch (Exception ex)
             {
@@ -511,6 +519,34 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
     #region 查询辅助
 
+    /// <summary>校验并执行 AI 生成的 SQL 示例，确认能从当前表查出数据</summary>
+    /// <param name="configId">连接器编号</param>
+    /// <param name="tableName">目标表名</param>
+    /// <param name="sql">AI 生成的只读 SQL 示例</param>
+    /// <returns>是否通过、查到的行数与失败原因</returns>
+    public (Boolean Success, Int32 Rows, String? Error) ValidateSqlExample(Int32 configId, String tableName, String? sql)
+    {
+        try
+        {
+            var text = TableMetadataOrganizeService.ValidateSqlExample(sql, tableName);
+            var cfg = DbAccessConfig.FindById(configId) ?? throw new InvalidOperationException(Localization.Translate("Database connector #{0} does not exist", configId));
+            var dal = DbConnections.Resolve(cfg.ConnName) ?? throw new InvalidOperationException(Localization.Translate("Cannot open database connection [{0}]", cfg.ConnName));
+
+            using var cmd = dal.Session.CreateCommand(text, CommandType.Text);
+            cmd.CommandTimeout = 5;
+            var ds = dal.Session.Query(cmd);
+            var rows = ds != null && ds.Tables.Count > 0 ? ds.Tables[0].Rows.Count : 0;
+            if (rows <= 0)
+                return (false, 0, Localization.Translate("SQL example returned no rows; the table may be empty or the filter may be too strict"));
+
+            return (true, rows, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, ex.Message);
+        }
+    }
+
     /// <summary>获取查询涉及表的字段说明。用于 run_sql 结果列注释</summary>
     /// <param name="connName">连接名</param>
     /// <param name="tableNames">表名集合</param>
@@ -708,6 +744,12 @@ public class TableSchemaInfo
 
     /// <summary>中文名。仅整理元数据填写，其他来源为空</summary>
     public String? DisplayName { get; set; }
+
+    /// <summary>使用说明。仅整理元数据填写</summary>
+    public String? UsageGuide { get; set; }
+
+    /// <summary>SQL 示例。仅整理元数据填写</summary>
+    public String? SqlExample { get; set; }
 }
 
 /// <summary>表同步结果</summary>

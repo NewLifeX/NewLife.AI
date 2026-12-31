@@ -85,6 +85,8 @@ public partial class DbTableSchema : Entity<DbTableSchema>
         Description = table.Description is { Length: > 1000 } desc ? desc[..1000] : table.Description;
         DisplayName = NormalizeDisplayName(DisplayName);
         if (method == DataMethod.Insert && DisplayName.IsNullOrEmpty()) DisplayName = ExtractDisplayName(Description);
+        UsageGuide = UsageGuide.IsNullOrWhiteSpace() ? null : UsageGuide.Trim();
+        SqlExample = SqlExample.IsNullOrWhiteSpace() ? null : SqlExample.Trim();
         Xml = DAL.Export(tables);
 
         if (method == DataMethod.Insert && !Dirtys[nameof(Enable)]) Enable = true;

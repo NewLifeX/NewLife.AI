@@ -26,14 +26,26 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         ListFields.RemoveField("Id", "Xml", "WhiteColumns", "BlackColumns");
         ListFields.RemoveCreateField().RemoveUpdateField().RemoveRemarkField();
 
-        AddFormFields.RemoveField("Xml", "Description", "SyncTime");
+        AddFormFields.RemoveField("Xml", "Description", "SyncTime", "UsageGuide", "SqlExample");
         EditFormFields.RemoveField("Description", "SyncTime");
         if (EditFormFields.GetField("Xml") == null) EditFormFields.AddField("Xml");
+        if (EditFormFields.GetField("UsageGuide") is FormField guideField) guideField.ReadOnly = true;
+        if (EditFormFields.GetField("SqlExample") is FormField sqlField) sqlField.ReadOnly = true;
 
         if (ListFields.GetField("ConfigId") is ListField cf)
         {
             cf.Header = "连接";
             cf.GetValue = e => ((DbTableSchema)e).Config?.ConnName;
+        }
+        if (ListFields.GetField("UsageGuide") is ListField guideList)
+        {
+            guideList.Header = "使用说明";
+            guideList.GetValue = e => FormatPreview(((DbTableSchema)e).UsageGuide, 80);
+        }
+        if (ListFields.GetField("SqlExample") is ListField sqlList)
+        {
+            sqlList.Header = "SQL示例";
+            sqlList.GetValue = e => FormatPreview(((DbTableSchema)e).SqlExample, 80);
         }
 
         {
@@ -216,7 +228,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         TableOrganizeResult result;
         try
         {
-            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName).ConfigureAwait(false);
+            var dbType = DbAccessConfig.FindById(entity.ConfigId)?.DbType;
+            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: dbType).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -224,8 +237,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         }
         if (!result.Success) return JsonRefresh(result.Error ?? Localization.Translate("AI organize failed"));
 
-        entity.Xml = result.Xml;
-        entity.DisplayName = result.DisplayName;
+        var (guideChanged, sqlChanged, sqlValid, sqlError) = ApplyOrganizeResult(entity, result);
         try
         {
             entity.Update();
@@ -234,11 +246,15 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         {
             return JsonRefresh(ex.Message);
         }
-        var changedText = result.DisplayNameChanged ? $"{result.ChangedDescriptions} 条说明并更新中文名" : $"{result.ChangedDescriptions} 条说明";
+        var changedText = BuildChangeSummary(result, guideChanged, sqlChanged, sqlValid, sqlError);
         WriteAudit(overwriteExisting ? "AI整理（重写说明）" : "AI整理（补空说明）", $"{entity.TableName}：变更 {changedText}", entity.Id);
 
-        return JsonRefresh(result.DisplayNameChanged
-            ? Localization.Translate("AI organize completed; {0} descriptions changed and display name updated", result.ChangedDescriptions)
+        if (!sqlValid)
+            return JsonRefresh(Localization.Translate("AI organize completed; {0} descriptions changed; SQL example was not saved: {1}", result.ChangedDescriptions, sqlError ?? ""));
+
+        var managedChanged = result.DisplayNameChanged || guideChanged || sqlChanged;
+        return JsonRefresh(managedChanged
+            ? Localization.Translate("AI organize completed; {0} descriptions changed, AI-maintained fields updated", result.ChangedDescriptions)
             : Localization.Translate("AI organize completed; {0} descriptions changed", result.ChangedDescriptions));
     }
 
@@ -267,7 +283,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             TableOrganizeResult result;
             try
             {
-                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName).ConfigureAwait(false);
+                var dbType = DbAccessConfig.FindById(entity.ConfigId)?.DbType;
+                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: dbType).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -282,8 +299,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
                 continue;
             }
 
-            entity.Xml = result.Xml;
-            entity.DisplayName = result.DisplayName;
+            var (guideChanged, sqlChanged, sqlValid, sqlError) = ApplyOrganizeResult(entity, result);
             try
             {
                 entity.Update();
@@ -295,7 +311,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
                 continue;
             }
             success++;
-            var changedText = result.DisplayNameChanged ? $"{result.ChangedDescriptions} 条说明并更新中文名" : $"{result.ChangedDescriptions} 条说明";
+            var changedText = BuildChangeSummary(result, guideChanged, sqlChanged, sqlValid, sqlError);
             WriteAudit(overwriteExisting ? "批量AI整理（重写说明）" : "批量AI整理（补空说明）", $"{entity.TableName}：变更 {changedText}", entity.Id);
         }
 
@@ -385,6 +401,47 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     #endregion
 
     #region 辅助
+    private (Boolean GuideChanged, Boolean SqlChanged, Boolean SqlValid, String? SqlError) ApplyOrganizeResult(DbTableSchema entity, TableOrganizeResult result)
+    {
+        var guide = result.UsageGuide?.Trim();
+        var sql = result.SqlExample?.Trim();
+        var validation = sql.IsNullOrEmpty()
+            ? (Success: true, Rows: 0, Error: (String?)null)
+            : schemaService.ValidateSqlExample(entity.ConfigId, entity.TableName ?? "", sql);
+        var guideChanged = !String.Equals(entity.UsageGuide ?? "", guide ?? "", StringComparison.Ordinal);
+        var sqlChanged = validation.Success && !sql.IsNullOrEmpty() && !String.Equals(entity.SqlExample ?? "", sql, StringComparison.Ordinal);
+
+        entity.Xml = result.Xml;
+        entity.DisplayName = result.DisplayName;
+        if (!guide.IsNullOrEmpty()) entity.UsageGuide = guide;
+        if (validation.Success && !sql.IsNullOrEmpty()) entity.SqlExample = sql;
+
+        return (guideChanged, sqlChanged, validation.Success, validation.Error);
+    }
+
+    private static String BuildChangeSummary(TableOrganizeResult result, Boolean guideChanged, Boolean sqlChanged, Boolean sqlValid, String? sqlError)
+    {
+        var parts = new List<String>();
+        if (result.ChangedDescriptions > 0) parts.Add($"{result.ChangedDescriptions} 条说明");
+        if (result.DisplayNameChanged) parts.Add("中文名");
+        if (guideChanged) parts.Add("使用说明");
+        if (sqlChanged) parts.Add("SQL示例");
+
+        var summary = parts.Count > 0 ? String.Join("、", parts) : "无变化";
+        return sqlValid ? summary : summary + "；SQL示例未保存：" + sqlError;
+    }
+
+    private static String FormatPreview(String? value, Int32 maxLength)
+    {
+        if (value.IsNullOrWhiteSpace()) return "";
+
+        var text = value.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        text = text.Trim();
+
+        return text.Length <= maxLength ? text : text[..maxLength] + "…";
+    }
+
     private void WriteAudit(String action, String detail, Int64 linkId = 0)
     {
         try
