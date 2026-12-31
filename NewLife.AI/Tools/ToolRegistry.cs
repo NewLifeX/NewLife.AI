@@ -744,7 +744,7 @@ public class ToolRegistry : IToolProvider, IToolNameResolver, IToolSemanticsProv
     }
 
     /// <summary>从原始 JSON 字符串中提取指定字段的值并解析为目标类型。
-    /// 简单类型先 Decode 再 Convert，避免 raw 字符串带引号；
+    /// 简单类型先按 JSON 字面量解码再 Convert，避免 raw 字符串带引号；
     /// 复杂类型走 ConvertValue 的 Qwen JSON 字符串分支。</summary>
     private static Boolean TryDecodeField(String? json, String fieldName, Type targetType, out Object? value)
     {
@@ -752,13 +752,18 @@ public class ToolRegistry : IToolProvider, IToolNameResolver, IToolSemanticsProv
         var raw = TryExtractFieldJson(json, fieldName);
         if (raw == null) return false;
 
-        // 简单类型（String/数值/布尔/枚举）：必须先 Decode 去除 JSON 包裹（引号等）
+        // 简单类型（String/数值/布尔/枚举）：先按 JSON 字面量解码，去除引号并还原转义。
+        // JsonParser 只接受对象或数组，直接解 "xxx"、123、true 这类裸字面量必然抛异常，
+        // 会把整段参数已能提取出的字符串字段全部解成 null；这里包进对象再统一交给 JsonParser。
         if (IsSimpleType(targetType))
         {
             try
             {
-                var decoded = JsonParser.Decode(raw);
-                value = ConvertValue(decoded ?? (Object?)raw, targetType);
+                var wrapped = JsonParser.Decode("{\"v\":" + raw + "}");
+                if (wrapped == null || !wrapped.TryGetValue("v", out var decoded)) return false;
+
+                // 显式 null 保持为 null，不能把字面量 "null" 当成字符串传给工具
+                value = decoded == null ? null : ConvertValue(decoded, targetType);
                 return true;
             }
             catch
