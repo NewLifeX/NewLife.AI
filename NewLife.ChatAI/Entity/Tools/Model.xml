@@ -110,6 +110,8 @@
         <Column Name="RoleIds" DataType="String" Length="500" Description="角色组。逗号分隔角色ID列表，命中即放行；为空时不限制" Category="安全" />
         <Column Name="OpenMode" DataType="Int32" DefaultValue="2" Description="开放级别。0=关闭/1=仅整理元数据/2=全部表" Type="DbOpenModes" />
         <Column Name="Enable" DataType="Boolean" DefaultValue="true" Description="启用" />
+        <Column Name="Experience" DataType="String" Length="2000" Description="连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护" />
+        <Column Name="EnableLearning" DataType="Boolean" DefaultValue="false" Description="自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验" />
         <Column Name="Sort" DataType="Int32" Description="排序。越大越靠前" />
         <Column Name="CreateUserID" DataType="Int32" Description="创建用户" Category="扩展" Model="False" />
         <Column Name="CreateIP" DataType="String" Description="创建地址" Category="扩展" Model="False" />

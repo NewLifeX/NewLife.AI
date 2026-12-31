@@ -427,7 +427,29 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
         }
         sb.AppendLine();
 
-        // 2. 使用说明与 SQL 示例（仅整理元数据且 AI 已生成时返回）
+        // 2. 连接经验（只带出本次匹配到表的连接，表级说明优先于连接经验）
+        var connExperiences = new List<(String ConnName, String Experience)>();
+        foreach (var kv in groups)
+        {
+            var experience = DbAccessConfig.FindEnabledByConnName(kv.Key)?.Experience?.Trim();
+            if (!experience.IsNullOrEmpty()) connExperiences.Add((kv.Key, experience!));
+        }
+        var shownExperiences = connExperiences.Take(3).ToList();
+        if (shownExperiences.Count > 0)
+        {
+            sb.AppendLine("## 连接经验");
+            sb.AppendLine("> 连接经验是该数据库的通用查询约定，仅作参考；表使用说明中的具体规则优先，实际权限、字段边界和行数限制仍由系统执行。");
+            foreach (var (conn, experience) in shownExperiences)
+            {
+                sb.AppendLine($"### {conn}");
+                sb.AppendLine(experience);
+                sb.AppendLine();
+            }
+            if (connExperiences.Count > shownExperiences.Count)
+                sb.AppendLine($"其余 {connExperiences.Count - shownExperiences.Count} 个连接的连接经验因每次最多展示 3 个而省略。");
+        }
+
+        // 3. 使用说明与 SQL 示例（仅整理元数据且 AI 已生成时返回）
         var usage = new List<(String ConnName, TableSchemaInfo Info)>();
         foreach (var kv in groups)
         {
@@ -464,10 +486,10 @@ public class DbQueryToolService(DbSchemaService schemaService, IChatSetting chat
                 sb.AppendLine($"其余 {usage.Count - shownUsage.Count} 张表的使用说明与SQL示例因每次最多展示 3 张而省略。");
         }
 
-        // 3. 分隔：详细表结构 XML
+        // 4. 分隔：详细表结构 XML
         sb.AppendLine("---");
 
-        // 4. 每个连接的表结构详情
+        // 5. 每个连接的表结构详情
         foreach (var kv in groups)
         {
             var header = BuildConnectionHeader(kv.Key);

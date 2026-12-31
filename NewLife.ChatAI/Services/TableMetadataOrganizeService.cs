@@ -70,8 +70,9 @@ public class TableMetadataOrganizeService(ModelService modelService, ILog log)
     /// <param name="cancellationToken">取消令牌</param>
     /// <param name="displayName">当前中文名</param>
     /// <param name="databaseType">当前数据库类型，用于生成合适的行数限制写法</param>
+    /// <param name="connectionExperience">当前连接经验，只作参考，不能改写</param>
     /// <returns>整理结果</returns>
-    public async Task<TableOrganizeResult> OrganizeAsync(String xml, Boolean overwriteExisting = false, String? modelCode = null, CancellationToken cancellationToken = default, String? displayName = null, String? databaseType = null)
+    public async Task<TableOrganizeResult> OrganizeAsync(String xml, Boolean overwriteExisting = false, String? modelCode = null, CancellationToken cancellationToken = default, String? displayName = null, String? databaseType = null, String? connectionExperience = null)
     {
         if (xml.IsNullOrWhiteSpace()) throw new ArgumentNullException(nameof(xml));
 
@@ -93,10 +94,14 @@ public class TableMetadataOrganizeService(ModelService modelService, ILog log)
 
         var overwriteHint = overwriteExisting ? "允许优化已有说明和中文名。" : "只补全空缺说明，不要改写已有说明和中文名。";
         var dbType = databaseType.IsNullOrWhiteSpace() ? "未知" : databaseType.Trim();
+        var experience = connectionExperience?.Trim();
+        var experienceSection = experience.IsNullOrEmpty()
+            ? "当前连接经验：（空）"
+            : "当前连接经验（只读参考，表级规则优先，不要改写连接经验）：\n" + experience[..Math.Min(experience.Length, 2000)];
         var messages = new List<ChatMessage>
         {
             new() { Role = "system", Content = SystemPrompt },
-            new() { Role = "user", Content = $"当前数据库类型：{dbType}\n当前中文名：{currentDisplayName ?? "（未设置）"}\n{overwriteHint}\n请按约定输出 TableOrganizeResult XML，并重新生成使用说明和 SQL 示例：\n\n" + DAL.Export([original]) },
+            new() { Role = "user", Content = $"当前数据库类型：{dbType}\n当前中文名：{currentDisplayName ?? "（未设置）"}\n{experienceSection}\n{overwriteHint}\n请按约定输出 TableOrganizeResult XML，并重新生成使用说明和 SQL 示例：\n\n" + DAL.Export([original]) },
         };
         var options = new ChatOptions { Temperature = 0.2, EnableThinking = false };
 

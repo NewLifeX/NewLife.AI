@@ -335,8 +335,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         TableOrganizeResult result;
         try
         {
-            var dbType = DbAccessConfig.FindById(entity.ConfigId)?.DbType;
-            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: dbType).ConfigureAwait(false);
+            var connector = DbAccessConfig.FindById(entity.ConfigId);
+            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: connector?.DbType, connectionExperience: connector?.Experience).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -401,8 +401,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             TableOrganizeResult result;
             try
             {
-                var dbType = DbAccessConfig.FindById(entity.ConfigId)?.DbType;
-                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: dbType).ConfigureAwait(false);
+                var connector = DbAccessConfig.FindById(entity.ConfigId);
+                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: connector?.DbType, connectionExperience: connector?.Experience).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
