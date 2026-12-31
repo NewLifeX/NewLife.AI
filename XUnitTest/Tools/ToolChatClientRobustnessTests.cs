@@ -266,6 +266,8 @@ public class ToolChatClientRobustnessTests
         Assert.Equal([true, false], run!.Steps.Select(e => e.IsError).ToArray());
         var toolText = String.Join("\n", inner.Requests[1].Messages.Where(m => m.Role == "tool").Select(m => m.Content?.ToString() ?? ""));
         Assert.Contains("INVALID_ARGUMENTS", toolText);
+        Assert.Contains("suggested_fix", toolText);
+        Assert.Contains("numbers", toolText);
     }
 
     [Fact]

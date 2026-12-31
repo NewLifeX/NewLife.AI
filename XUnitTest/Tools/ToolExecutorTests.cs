@@ -32,6 +32,15 @@ public class ToolExecutorTests
         }
     }
 
+    private sealed class FailingProvider : IToolProvider
+    {
+        public IList<ChatTool> GetTools(ISet<String>? filterNames = null)
+            => [new ChatTool { Function = new FunctionDefinition { Name = "failing_tool", Description = "执行失败的工具" } }];
+
+        public Task<IToolResult> CallToolAsync(String toolName, String? arguments, ToolCallContext? context = null, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("数据库连接失败: host=db01");
+    }
+
     /// <summary>前一轮返回工具调用、后一轮返回最终回答的脚本客户端，覆盖流式与非流式入口</summary>
     private sealed class ToolThenFinalClient(Boolean stream) : IChatClient
     {
@@ -219,5 +228,31 @@ public class ToolExecutorTests
         Assert.Equal(1, provider.Calls);
         Assert.Equal("默认执行结果", ToolResultProjection.ProjectLlm(result, "test_tool"));
         Assert.NotNull(((ToolResult)result)["ElapsedMs"]);
+    }
+
+    [Fact]
+    [DisplayName("默认执行器_意外异常：用户只收通用提示，模型收到异常类型与真实原因")]
+    public async Task DefaultExecutor_ExecutionError_SplitsAudiences()
+    {
+        var provider = new FailingProvider();
+        var executor = new ToolExecutor();
+
+        var result = await executor.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolName = "failing_tool",
+            ArgumentsJson = "{}",
+            ToolMap = new Dictionary<String, IToolProvider>(StringComparer.OrdinalIgnoreCase) { ["failing_tool"] = provider },
+            Providers = [provider],
+        });
+
+        Assert.True(result.IsError);
+        var user = ToolResultProjection.ProjectUser(result);
+        Assert.NotNull(user);
+        Assert.Contains("EXECUTION_ERROR", user);
+        Assert.DoesNotContain("数据库连接失败", user);
+        var llm = ToolResultProjection.ProjectLlm(result, "failing_tool");
+        Assert.Contains("EXECUTION_ERROR", llm);
+        Assert.Contains("InvalidOperationException", llm);
+        Assert.Contains("数据库连接失败", llm);
     }
 }
