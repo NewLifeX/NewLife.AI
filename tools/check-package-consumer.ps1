@@ -35,10 +35,12 @@ if (!$Version) { $Version = "1.0." + (Get-Date -Format "yyyy.MMdd") + "-beta" + 
 & dotnet pack (Join-Path $root "NewLife.AI\NewLife.AI.csproj") -c $Configuration -o $out -p:Version=$Version --nologo
 if ($LASTEXITCODE -ne 0) { throw "打包失败，退出码 $LASTEXITCODE" }
 
-$package = Get-ChildItem -LiteralPath $out -Filter "NewLife.AI.$Version.nupkg" | Select-Object -First 1
+# NuGet 会把日期段前导零规范化（2027.0102 → 2027.102），按实际产出的 nupkg 解析版本
+$package = Get-ChildItem -LiteralPath $out -Filter "NewLife.AI.*.nupkg" | Where-Object { $_.Name -notlike "*.snupkg" } | Select-Object -First 1
 if (!$package) { throw "未找到 NewLife.AI nupkg" }
+$packageVersion = $package.Name.Substring("NewLife.AI.".Length, $package.Name.Length - "NewLife.AI.".Length - ".nupkg".Length)
 
-Write-Host "   包：$($package.Name)（版本 $Version）"
+Write-Host "   包：$($package.Name)（请求版本 $Version，NuGet 规范化版本 $packageVersion）"
 
 Write-Host "2/5 检查 nupkg 内容 ..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -88,7 +90,7 @@ $nugetConfig = @"
 "@
 [IO.File]::WriteAllText((Join-Path $consumer "NuGet.config"), $nugetConfig, (New-Object System.Text.UTF8Encoding($false)))
 
-& dotnet add (Join-Path $consumer "Consumer.csproj") package NewLife.AI --version $version --no-restore | Out-Null
+& dotnet add (Join-Path $consumer "Consumer.csproj") package NewLife.AI --version $packageVersion --no-restore | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "添加 NewLife.AI 包引用失败" }
 
 # 直接引用 NewLife.Core：PackageReference 默认 PrivateAssets 含 contentfiles;analyzers;build，
