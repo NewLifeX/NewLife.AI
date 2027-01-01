@@ -1,9 +1,23 @@
+@using System
 @using NewLife.Common
 @{
     var set = ViewBag.PageSetting as PageSetting ?? PageSetting.Global;
+    var auditCategory = Localization.Translate(NewLife.ChatAI.Entity.DbTableSchema.Meta.Table.DataTable.DisplayName);
+    var auditStart = DateTime.Today.AddMonths(-3).ToString("yyyy-MM-dd");
+    var auditEnd = DateTime.Today.AddDays(1).ToString("yyyy-MM-dd");
+    var auditUrl = $"/Admin/Log?category={Uri.EscapeDataString(auditCategory)}&dtStart={auditStart}&dtEnd={auditEnd}";
 }
+<a class="btn btn-default btn-sm" href="@auditUrl" target="_blank" title="查看最近三个月的表元数据变更" rel="noopener">
+    <i class="fa fa-history"></i> 元数据审计日志（近3个月）
+</a>
 @if (set.EnableSelect)
 {
+    <button type="button" class="btn btn-purple btn-sm" data-action="action" data-url="@Url.Action("EnableSelect")" data-fields="keys" disabled title="批量启用选中的表元数据">
+        <i class="fa fa-check"></i> 批量启用
+    </button>
+    <button type="button" class="btn btn-default btn-sm" data-action="action" data-url="@Url.Action("DisableSelect")" data-fields="keys" disabled title="批量停用选中的表元数据">
+        <i class="fa fa-ban"></i> 批量停用
+    </button>
     <button type="button" class="btn btn-info btn-sm" data-action="action" data-url="@Url.Action("SyncSelect", new { overwriteDescriptions = false })" data-fields="keys" disabled>
         批量同步（保留说明）
     </button>
@@ -15,5 +29,11 @@
     </button>
     <button type="button" class="btn btn-danger btn-sm" data-action="action" data-url="@Url.Action("OrganizeSelect", new { overwriteExisting = true })" data-fields="keys" disabled>
         批量AI整理（重写说明）
+    </button>
+    <button type="button" class="btn btn-success btn-sm" data-action="action" data-url="@Url.Action("LockSelect")" data-fields="keys" disabled title="锁定后 AI 整理会跳过选中的表">
+        <i class="fa fa-lock"></i> 批量锁定
+    </button>
+    <button type="button" class="btn btn-default btn-sm" data-action="action" data-url="@Url.Action("UnlockSelect")" data-fields="keys" disabled title="解除锁定后允许 AI 整理">
+        <i class="fa fa-unlock"></i> 批量解锁
     </button>
 }

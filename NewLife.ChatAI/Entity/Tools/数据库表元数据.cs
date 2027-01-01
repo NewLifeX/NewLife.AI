@@ -48,6 +48,14 @@ public partial class DbTableSchema
     [BindColumn("TableName", "表名。数据库物理表名", "", Master = true)]
     public String? TableName { get => _TableName; set { if (OnPropertyChanging("TableName", value)) { _TableName = value; OnPropertyChanged("TableName"); } } }
 
+    private String? _DisplayName;
+    /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+    [DisplayName("中文名")]
+    [Description("中文名。用于列表、搜索和AI识别，留空表示未设置")]
+    [DataObjectField(false, false, true, 100)]
+    [BindColumn("DisplayName", "中文名。用于列表、搜索和AI识别，留空表示未设置", "")]
+    public String? DisplayName { get => _DisplayName; set { if (OnPropertyChanging("DisplayName", value)) { _DisplayName = value; OnPropertyChanged("DisplayName"); } } }
+
     private String? _Description;
     /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
     [DisplayName("表说明")]
@@ -55,6 +63,30 @@ public partial class DbTableSchema
     [DataObjectField(false, false, true, 1000)]
     [BindColumn("Description", "表说明。从XML自动同步，供搜索与列表展示", "")]
     public String? Description { get => _Description; set { if (OnPropertyChanging("Description", value)) { _Description = value; OnPropertyChanged("Description"); } } }
+
+    private String? _UsageGuide;
+    /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+    [DisplayName("使用说明")]
+    [Description("使用说明。由AI维护的查询约定、默认过滤、易错点等")]
+    [DataObjectField(false, false, true, 1000)]
+    [BindColumn("UsageGuide", "使用说明。由AI维护的查询约定、默认过滤、易错点等", "")]
+    public String? UsageGuide { get => _UsageGuide; set { if (OnPropertyChanging("UsageGuide", value)) { _UsageGuide = value; OnPropertyChanged("UsageGuide"); } } }
+
+    private String? _SqlExample;
+    /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+    [DisplayName("SQL示例")]
+    [Description("SQL示例。查询本表数据的一条常用只读SQL，由AI维护")]
+    [DataObjectField(false, false, true, 1000)]
+    [BindColumn("SqlExample", "SQL示例。查询本表数据的一条常用只读SQL，由AI维护", "")]
+    public String? SqlExample { get => _SqlExample; set { if (OnPropertyChanging("SqlExample", value)) { _SqlExample = value; OnPropertyChanged("SqlExample"); } } }
+
+    private Boolean _IsLocked;
+    /// <summary>AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步</summary>
+    [DisplayName("AI锁定")]
+    [Description("AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("IsLocked", "AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步", "", DefaultValue = "false")]
+    public Boolean IsLocked { get => _IsLocked; set { if (OnPropertyChanging("IsLocked", value)) { _IsLocked = value; OnPropertyChanged("IsLocked"); } } }
 
     private String? _Xml;
     /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
@@ -206,7 +238,11 @@ public partial class DbTableSchema
             "Id" => _Id,
             "ConfigId" => _ConfigId,
             "TableName" => _TableName,
+            "DisplayName" => _DisplayName,
             "Description" => _Description,
+            "UsageGuide" => _UsageGuide,
+            "SqlExample" => _SqlExample,
+            "IsLocked" => _IsLocked,
             "Xml" => _Xml,
             "RoleIds" => _RoleIds,
             "WhiteColumns" => _WhiteColumns,
@@ -232,7 +268,11 @@ public partial class DbTableSchema
                 case "Id": _Id = value.ToInt(); break;
                 case "ConfigId": _ConfigId = value.ToInt(); break;
                 case "TableName": _TableName = value?.ToString(); break;
+                case "DisplayName": _DisplayName = value?.ToString(); break;
                 case "Description": _Description = value?.ToString(); break;
+                case "UsageGuide": _UsageGuide = value?.ToString(); break;
+                case "SqlExample": _SqlExample = value?.ToString(); break;
+                case "IsLocked": _IsLocked = value.ToBoolean(); break;
                 case "Xml": _Xml = value?.ToString(); break;
                 case "RoleIds": _RoleIds = value?.ToString(); break;
                 case "WhiteColumns": _WhiteColumns = value?.ToString(); break;
@@ -329,17 +369,19 @@ public partial class DbTableSchema
     /// <summary>高级查询</summary>
     /// <param name="configId">连接器。所属数据库连接</param>
     /// <param name="enable">启用</param>
+    /// <param name="isLocked">AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步</param>
     /// <param name="start">更新时间开始</param>
     /// <param name="end">更新时间结束</param>
     /// <param name="key">关键字</param>
     /// <param name="page">分页参数信息。可携带统计和数据权限扩展查询等信息</param>
     /// <returns>实体列表</returns>
-    public static IList<DbTableSchema> Search(Int32 configId, Boolean? enable, DateTime start, DateTime end, String key, PageParameter page)
+    public static IList<DbTableSchema> Search(Int32 configId, Boolean? enable, Boolean? isLocked, DateTime start, DateTime end, String key, PageParameter page)
     {
         var exp = new WhereExpression();
 
         if (configId >= 0) exp &= _.ConfigId == configId;
         if (enable != null) exp &= _.Enable == enable;
+        if (isLocked != null) exp &= _.IsLocked == isLocked;
         exp &= _.UpdateTime.Between(start, end);
         if (!key.IsNullOrEmpty()) exp &= SearchWhereByKeys(key);
 
@@ -360,8 +402,20 @@ public partial class DbTableSchema
         /// <summary>表名。数据库物理表名</summary>
         public static readonly Field TableName = FindByName("TableName");
 
+        /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+        public static readonly Field DisplayName = FindByName("DisplayName");
+
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public static readonly Field Description = FindByName("Description");
+
+        /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+        public static readonly Field UsageGuide = FindByName("UsageGuide");
+
+        /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+        public static readonly Field SqlExample = FindByName("SqlExample");
+
+        /// <summary>AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步</summary>
+        public static readonly Field IsLocked = FindByName("IsLocked");
 
         /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
         public static readonly Field Xml = FindByName("Xml");
@@ -426,8 +480,20 @@ public partial class DbTableSchema
         /// <summary>表名。数据库物理表名</summary>
         public const String TableName = "TableName";
 
+        /// <summary>中文名。用于列表、搜索和AI识别，留空表示未设置</summary>
+        public const String DisplayName = "DisplayName";
+
         /// <summary>表说明。从XML自动同步，供搜索与列表展示</summary>
         public const String Description = "Description";
+
+        /// <summary>使用说明。由AI维护的查询约定、默认过滤、易错点等</summary>
+        public const String UsageGuide = "UsageGuide";
+
+        /// <summary>SQL示例。查询本表数据的一条常用只读SQL，由AI维护</summary>
+        public const String SqlExample = "SqlExample";
+
+        /// <summary>AI锁定。锁定后 AI 整理跳过该表，使用说明、SQL 示例及其他 AI 整理字段不被覆盖；不影响结构同步</summary>
+        public const String IsLocked = "IsLocked";
 
         /// <summary>表结构XML。单张表的XCode结构，支持字段注释/索引/类型</summary>
         public const String Xml = "Xml";

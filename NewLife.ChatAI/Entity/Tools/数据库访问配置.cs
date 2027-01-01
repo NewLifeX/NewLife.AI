@@ -96,6 +96,22 @@ public partial class DbAccessConfig
     [BindColumn("Enable", "启用", "", DefaultValue = "true")]
     public Boolean Enable { get => _Enable; set { if (OnPropertyChanging("Enable", value)) { _Enable = value; OnPropertyChanged("Enable"); } } }
 
+    private String? _Experience;
+    /// <summary>连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护</summary>
+    [DisplayName("连接经验")]
+    [Description("连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护")]
+    [DataObjectField(false, false, true, 2000)]
+    [BindColumn("Experience", "连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护", "")]
+    public String? Experience { get => _Experience; set { if (OnPropertyChanging("Experience", value)) { _Experience = value; OnPropertyChanged("Experience"); } } }
+
+    private Boolean _EnableLearning;
+    /// <summary>自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验</summary>
+    [DisplayName("自动学习")]
+    [Description("自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验")]
+    [DataObjectField(false, false, false, 0)]
+    [BindColumn("EnableLearning", "自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验", "", DefaultValue = "false")]
+    public Boolean EnableLearning { get => _EnableLearning; set { if (OnPropertyChanging("EnableLearning", value)) { _EnableLearning = value; OnPropertyChanged("EnableLearning"); } } }
+
     private Int32 _Sort;
     /// <summary>排序。越大越靠前</summary>
     [DisplayName("排序")]
@@ -185,6 +201,8 @@ public partial class DbAccessConfig
             "RoleIds" => _RoleIds,
             "OpenMode" => _OpenMode,
             "Enable" => _Enable,
+            "Experience" => _Experience,
+            "EnableLearning" => _EnableLearning,
             "Sort" => _Sort,
             "CreateUserID" => _CreateUserID,
             "CreateIP" => _CreateIP,
@@ -208,6 +226,8 @@ public partial class DbAccessConfig
                 case "RoleIds": _RoleIds = value?.ToString(); break;
                 case "OpenMode": _OpenMode = (DbOpenModes)value.ToInt(); break;
                 case "Enable": _Enable = value.ToBoolean(); break;
+                case "Experience": _Experience = value?.ToString(); break;
+                case "EnableLearning": _EnableLearning = value.ToBoolean(); break;
                 case "Sort": _Sort = value.ToInt(); break;
                 case "CreateUserID": _CreateUserID = value.ToInt(); break;
                 case "CreateIP": _CreateIP = value?.ToString(); break;
@@ -259,6 +279,30 @@ public partial class DbAccessConfig
     }
     #endregion
 
+    #region 高级查询
+    /// <summary>高级查询</summary>
+    /// <param name="enable">启用</param>
+    /// <param name="openMode">开放级别。0=关闭/1=仅整理元数据/2=全部表</param>
+    /// <param name="enableLearning">自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验</param>
+    /// <param name="start">更新时间开始</param>
+    /// <param name="end">更新时间结束</param>
+    /// <param name="key">关键字</param>
+    /// <param name="page">分页参数信息。可携带统计和数据权限扩展查询等信息</param>
+    /// <returns>实体列表</returns>
+    public static IList<DbAccessConfig> Search(Boolean? enable, DbOpenModes openMode, Boolean? enableLearning, DateTime start, DateTime end, String key, PageParameter page)
+    {
+        var exp = new WhereExpression();
+
+        if (enable != null) exp &= _.Enable == enable;
+        if (openMode >= 0) exp &= _.OpenMode == openMode;
+        if (enableLearning != null) exp &= _.EnableLearning == enableLearning;
+        exp &= _.UpdateTime.Between(start, end);
+        if (!key.IsNullOrEmpty()) exp &= SearchWhereByKeys(key);
+
+        return FindAll(exp, page);
+    }
+    #endregion
+
     #region 字段名
     /// <summary>取得数据库访问配置字段信息的快捷方式</summary>
     public partial class _
@@ -289,6 +333,12 @@ public partial class DbAccessConfig
 
         /// <summary>启用</summary>
         public static readonly Field Enable = FindByName("Enable");
+
+        /// <summary>连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护</summary>
+        public static readonly Field Experience = FindByName("Experience");
+
+        /// <summary>自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验</summary>
+        public static readonly Field EnableLearning = FindByName("EnableLearning");
 
         /// <summary>排序。越大越靠前</summary>
         public static readonly Field Sort = FindByName("Sort");
@@ -346,6 +396,12 @@ public partial class DbAccessConfig
 
         /// <summary>启用</summary>
         public const String Enable = "Enable";
+
+        /// <summary>连接经验。该数据库的通用查询约定、方言、分页与关联写法，由AI蒸馏维护</summary>
+        public const String Experience = "Experience";
+
+        /// <summary>自动学习。开启后对话中的数据库查询证据按目标聚合，达到条件再自动蒸馏更新连接和表经验</summary>
+        public const String EnableLearning = "EnableLearning";
 
         /// <summary>排序。越大越靠前</summary>
         public const String Sort = "Sort";

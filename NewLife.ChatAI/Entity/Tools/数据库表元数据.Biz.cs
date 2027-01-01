@@ -83,6 +83,10 @@ public partial class DbTableSchema : Entity<DbTableSchema>
         table.ConnName = config.ConnName;
         // 列表说明字段限长 1000，数据库注释可能更长，完整内容仍保留在 XML
         Description = table.Description is { Length: > 1000 } desc ? desc[..1000] : table.Description;
+        DisplayName = NormalizeDisplayName(DisplayName);
+        if (method == DataMethod.Insert && DisplayName.IsNullOrEmpty()) DisplayName = ExtractDisplayName(Description);
+        UsageGuide = UsageGuide.IsNullOrWhiteSpace() ? null : UsageGuide.Trim();
+        SqlExample = SqlExample.IsNullOrWhiteSpace() ? null : SqlExample.Trim();
         Xml = DAL.Export(tables);
 
         if (method == DataMethod.Insert && !Dirtys[nameof(Enable)]) Enable = true;
@@ -281,6 +285,45 @@ public partial class DbTableSchema : Entity<DbTableSchema>
     /// <returns>表元数据列表</returns>
     public static IList<DbTableSchema> FindAllEnabledByConfigId(Int32 configId)
         => FindAllByConfigId(configId).Where(e => e.Enable).OrderByDescending(e => e.Sort).ThenBy(e => e.Id).ToList();
+
+    /// <summary>规范化中文名，去掉首尾空白并只保留一行，最长 100 个字符</summary>
+    /// <param name="value">原始中文名</param>
+    /// <returns>规范化后的中文名；为空时返回 null</returns>
+    public static String? NormalizeDisplayName(String? value)
+    {
+        if (value.IsNullOrWhiteSpace()) return null;
+
+        var text = value.Trim();
+        var index = text.IndexOfAny(['\r', '\n']);
+        if (index >= 0) text = text[..index].Trim();
+
+        return text.IsNullOrEmpty() ? null : text.Length > 100 ? text[..100] : text;
+    }
+
+    /// <summary>从表说明提取中文名候选。取第一个句号、分号、逗号或换行前的短句，且必须包含中文</summary>
+    /// <param name="description">表说明</param>
+    /// <returns>中文名候选；无法提取时返回 null</returns>
+    public static String? ExtractDisplayName(String? description)
+    {
+        if (description.IsNullOrWhiteSpace()) return null;
+
+        var text = description.Trim();
+        var end = text.IndexOfAny(['。', '；', ';', '，', ',', '\r', '\n']);
+        if (end >= 0) text = text[..end];
+
+        text = NormalizeDisplayName(text);
+        return text.IsNullOrEmpty() || !ContainsChinese(text) ? null : text;
+    }
+
+    private static Boolean ContainsChinese(String value)
+    {
+        foreach (var ch in value)
+        {
+            if (ch >= '\u4e00' && ch <= '\u9fff') return true;
+        }
+
+        return false;
+    }
 
     private static String? NormalizeColumnList(String? value)
     {

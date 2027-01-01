@@ -18,7 +18,8 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
 {
     static DbAccessConfigController()
     {
-        LogOnChange = true;
+        // 连接字符串等敏感字段不进入默认变更日志，改用字段级摘要审计
+        LogOnChange = false;
 
         //ListFields.RemoveField("Id", "Creator");
         ListFields.RemoveCreateField().RemoveRemarkField();
@@ -65,6 +66,95 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
         //ListFields.TraceUrl("TraceId");
     }
 
+    /// <summary>新增后记录连接配置审计摘要</summary>
+    /// <param name="entity">新增后的连接</param>
+    /// <returns>受影响行数</returns>
+    protected override Int32 OnInsert(DbAccessConfig entity)
+    {
+        var rs = base.OnInsert(entity);
+        if (rs > 0) ConnectionMetadataAuditService.WriteInsert(entity);
+        return rs;
+    }
+
+    /// <summary>修改后记录字段级审计摘要，不记录连接字符串</summary>
+    /// <param name="entity">修改后的连接</param>
+    /// <returns>受影响行数</returns>
+    protected override Int32 OnUpdate(DbAccessConfig entity)
+    {
+        var oldValues = ConnectionMetadataAuditService.CaptureChanges(entity);
+        var rs = base.OnUpdate(entity);
+        if (rs > 0) ConnectionMetadataAuditService.WriteUpdate(entity, "修改", oldValues);
+        return rs;
+    }
+
+    /// <summary>删除后记录连接配置审计摘要</summary>
+    /// <param name="entity">被删除的连接</param>
+    /// <returns>受影响行数</returns>
+    protected override Int32 OnDelete(DbAccessConfig entity)
+    {
+        var oldValues = ConnectionMetadataAuditService.Snapshot(entity);
+        var rs = base.OnDelete(entity);
+        if (rs > 0) ConnectionMetadataAuditService.WriteDelete(entity, "删除", oldValues);
+        return rs;
+    }
+
+    /// <summary>批量启用或停用数据库连接，并逐连接写入审计摘要</summary>
+    /// <param name="isEnable">是否启用</param>
+    /// <param name="reason">操作原因</param>
+    /// <returns>成功更新的行数</returns>
+    protected override Int32 EnableOrDisableSelect(Boolean isEnable, String? reason)
+    {
+        var keys = StringHelper.SplitAsInt(GetRequest("keys"), []);
+        var count = 0;
+        foreach (var key in keys)
+        {
+            var entity = DbAccessConfig.FindById(key);
+            if (entity == null || entity.Enable == isEnable) continue;
+
+            var oldValues = ConnectionMetadataAuditService.Snapshot(entity);
+            entity.Enable = isEnable;
+            var rs = entity.Update();
+            if (rs > 0)
+            {
+                count += rs;
+                ConnectionMetadataAuditService.WriteUpdate(entity, isEnable ? "批量启用" : "批量停用", oldValues, reason.IsNullOrWhiteSpace() ? null : "原因：" + reason.Trim());
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>批量删除连接，并逐连接写入删除审计</summary>
+    /// <returns></returns>
+    [EntityAuthorize(PermissionFlags.Delete)]
+    public override ActionResult DeleteSelect()
+    {
+        var keys = SelectKeys;
+        var rows = keys?.Where(e => !e.IsNullOrEmpty())
+            .Select(e => DbAccessConfig.FindById(e.ToInt()))
+            .Where(e => e != null)
+            .Cast<DbAccessConfig>()
+            .DistinctBy(e => e.Id)
+            .ToList() ?? [];
+        var snapshots = rows.ToDictionary(e => e.Id, e => ConnectionMetadataAuditService.Snapshot(e));
+        var rs = base.DeleteSelect();
+        foreach (var row in rows)
+            ConnectionMetadataAuditService.WriteDelete(row, "删除", snapshots[row.Id]);
+        return rs;
+    }
+
+    /// <summary>删除全部连接，并记录数量摘要</summary>
+    /// <returns></returns>
+    [EntityAuthorize(PermissionFlags.Delete)]
+    public override ActionResult DeleteAll()
+    {
+        var before = DbAccessConfig.FindCount();
+        var rs = base.DeleteAll();
+        var count = before - DbAccessConfig.FindCount();
+        if (count > 0) ConnectionMetadataAuditService.WriteAudit("删除全部", $"删除 {count} 个数据库连接");
+        return rs;
+    }
+
     //private readonly ITracer _tracer;
 
     //public DbAccessConfigController(ITracer tracer)
@@ -79,10 +169,11 @@ public class DbAccessConfigController : EntityController<DbAccessConfig>
     {
         var enable = p["enable"]?.ToBoolean();
         var openMode = p["openMode"].ToInt(-1);
+        var enableLearning = p["enableLearning"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return DbAccessConfig.Search(enable, openMode >= 0 ? (DbOpenModes)openMode : null, start, end, p["Q"], p);
+        return DbAccessConfig.Search(enable, (DbOpenModes)openMode, enableLearning, start, end, p["Q"], p);
     }
 }

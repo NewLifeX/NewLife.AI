@@ -332,12 +332,14 @@ public class AiChatService(IChatClient client, ChatSessionService? sessions = nu
             {
                 var e = ChatStreamEvent.ToolCallDone(ev.ToolCallId, ev.Value);
                 e.Name = ev.Name;
+                e.DurationMs = ev.DurationMs;
                 return e;
             }
             case "error":
             {
                 var e = ChatStreamEvent.ToolCallError(ev.ToolCallId, ev.Value ?? String.Empty);
                 e.Name = ev.Name;
+                e.DurationMs = ev.DurationMs;
                 return e;
             }
             default:

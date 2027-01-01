@@ -1149,6 +1149,7 @@ public class ChatFlowCore(
                             var cEvt = ChatStreamEvent.ToolCallDone(evt.ToolCallId, evt.Value);
                             cEvt.Name = evt.Name;
                             cEvt.IsInternal = evt.IsInternal;
+                            cEvt.DurationMs = evt.DurationMs;
                             yield return cEvt;
                             break;
                         }
@@ -1160,6 +1161,7 @@ public class ChatFlowCore(
                             var cEvt = ChatStreamEvent.ToolCallError(evt.ToolCallId, evt.Value ?? "");
                             cEvt.Name = evt.Name;
                             cEvt.IsInternal = evt.IsInternal;
+                            cEvt.DurationMs = evt.DurationMs;
                             yield return cEvt;
                             break;
                         }

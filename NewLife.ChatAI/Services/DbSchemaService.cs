@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using System.Data;
 using NewLife;
 using NewLife.Caching;
 using NewLife.ChatAI.Tools;
@@ -72,7 +73,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
                 var totalScore = 0;
                 foreach (var kw in kwList)
                 {
-                    var (tier, score) = CalculateMatchLevel(kw, info.Table);
+                    var (tier, score) = CalculateMatchLevel(kw, info);
                     if (tier > bestTier) bestTier = tier;
                     totalScore += score;
                 }
@@ -127,18 +128,18 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
         if (names.Count == 0) return tables;
 
-        var lookup = new Dictionary<String, IDataTable>(StringComparer.OrdinalIgnoreCase);
+        var lookup = new Dictionary<String, TableSchemaInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var info in tables)
         {
             var name = info.Table.TableName ?? info.Table.Name;
-            if (!name.IsNullOrEmpty()) lookup[name] = info.Table;
+            if (!name.IsNullOrEmpty()) lookup[name] = info;
         }
 
         var result = new List<TableSchemaInfo>();
         foreach (var name in names)
         {
-            if (lookup.TryGetValue(name, out var table))
-                result.Add(new TableSchemaInfo { Table = table, Source = tables.First(e => ReferenceEquals(e.Table, table)).Source });
+            if (lookup.TryGetValue(name, out var info))
+                result.Add(info);
         }
 
         return result;
@@ -227,7 +228,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         var dict = new Dictionary<String, TableSchemaInfo>(StringComparer.OrdinalIgnoreCase);
         var order = new List<String>();
 
-        void Add(IDataTable table, SchemaSource source)
+        void Add(IDataTable table, SchemaSource source, String? displayName = null, String? usageGuide = null, String? sqlExample = null)
         {
             var name = table.TableName ?? table.Name;
             if (name.IsNullOrEmpty()) return;
@@ -235,7 +236,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             if (!dict.ContainsKey(name)) order.Add(name);
             table.TableName = name;
             table.ConnName = connName;
-            dict[name] = new TableSchemaInfo { Table = table, Source = source };
+            dict[name] = new TableSchemaInfo { Table = table, Source = source, DisplayName = displayName, UsageGuide = usageGuide, SqlExample = sqlExample };
         }
 
         try
@@ -257,7 +258,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             Log.Warn("[SearchTables] Failed to read entity tables of connection [{0}]: {1}", connName, ex.Message);
         }
 
-        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata);
+        foreach (var info in metadata) Add(info.Table, SchemaSource.Metadata, info.DisplayName, info.UsageGuide, info.SqlExample);
 
         return order.Select(e => dict[e]).ToList();
     }
@@ -286,7 +287,14 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
 
                 table.TableName = name;
                 table.ConnName = connName;
-                list.Add(new TableSchemaInfo { Table = table, Source = SchemaSource.Metadata });
+                list.Add(new TableSchemaInfo
+                {
+                    Table = table,
+                    Source = SchemaSource.Metadata,
+                    DisplayName = row.DisplayName,
+                    UsageGuide = row.UsageGuide,
+                    SqlExample = row.SqlExample,
+                });
             }
             catch (Exception ex)
             {
@@ -460,6 +468,7 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             {
                 ConfigId = cfg.Id,
                 TableName = name,
+                DisplayName = DbTableSchema.ExtractDisplayName(newTable.Description),
                 Xml = DAL.Export([newTable]),
                 Description = newTable.Description,
                 SyncTime = DateTime.Now,
@@ -467,9 +476,11 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
             };
             entity.Insert();
             result.Added++;
+            TableMetadataAuditService.WriteInsert(entity, "同步新增");
             return;
         }
 
+        var oldValues = TableMetadataAuditService.Snapshot(row);
         IDataTable? oldTable = null;
         try { oldTable = row.GetDataTable(); }
         catch (Exception ex) { Log.Warn("[SyncOne] Invalid existing XML of table [{0}]: {1}", row.TableName, ex.Message); }
@@ -477,11 +488,13 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
         var merged = MergeDescriptions(oldTable, newTable, overwriteDescriptions);
         merged.ConnName = cfg.ConnName;
         row.TableName = merged.TableName ?? merged.Name;
+        if (row.DisplayName.IsNullOrEmpty()) row.DisplayName = DbTableSchema.ExtractDisplayName(merged.Description);
         row.Xml = DAL.Export([merged]);
         row.Description = merged.Description;
         row.SyncTime = DateTime.Now;
         row.Update();
         result.Updated++;
+        TableMetadataAuditService.WriteUpdate(row, "同步结构", oldValues, overwriteDescriptions ? "模式：覆盖已有说明" : "模式：保留已有说明");
     }
 
     /// <summary>合并数据库结构与已有说明。默认保留已有非空说明</summary>
@@ -508,6 +521,34 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
     #endregion
 
     #region 查询辅助
+
+    /// <summary>校验并执行 AI 生成的 SQL 示例，确认能从当前表查出数据</summary>
+    /// <param name="configId">连接器编号</param>
+    /// <param name="tableName">目标表名</param>
+    /// <param name="sql">AI 生成的只读 SQL 示例</param>
+    /// <returns>是否通过、查到的行数与失败原因</returns>
+    public (Boolean Success, Int32 Rows, String? Error) ValidateSqlExample(Int32 configId, String tableName, String? sql)
+    {
+        try
+        {
+            var text = TableMetadataOrganizeService.ValidateSqlExample(sql, tableName);
+            var cfg = DbAccessConfig.FindById(configId) ?? throw new InvalidOperationException(Localization.Translate("Database connector #{0} does not exist", configId));
+            var dal = DbConnections.Resolve(cfg.ConnName) ?? throw new InvalidOperationException(Localization.Translate("Cannot open database connection [{0}]", cfg.ConnName));
+
+            using var cmd = dal.Session.CreateCommand(text, CommandType.Text);
+            cmd.CommandTimeout = 5;
+            var ds = dal.Session.Query(cmd);
+            var rows = ds != null && ds.Tables.Count > 0 ? ds.Tables[0].Rows.Count : 0;
+            if (rows <= 0)
+                return (false, 0, Localization.Translate("SQL example returned no rows; the table may be empty or the filter may be too strict"));
+
+            return (true, rows, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, 0, ex.Message);
+        }
+    }
 
     /// <summary>获取查询涉及表的字段说明。用于 run_sql 结果列注释</summary>
     /// <param name="connName">连接名</param>
@@ -623,19 +664,27 @@ public class DbSchemaService(ICacheProvider cacheProvider, ILog log)
     /// Tier 0 = 注释/字段匹配。返回 (-1, 0) 表示无匹配。
     /// </remarks>
     /// <param name="keyword">关键字</param>
-    /// <param name="table">表结构</param>
+    /// <param name="info">表结构与中文名</param>
     /// <returns>匹配层级与分数</returns>
-    private static (Int32 Tier, Int32 Score) CalculateMatchLevel(String keyword, IDataTable table)
+    private static (Int32 Tier, Int32 Score) CalculateMatchLevel(String keyword, TableSchemaInfo info)
     {
+        var table = info.Table;
         var tableName = table.TableName ?? table.Name ?? "";
+        var displayName = info.DisplayName ?? "";
         var description = table.Description ?? "";
 
         if (tableName.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return (3, 100);
+        if (!displayName.IsNullOrEmpty() && displayName.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+            return (3, 90);
         if (tableName.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
             return (2, 50);
+        if (!displayName.IsNullOrEmpty() && displayName.StartsWith(keyword, StringComparison.OrdinalIgnoreCase))
+            return (2, 45);
         if (tableName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
             return (1, 20);
+        if (!displayName.IsNullOrEmpty() && displayName.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            return (1, 15);
         if (description.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return (0, 30);
         if (description.Contains(keyword, StringComparison.OrdinalIgnoreCase))
@@ -695,6 +744,15 @@ public class TableSchemaInfo
         SchemaSource.Entity => "实体",
         _ => "反向",
     };
+
+    /// <summary>中文名。仅整理元数据填写，其他来源为空</summary>
+    public String? DisplayName { get; set; }
+
+    /// <summary>使用说明。仅整理元数据填写</summary>
+    public String? UsageGuide { get; set; }
+
+    /// <summary>SQL 示例。仅整理元数据填写</summary>
+    public String? SqlExample { get; set; }
 }
 
 /// <summary>表同步结果</summary>

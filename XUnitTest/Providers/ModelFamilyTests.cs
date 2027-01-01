@@ -168,6 +168,16 @@ public class ModelFamilyTests
         Assert.True(info!.Capabilities.SupportThinking);
         Assert.True(info.Capabilities.SupportFunction);
         Assert.Equal("low,high,max", info.Capabilities.ReasoningEfforts);
+
+        // 官方价格页 2026-12-31 恢复人民币标价：v4-pro 9/27/0.3，flash 2/8/0.04
+        Assert.Equal(9m, info.Pricing!.InputPrice);
+        Assert.Equal(27m, info.Pricing.OutputPrice);
+        Assert.Equal(0.3m, info.Pricing.CachedInputPrice);
+        var flash = descriptor.FindModelInfo("deepseek-flash");
+        Assert.NotNull(flash);
+        Assert.Equal(2m, flash!.Pricing!.InputPrice);
+        Assert.Equal(8m, flash.Pricing.OutputPrice);
+        Assert.Equal(0.04m, flash.Pricing.CachedInputPrice);
     }
 
     [Fact]
@@ -549,6 +559,7 @@ public class ModelFamilyTests
         Assert.Equal("low,medium,high", o3.ReasoningEfforts);
         Assert.Equal(7.59m, o3.Pricing!.InputPrice);
         Assert.Equal(30.36m, o3.Pricing!.OutputPrice);
+        Assert.Equal(3.795m, o3.Pricing!.CachedInputPrice);
         // gpt-4o-audio 音频能力不因家族化而丢失，价格由服务商层探测（gpt-4o 档）
         var audio = client.InferModelCapabilities("gpt-4o-audio");
         Assert.NotNull(audio);
@@ -604,11 +615,30 @@ public class ModelFamilyTests
         Assert.NotNull(spark);
         Assert.Equal(0.9m, spark!.Pricing!.InputPrice);
         Assert.Equal(3.6m, spark.Pricing.OutputPrice);
+        Assert.Equal(0.08m, spark.Pricing.CachedInputPrice);
 
         var mini = client.InferModelCapabilities("minimax-m3.1-flash");
         Assert.NotNull(mini);
         Assert.Equal(1m, mini!.Pricing!.InputPrice);
         Assert.Equal(4m, mini.Pricing.OutputPrice);
+
+        var evolving = client.InferModelCapabilities("doubao-seed-evolving");
+        Assert.NotNull(evolving);
+        Assert.Equal(3m, evolving!.Pricing!.InputPrice);
+        Assert.Equal(15m, evolving.Pricing.OutputPrice);
+        Assert.Equal(0.15m, evolving.Pricing.CachedInputPrice);
+
+        var ernieFlash = client.InferModelCapabilities("ernie-5.5-flash-preview");
+        Assert.NotNull(ernieFlash);
+        Assert.Equal(0.8m, ernieFlash!.Pricing!.InputPrice);
+        Assert.Equal(3.2m, ernieFlash.Pricing.OutputPrice);
+        Assert.Equal(0.08m, ernieFlash.Pricing.CachedInputPrice);
+
+        var ernieLight = client.InferModelCapabilities("ernie-light-dt-1.0");
+        Assert.NotNull(ernieLight);
+        Assert.Equal(8m, ernieLight!.Pricing!.InputPrice);
+        Assert.Equal(28m, ernieLight.Pricing.OutputPrice);
+        Assert.Equal(0.8m, ernieLight.Pricing.CachedInputPrice);
 
         // [AiClientModel] 精确注册：显示名、最大输出与四档价格
         var volc = AiClientRegistry.Default.GetDescriptor("VolcEngine");
@@ -618,6 +648,209 @@ public class ModelFamilyTests
         Assert.Equal(6m, info!.Pricing!.InputPrice);
         Assert.Equal(30m, info.Pricing.OutputPrice);
         Assert.Equal(262144, info.MaxOutputTokens);
+    }
+
+    [Fact]
+    [DisplayName("2026-12新模型与GPT缓存写价格_官方对齐")]
+    public void December2026_NewModels_And_CacheWritePricing()
+    {
+        var client = new OpenAIClientBase(new AiClientOptions { Endpoint = "https://example.com/v1" });
+
+        // GPT-6.3 Astra 短上下文标准价 8/0.4/10/40 USD（×6.9）；30 分钟缓存写 10 USD
+        var gpt63 = client.InferModelCapabilities("gpt-6.3-astra");
+        Assert.NotNull(gpt63);
+        Assert.True(gpt63!.SupportThinking);
+        Assert.True(gpt63.SupportVision);
+        Assert.Equal(1_050_000, gpt63.ContextLength);
+        Assert.Equal(55.2m, gpt63.Pricing!.InputPrice);
+        Assert.Equal(276m, gpt63.Pricing.OutputPrice);
+        Assert.Equal(2.76m, gpt63.Pricing.CachedInputPrice);
+        Assert.Equal(69m, gpt63.Pricing.CacheCreationPrice);
+        var openai = AiClientRegistry.Default.GetDescriptor("OpenAI");
+        Assert.NotNull(openai);
+        var gpt63Info = openai!.FindModelInfo("gpt-6.3-astra");
+        Assert.NotNull(gpt63Info);
+        Assert.Equal(69m, gpt63Info!.Pricing!.CacheCreationPrice);
+
+        // GPT-6 家族补齐 30 分钟缓存写价格（输入价的 1.25 倍）
+        Assert.Equal(86.25m, client.InferModelCapabilities("gpt-6-astra")!.Pricing!.CacheCreationPrice);
+        Assert.Equal(17.25m, client.InferModelCapabilities("gpt-6.1-sol")!.Pricing!.CacheCreationPrice);
+        Assert.Equal(8.625m, client.InferModelCapabilities("gpt-6.1-terra")!.Pricing!.CacheCreationPrice);
+        Assert.Equal(0.8625m, client.InferModelCapabilities("gpt-6-luna")!.Pricing!.CacheCreationPrice);
+        // Grok 4.5 的缓存命中价为 0.30 USD（4.6/4.7 为 0.50）
+        Assert.Equal(2.07m, client.InferModelCapabilities("grok-4.5")!.Pricing!.CachedInputPrice);
+        // o3 已降至 2/0.5/8 USD；o1 缓存命中 7.5 USD（×6.9）
+        Assert.Equal(13.8m, client.InferModelCapabilities("o3")!.Pricing!.InputPrice);
+        Assert.Equal(51.75m, client.InferModelCapabilities("o1")!.Pricing!.CachedInputPrice);
+
+        // GLM-5.4：与 GLM-5.3 同价 8/28、缓存 2
+        var glm54 = client.InferModelCapabilities("glm-5.4");
+        Assert.NotNull(glm54);
+        Assert.Equal(8m, glm54!.Pricing!.InputPrice);
+        Assert.Equal(28m, glm54.Pricing.OutputPrice);
+        Assert.Equal(2m, glm54.Pricing.CachedInputPrice);
+        var zhipu = AiClientRegistry.Default.GetDescriptor("Zhipu");
+        Assert.NotNull(zhipu);
+        var glm54Info = zhipu!.FindModelInfo("glm-5.4");
+        Assert.NotNull(glm54Info);
+        Assert.Equal(8m, glm54Info!.Pricing!.InputPrice);
+
+        // MiniMax M4 / M4 Highspeed：5/20/0.3、10/40/0.6
+        var m4 = client.InferModelCapabilities("MiniMax-M4");
+        Assert.NotNull(m4);
+        Assert.Equal(5m, m4!.Pricing!.InputPrice);
+        Assert.Equal(20m, m4.Pricing.OutputPrice);
+        Assert.Equal(0.3m, m4.Pricing.CachedInputPrice);
+        var m4Highspeed = client.InferModelCapabilities("MiniMax-M4-Highspeed");
+        Assert.NotNull(m4Highspeed);
+        Assert.Equal(10m, m4Highspeed!.Pricing!.InputPrice);
+        Assert.Equal(40m, m4Highspeed.Pricing.OutputPrice);
+        Assert.Equal(0.6m, m4Highspeed.Pricing.CachedInputPrice);
+
+        // 混元 Hy4：限时五折延至 2027-03-31，当前 3/9/0.15；Hy4.1 flash（hy4-flash）0.5/2/0.02
+        var hy4 = client.InferModelCapabilities("hy4");
+        Assert.NotNull(hy4);
+        Assert.Equal(3m, hy4!.Pricing!.InputPrice);
+        Assert.Equal(9m, hy4.Pricing.OutputPrice);
+        Assert.Equal(0.15m, hy4.Pricing.CachedInputPrice);
+        var hy4Flash = client.InferModelCapabilities("hy4-flash");
+        Assert.NotNull(hy4Flash);
+        Assert.Equal(0.5m, hy4Flash!.Pricing!.InputPrice);
+        Assert.Equal(0.02m, hy4Flash.Pricing.CachedInputPrice);
+
+        // Kimi K3.2 Flash：2/8/0.04，5 分钟缓存写 2
+        var kimiFlash = client.InferModelCapabilities("kimi-k3.2-flash");
+        Assert.NotNull(kimiFlash);
+        Assert.Equal(2m, kimiFlash!.Pricing!.InputPrice);
+        Assert.Equal(8m, kimiFlash.Pricing.OutputPrice);
+        Assert.Equal(0.04m, kimiFlash.Pricing.CachedInputPrice);
+        Assert.Equal(2m, kimiFlash.Pricing.CacheCreationPrice);
+        var moonshot = AiClientRegistry.Default.GetDescriptor("Moonshot");
+        Assert.NotNull(moonshot);
+        var kimiFlashInfo = moonshot!.FindModelInfo("kimi-k3.2-flash");
+        Assert.NotNull(kimiFlashInfo);
+        Assert.Equal(2m, kimiFlashInfo!.Pricing!.InputPrice);
+
+        // 豆包 Seed 2.2 Turbo：3/15/0.15
+        var seed22 = client.InferModelCapabilities("doubao-seed-2-2-turbo-261215");
+        Assert.NotNull(seed22);
+        Assert.Equal(3m, seed22!.Pricing!.InputPrice);
+        Assert.Equal(15m, seed22.Pricing.OutputPrice);
+        Assert.Equal(0.15m, seed22.Pricing.CachedInputPrice);
+
+        // Gemini 4 Neon：3/15/0.15 USD（×6.9）
+        var gemini = AiClientRegistry.Default.GetDescriptor("Gemini");
+        Assert.NotNull(gemini);
+        var neon = gemini!.FindModelInfo("gemini-4-neon");
+        Assert.NotNull(neon);
+        Assert.Equal(20.7m, neon!.Pricing!.InputPrice);
+        Assert.Equal(103.5m, neon.Pricing.OutputPrice);
+        Assert.Equal(1.035m, neon.Pricing.CachedInputPrice);
+        Assert.Equal(20.7m, client.InferModelCapabilities("gemini-4-neon")!.Pricing!.InputPrice);
+
+        // Gemini Helium：Hydrogen 后继，同价 1.5/7.5/0.075 USD（×6.9）；临时别名 gemini-4-helium 同样探测
+        var helium = gemini.FindModelInfo("gemini-helium");
+        Assert.NotNull(helium);
+        Assert.Equal(10.35m, helium!.Pricing!.InputPrice);
+        Assert.Equal(51.75m, helium.Pricing.OutputPrice);
+        Assert.Equal(0.5175m, helium.Pricing.CachedInputPrice);
+        Assert.Equal(10.35m, client.InferModelCapabilities("gemini-4-helium")!.Pricing!.InputPrice);
+
+        // Step 5 正式版：与预览版同价 7/20/0.7
+        var stepfun = AiClientRegistry.Default.GetDescriptor("Stepfun");
+        Assert.NotNull(stepfun);
+        var step5 = stepfun!.FindModelInfo("step-5");
+        Assert.NotNull(step5);
+        Assert.Equal(7m, step5!.Pricing!.InputPrice);
+        Assert.Equal(20m, step5.Pricing.OutputPrice);
+        Assert.Equal(0.7m, step5.Pricing.CachedInputPrice);
+        Assert.Equal(64000, step5.MaxOutputTokens);
+    }
+
+    [Fact]
+    [DisplayName("DashScope_2026-12价格核对_缓存多模态与检索模型")]
+    public void DashScope_December2026_Pricing()
+    {
+        var descriptor = AiClientRegistry.Default.GetDescriptor("DashScope");
+        Assert.NotNull(descriptor);
+        var d = descriptor!;
+
+        var flash = d.FindModelInfo("qwen3.8-flash");
+        Assert.NotNull(flash);
+        Assert.Equal(0.1m, flash!.Pricing!.CachedInputPrice);
+        Assert.Equal(1.25m, flash.Pricing.CacheCreationPrice);
+
+        var qwen435 = d.FindModelInfo("qwen4-35b-a3b");
+        Assert.NotNull(qwen435);
+        Assert.Equal(0.4m, qwen435!.Pricing!.InputPrice);
+        Assert.Equal(2.4m, qwen435.Pricing.OutputPrice);
+        Assert.Equal(0.02m, qwen435.Pricing.CachedInputPrice);
+        Assert.Equal(0.5m, qwen435.Pricing.CacheCreationPrice);
+
+        var omni = d.FindModelInfo("qwen3.8-omni-flash");
+        Assert.NotNull(omni);
+        Assert.Equal(0.1m, omni!.Pricing!.CachedInputPrice);
+
+        // qwen3.5-omni 的通用输出价取文本输出；音频输入/输出为分项价，且不支持缓存
+        var omniPlus = d.FindModelInfo("qwen3.5-omni-plus");
+        Assert.NotNull(omniPlus);
+        Assert.Equal(40m, omniPlus!.Pricing!.OutputPrice);
+        Assert.Equal(0m, omniPlus.Pricing.CachedInputPrice);
+        var omniFlash = d.FindModelInfo("qwen3.5-omni-flash");
+        Assert.NotNull(omniFlash);
+        Assert.Equal(13.3m, omniFlash!.Pricing!.OutputPrice);
+        Assert.Equal(0m, omniFlash.Pricing.CachedInputPrice);
+
+        // 百炼平台价：GLM-5.3 Prime 为 16/56/4（与 Zhipu 国际站 USD×6.9 不同）
+        var prime = d.FindModelInfo("glm-5.3-prime");
+        Assert.NotNull(prime);
+        Assert.Equal(16m, prime!.Pricing!.InputPrice);
+        Assert.Equal(56m, prime.Pricing.OutputPrice);
+        Assert.Equal(4m, prime.Pricing.CachedInputPrice);
+
+        var dsFlash = d.FindModelInfo("deepseek-v4.1-flash");
+        Assert.NotNull(dsFlash);
+        Assert.Equal(0.04m, dsFlash!.Pricing!.CachedInputPrice);
+
+        var mimo = d.FindModelInfo("xiaomi/mimo-v2.6-pro-ultraspeed");
+        Assert.NotNull(mimo);
+        Assert.Equal(30m, mimo!.Pricing!.InputPrice);
+        Assert.Equal(60m, mimo.Pricing.OutputPrice);
+        Assert.Equal(0.25m, mimo.Pricing.CachedInputPrice);
+
+        var step = d.FindModelInfo("stepfun/step-5-preview");
+        Assert.NotNull(step);
+        Assert.Equal(0.35m, step!.Pricing!.CachedInputPrice);
+
+        var glm54 = d.FindModelInfo("glm-5.4");
+        Assert.NotNull(glm54);
+        Assert.Equal(8m, glm54!.Pricing!.InputPrice);
+        var hostedGlm54 = d.FindModelInfo("ZHIPU/GLM-5.4");
+        Assert.NotNull(hostedGlm54);
+        Assert.Equal(8m, hostedGlm54!.Pricing!.InputPrice);
+        var m4 = d.FindModelInfo("MiniMax/MiniMax-M4");
+        Assert.NotNull(m4);
+        Assert.Equal(5m, m4!.Pricing!.InputPrice);
+        Assert.Equal(0.3m, m4.Pricing.CachedInputPrice);
+        var step5 = d.FindModelInfo("stepfun/step-5");
+        Assert.NotNull(step5);
+        Assert.Equal(0.7m, step5!.Pricing!.CachedInputPrice);
+
+        // TTS 按千字符：0.8 元/万字符 = 0.08 元/千字符
+        var tts = d.FindModelInfo("qwen3-tts-flash");
+        Assert.NotNull(tts);
+        Assert.Equal(0.08m, tts!.Pricing!.InputPrice);
+
+        // 嵌入/重排序官方价
+        var vlEmbed = d.FindModelInfo("qwen3-vl-embedding");
+        Assert.NotNull(vlEmbed);
+        Assert.Equal(0.7m, vlEmbed!.Pricing!.InputPrice);
+        foreach (var id in new[] { "qwen3-rerank", "qwen3.7-text-rerank", "qwen3-vl-rerank" })
+        {
+            var rerank = d.FindModelInfo(id);
+            Assert.NotNull(rerank);
+            Assert.Equal(0.5m, rerank!.Pricing!.InputPrice);
+        }
     }
 
     [Theory]
@@ -959,7 +1192,7 @@ public class ModelFamilyTests
         var rerank = dashScope.InferModelCapabilities("qwen3-rerank");
         Assert.NotNull(rerank);
         Assert.True(rerank!.SupportRerank);
-        Assert.Equal(1m, rerank.Pricing!.InputPrice);
+        Assert.Equal(0.5m, rerank.Pricing!.InputPrice);
     }
     #endregion
 }

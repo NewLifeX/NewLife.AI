@@ -169,7 +169,7 @@ internal sealed class ToolResultPipeline
         var eventType = toolResult.IsError ? "error" : "done";
         // LlmResult 供历史回放（落库后下轮对话展开给 LLM），必须与发送给 LLM 的截断一致（5-A）：
         // 此前落库为未截断完整结果，导致历史底账拖着每个旧工具完整结果，多轮对话上下文持续膨胀
-        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, llmResult, round);
+        return new ToolCallEventInfo(eventType, tc.Id, name, userContent, llmResult, round, DurationMs: elapsedMs);
     }
 
     /// <summary>检查指定工具的执行结果是否包含 LLM 受众内容</summary>

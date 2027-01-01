@@ -219,8 +219,8 @@ public sealed class ToolExecutor : IToolExecutor
             // 记录完整异常（含堆栈），否则 EXECUTION_ERROR 仅回传 ex.Message，生产事故无法定位根因
             WriteLog(request.Log, "Tool {0} execution error: {1}", toolName, ex);
             if (ex is OperationCanceledException) throw;
-            // 意外故障仍是错误结果，但前端只拿到可读提示，原始异常留在日志里排查
-            var errorResult = ToolResultHelper.Error("EXECUTION_ERROR", ex.Message, null, L.T("The tool could not complete. Please try again later."));
+            // 意外故障仍是错误结果：前端只拿用户提示，模型拿异常类型与原因用于解释、纠错，完整堆栈留在日志里排查
+            var errorResult = ToolResultHelper.Error("EXECUTION_ERROR", $"{ex.GetType().Name}: {ex.Message}", null, L.T("The tool could not complete. Please try again later."));
             await FireCallbackAsync(errorResult).ConfigureAwait(false);
             return Tag(errorResult);
         }
@@ -268,8 +268,10 @@ internal static class ToolResultHelper
     internal static ToolResult Error(String code, String message, String? hint = null, String? forUser = null)
     {
         var error = ToolError.Create(code, message, hint, forUser);
-        // 有面向用户的文案时只序列化用户版本，避免技术细节从前端展示漏出
-        return new ToolResult(forUser == null ? error.ToJson() : error.ToUserJson(code)) { IsError = true };
+        // 有面向用户的文案时拆分受众：前端只拿用户版本，模型拿完整错误（含技术原因与修复建议）
+        return forUser == null
+            ? new ToolResult(error.ToJson()) { IsError = true }
+            : ToolResult.ForAudiences(error.ToUserJson(code), error.ToJson(), true);
     }
 
     internal static ToolResult BuildArgumentError(String toolName, String detail, String? suggestedFix)
@@ -277,7 +279,7 @@ internal static class ToolResultHelper
         var hint = suggestedFix ?? L.T("Rewrite the arguments as native JSON according to the schema. Do not send arrays or objects as strings.");
         var error = ToolError.Create("INVALID_ARGUMENTS", L.T("Invalid parameter for tool {0}: {1}", toolName, detail), hint,
             L.T("The tool arguments are invalid. Please try again."));
-        return new ToolResult(error.ToUserJson("INVALID_ARGUMENTS")) { IsError = true };
+        return ToolResult.ForAudiences(error.ToUserJson("INVALID_ARGUMENTS"), error.ToJson(), true);
     }
 
     internal static String? GetSchemaHint(String toolName, IToolProvider provider)

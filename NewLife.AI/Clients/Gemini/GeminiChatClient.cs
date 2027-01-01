@@ -19,10 +19,12 @@ namespace NewLife.AI.Clients.Gemini;
 /// </remarks>
 /// <remarks>用连接选项初始化 Gemini 客户端</remarks>
 [AiClient("Gemini", "谷歌Gemini", "https://generativelanguage.googleapis.com", Protocol = "Gemini", Description = "谷歌 Gemini 系列多模态大模型，支持超长上下文")]
-// Gemini 4 系列（2026-11 在售：Argon/Carbon 主力、Hydrogen 快速）
+// Gemini 4 系列（2026-12 在售：Carbon、Neon、Hydrogen；Helium 为 Hydrogen 后继；Argon 自 2026-12-15 起路由至 Carbon）
 [AiClientModel("gemini-4-argon", "Gemini 4 Argon", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 1.38)]
 [AiClientModel("gemini-4-carbon", "Gemini 4 Carbon", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 27.6, OutputPrice = 138, CachedInputPrice = 1.38)]
+[AiClientModel("gemini-4-neon", "Gemini 4 Neon", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 20.7, OutputPrice = 103.5, CachedInputPrice = 1.035)]
 [AiClientModel("gemini-4-hydrogen", "Gemini 4 Hydrogen", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 10.35, OutputPrice = 51.75, CachedInputPrice = 0.5175)]
+[AiClientModel("gemini-helium", "Gemini Helium", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 10.35, OutputPrice = 51.75, CachedInputPrice = 0.5175)]
 [AiClientModel("gemini-3.8-flash", "Gemini 3.8 Flash", Thinking = true, Vision = true, ContextLength = 1048576, InputPrice = 5.175, OutputPrice = 25.875, CachedInputPrice = 0.5175)]
 [AiClientModel("gemini-3.1-pro-preview", "Gemini 3.1 Pro", Thinking = true, Vision = true, InputPrice = 13.8, OutputPrice = 82.8, CachedInputPrice = 1.38)]
 [AiClientModel("gemini-3-flash-preview", "Gemini 3 Flash", Thinking = true, Vision = true, InputPrice = 3.45, OutputPrice = 20.7, CachedInputPrice = 0.345)]

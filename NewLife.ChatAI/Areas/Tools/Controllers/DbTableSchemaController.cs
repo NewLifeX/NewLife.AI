@@ -1,10 +1,13 @@
 ﻿using System.ComponentModel;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using NewLife;
 using NewLife.ChatAI.Services;
 using NewLife.Cube;
+using NewLife.Cube.Models;
 using NewLife.Cube.ViewModels;
 using NewLife.Log;
+using NewLife.Remoting;
 using NewLife.ChatAI.Entity;
 using NewLife.Web;
 using XCode.Membership;
@@ -26,33 +29,45 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         ListFields.RemoveField("Id", "Xml", "WhiteColumns", "BlackColumns");
         ListFields.RemoveCreateField().RemoveUpdateField().RemoveRemarkField();
 
-        AddFormFields.RemoveField("Xml", "Description", "SyncTime");
+        AddFormFields.RemoveField("Xml", "Description", "SyncTime", "UsageGuide", "SqlExample");
         EditFormFields.RemoveField("Description", "SyncTime");
         if (EditFormFields.GetField("Xml") == null) EditFormFields.AddField("Xml");
+        if (EditFormFields.GetField("UsageGuide") is FormField guideField) guideField.ReadOnly = true;
+        if (EditFormFields.GetField("SqlExample") is FormField sqlField) sqlField.ReadOnly = true;
 
         if (ListFields.GetField("ConfigId") is ListField cf)
         {
             cf.Header = "连接";
             cf.GetValue = e => ((DbTableSchema)e).Config?.ConnName;
         }
+        if (ListFields.GetField("UsageGuide") is ListField guideList)
+        {
+            guideList.Header = "使用说明";
+            guideList.GetValue = e => FormatPreview(((DbTableSchema)e).UsageGuide, 80);
+        }
+        if (ListFields.GetField("SqlExample") is ListField sqlList)
+        {
+            sqlList.Header = "SQL示例";
+            sqlList.GetValue = e => FormatPreview(((DbTableSchema)e).SqlExample, 80);
+        }
 
         {
             var df = ListFields.AddListField("Columns", null, "Enable");
             df.DisplayName = "字段边界";
-            df.Url = "Columns?id={Id}";
+            df.Url = "/Tools/DbTableSchema/Columns?id={Id}";
             df.GetValue = e => Localization.Translate("Manage");
         }
         {
             var df = ListFields.AddListField("Sync", null, "Enable");
             df.DisplayName = "刷新结构";
-            df.Url = "SyncRow?id={Id}&overwriteDescriptions=false";
+            df.Url = "/Tools/DbTableSchema/SyncRow?id={Id}&overwriteDescriptions=false";
             df.DataAction = "action";
             df.GetValue = e => Localization.Translate("Sync");
         }
         {
             var df = ListFields.AddListField("Organize", null, "Enable");
             df.DisplayName = "AI整理";
-            df.Url = "OrganizeRow?id={Id}&overwriteExisting=false";
+            df.Url = "/Tools/DbTableSchema/OrganizeRow?id={Id}&overwriteExisting=false";
             df.DataAction = "action";
             df.GetValue = e => Localization.Translate("Organize");
         }
@@ -70,11 +85,12 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     {
         var configId = p["configId"].ToInt(-1);
         var enable = p["enable"]?.ToBoolean();
+        var isLocked = p["isLocked"]?.ToBoolean();
 
         var start = p["dtStart"].ToDateTime();
         var end = p["dtEnd"].ToDateTime();
 
-        return DbTableSchema.Search(configId, enable, start, end, p["Q"], p);
+        return DbTableSchema.Search(configId, enable, isLocked, start, end, p["Q"], p);
     }
 
     /// <summary>新增时如果只填了表名，自动从数据库导入结构 XML</summary>
@@ -93,7 +109,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         }
 
         var rs = base.OnInsert(entity);
-        if (rs > 0) WriteAudit("新增", $"表 {entity.TableName}", entity.Id);
+        if (rs > 0) TableMetadataAuditService.WriteInsert(entity);
         return rs;
     }
 
@@ -102,8 +118,9 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     /// <returns>受影响行数</returns>
     protected override Int32 OnUpdate(DbTableSchema entity)
     {
+        var oldValues = TableMetadataAuditService.CaptureChanges(entity);
         var rs = base.OnUpdate(entity);
-        if (rs > 0) WriteAudit("修改", $"表 {entity.TableName}", entity.Id);
+        if (rs > 0) TableMetadataAuditService.WriteUpdate(entity, "修改", oldValues);
         return rs;
     }
 
@@ -112,8 +129,10 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     /// <returns>受影响行数</returns>
     protected override Int32 OnDelete(DbTableSchema entity)
     {
+        var oldValues = TableMetadataAuditService.Snapshot(entity);
+        var id = entity.Id;
         var rs = base.OnDelete(entity);
-        if (rs > 0) WriteAudit("删除", $"表 {entity.TableName}", entity.Id);
+        if (rs > 0) TableMetadataAuditService.WriteDelete(entity, "删除", oldValues, linkId: id);
         return rs;
     }
 
@@ -122,9 +141,19 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     [EntityAuthorize(PermissionFlags.Delete)]
     public override ActionResult DeleteSelect()
     {
-        var count = SelectKeys?.Count(e => !e.IsNullOrEmpty()) ?? 0;
+        var keys = SelectKeys;
+        var rows = keys?.Where(e => !e.IsNullOrEmpty())
+            .Select(e => DbTableSchema.FindById(e.ToInt()))
+            .Where(e => e != null)
+            .Cast<DbTableSchema>()
+            .DistinctBy(e => e.Id)
+            .ToList() ?? [];
+        var snapshots = rows.ToDictionary(e => e.Id, e => TableMetadataAuditService.Snapshot(e));
         var rs = base.DeleteSelect();
-        if (count > 0) WriteAudit("批量删除", $"删除 {count} 张表的元数据");
+        foreach (var row in rows)
+        {
+            TableMetadataAuditService.WriteDelete(row, "删除", snapshots[row.Id], "批量删除");
+        }
 
         return rs;
     }
@@ -134,10 +163,106 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     [EntityAuthorize(PermissionFlags.Delete)]
     public override ActionResult DeleteAll()
     {
+        var before = DbTableSchema.FindCount();
         var rs = base.DeleteAll();
-        WriteAudit("删除全部", "删除全部表元数据");
+        var count = before - DbTableSchema.FindCount();
+        if (count > 0) TableMetadataAuditService.WriteAudit("删除全部", $"删除 {count} 张表的元数据");
 
         return rs;
+    }
+
+    /// <summary>批量启用或禁用表元数据，并逐表写入字段级审计</summary>
+    /// <param name="isEnable">是否启用</param>
+    /// <param name="reason">操作原因</param>
+    /// <returns>成功更新的行数</returns>
+    protected override Int32 EnableOrDisableSelect(Boolean isEnable, String? reason)
+    {
+        var keys = StringHelper.SplitAsInt(GetRequest("keys"), []);
+        if (keys.Length == 0)
+            throw new ApiException((Int32)CubeCode.ParamError, Localization.Translate("Please select table metadata first!"));
+
+        var count = 0;
+        foreach (var key in keys)
+        {
+            var entity = DbTableSchema.FindById(key);
+            if (entity == null || !OnSetField(entity, nameof(DbTableSchema.Enable), isEnable)) continue;
+
+            var oldValues = TableMetadataAuditService.CaptureChanges(entity);
+            var rs = entity.Update();
+            if (rs > 0)
+            {
+                count += rs;
+                TableMetadataAuditService.WriteUpdate(entity, isEnable ? "批量启用" : "批量禁用", oldValues, reason.IsNullOrWhiteSpace() ? null : "原因：" + reason.Trim());
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>批量锁定选中的表元数据，锁定后 AI 整理跳过这些表</summary>
+    /// <returns>操作结果</returns>
+    [EntityAuthorize(PermissionFlags.Update)]
+    public ActionResult LockSelect() => SetLockSelect(true);
+
+    /// <summary>批量解锁选中的表元数据</summary>
+    /// <returns>操作结果</returns>
+    [EntityAuthorize(PermissionFlags.Update)]
+    public ActionResult UnlockSelect() => SetLockSelect(false);
+
+    /// <summary>批量修改表元数据的 AI 锁定状态并逐表写入审计</summary>
+    /// <param name="isLocked">是否锁定</param>
+    /// <returns>操作结果</returns>
+    private ActionResult SetLockSelect(Boolean isLocked)
+    {
+        var ids = SelectKeys;
+        if (ids == null || ids.Length == 0) return JsonRefresh(Localization.Translate("Please select table metadata first!"));
+
+        var count = 0;
+        foreach (var id in ids.Distinct())
+        {
+            var entity = DbTableSchema.FindById(id.ToInt());
+            if (entity == null || entity.IsLocked == isLocked) continue;
+
+            var oldValues = TableMetadataAuditService.Snapshot(entity);
+            entity.IsLocked = isLocked;
+            var rs = entity.Update();
+            if (rs > 0)
+            {
+                count += rs;
+                TableMetadataAuditService.WriteUpdate(entity, isLocked ? "批量锁定" : "批量解锁", oldValues);
+            }
+        }
+
+        var message = isLocked ? Localization.Translate("Locked {0} tables", count) : Localization.Translate("Unlocked {0} tables", count);
+        return JsonRefresh(message);
+    }
+
+    /// <summary>拦截会绕过字段校验和审计的批量导入</summary>
+    /// <param name="file">上传文件</param>
+    /// <returns>拒绝导入的结果</returns>
+    [HttpPost]
+    [EntityAuthorize(PermissionFlags.Insert)]
+    public override IActionResult ImportFile(IFormFile file)
+        => Json(500, Localization.Translate("Table metadata does not support bulk import; use structure sync or AI organize"));
+
+    /// <summary>拦截已过时的 Excel 导入入口</summary>
+    /// <param name="file">上传文件</param>
+    /// <returns>拒绝导入的结果</returns>
+    [HttpPost]
+    [EntityAuthorize(PermissionFlags.Insert)]
+    [Obsolete("=>ImportFile")]
+    public override ActionResult ImportExcel(IFormFile file)
+        => Json(500, Localization.Translate("Table metadata does not support bulk import; use structure sync or AI organize"));
+
+    /// <summary>拦截会绕过校验和审计的清空与还原操作</summary>
+    /// <param name="act">高级动作</param>
+    /// <returns>动作结果</returns>
+    public override async Task<ActionResult> Develop(String act)
+    {
+        if (act.EqualIgnoreCase("Clear") || act.EqualIgnoreCase("Restore"))
+            return Json(500, Localization.Translate("Table metadata does not support clearing or restoring; use structure sync or AI organize"));
+
+        return await base.Develop(act);
     }
 
     #region 同步
@@ -152,7 +277,6 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         if (entity == null) return JsonRefresh(Localization.Translate("Table metadata does not exist"));
 
         var result = schemaService.SyncRows([entity], overwriteDescriptions);
-        WriteAudit(overwriteDescriptions ? "同步结构（覆盖说明）" : "同步结构（保留说明）", result.ToString(), entity.Id);
 
         return JsonRefresh(result.ToString());
     }
@@ -169,10 +293,6 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
 
         var rows = ids.Select(e => DbTableSchema.FindById(e.ToInt())).Where(e => e != null).Cast<DbTableSchema>().ToList();
         var result = schemaService.SyncRows(rows, overwriteDescriptions);
-        foreach (var row in rows)
-        {
-            WriteAudit(overwriteDescriptions ? "批量同步（覆盖说明）" : "批量同步（保留说明）", result.ToString(), row.Id);
-        }
 
         return JsonRefresh(result.ToString());
     }
@@ -194,8 +314,6 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             return JsonRefresh(ex.Message);
         }
 
-        WriteAudit(overwriteDescriptions ? "同步连接全部表（覆盖说明）" : "同步连接全部表（保留说明）", result.ToString());
-
         return JsonRefresh(result.ToString());
     }
 
@@ -211,12 +329,14 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     {
         var entity = DbTableSchema.FindById(id);
         if (entity == null) return JsonRefresh(Localization.Translate("Table metadata does not exist"));
+        if (entity.IsLocked) return JsonRefresh(Localization.Translate("Table metadata is locked; AI organize skipped"));
         if (entity.Xml.IsNullOrWhiteSpace()) return JsonRefresh(Localization.Translate("Table structure XML cannot be empty"));
 
         TableOrganizeResult result;
         try
         {
-            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting).ConfigureAwait(false);
+            var connector = DbAccessConfig.FindById(entity.ConfigId);
+            result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: connector?.DbType, connectionExperience: connector?.Experience).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -224,7 +344,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         }
         if (!result.Success) return JsonRefresh(result.Error ?? Localization.Translate("AI organize failed"));
 
-        entity.Xml = result.Xml;
+        var oldValues = TableMetadataAuditService.Snapshot(entity);
+        var (guideChanged, sqlChanged, sqlValid, sqlError) = ApplyOrganizeResult(entity, result);
         try
         {
             entity.Update();
@@ -233,9 +354,15 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
         {
             return JsonRefresh(ex.Message);
         }
-        WriteAudit(overwriteExisting ? "AI整理（重写说明）" : "AI整理（补空说明）", $"{entity.TableName}：变更 {result.ChangedDescriptions} 条说明", entity.Id);
+        TableMetadataAuditService.WriteUpdate(entity, "AI整理", oldValues, BuildOrganizeAuditNote(overwriteExisting, sqlValid, sqlError));
 
-        return JsonRefresh(Localization.Translate("AI organize completed; {0} descriptions changed", result.ChangedDescriptions));
+        if (!sqlValid)
+            return JsonRefresh(Localization.Translate("AI organize completed; {0} descriptions changed; SQL example was not saved: {1}", result.ChangedDescriptions, sqlError ?? ""));
+
+        var managedChanged = result.DisplayNameChanged || guideChanged || sqlChanged;
+        return JsonRefresh(managedChanged
+            ? Localization.Translate("AI organize completed; {0} descriptions changed, AI-maintained fields updated", result.ChangedDescriptions)
+            : Localization.Translate("AI organize completed; {0} descriptions changed", result.ChangedDescriptions));
     }
 
     /// <summary>批量AI整理选中的表说明</summary>
@@ -250,11 +377,22 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
 
         var success = 0;
         var failed = 0;
+        var skipped = 0;
         var errors = new List<String>();
         foreach (var id in ids)
         {
             var entity = DbTableSchema.FindById(id.ToInt());
-            if (entity == null || entity.Xml.IsNullOrWhiteSpace())
+            if (entity == null)
+            {
+                failed++;
+                continue;
+            }
+            if (entity.IsLocked)
+            {
+                skipped++;
+                continue;
+            }
+            if (entity.Xml.IsNullOrWhiteSpace())
             {
                 failed++;
                 continue;
@@ -263,7 +401,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             TableOrganizeResult result;
             try
             {
-                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting).ConfigureAwait(false);
+                var connector = DbAccessConfig.FindById(entity.ConfigId);
+                result = await organizeService.OrganizeAsync(entity.Xml!, overwriteExisting, displayName: entity.DisplayName, databaseType: connector?.DbType, connectionExperience: connector?.Experience).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -278,7 +417,8 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
                 continue;
             }
 
-            entity.Xml = result.Xml;
+            var oldValues = TableMetadataAuditService.Snapshot(entity);
+            var (guideChanged, sqlChanged, sqlValid, sqlError) = ApplyOrganizeResult(entity, result);
             try
             {
                 entity.Update();
@@ -290,12 +430,14 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
                 continue;
             }
             success++;
-            WriteAudit(overwriteExisting ? "批量AI整理（重写说明）" : "批量AI整理（补空说明）", $"{entity.TableName}：变更 {result.ChangedDescriptions} 条说明", entity.Id);
+            TableMetadataAuditService.WriteUpdate(entity, "AI整理", oldValues, BuildOrganizeAuditNote(overwriteExisting, sqlValid, sqlError, true));
         }
 
-        var summary = Localization.Translate("AI organize completed: {0} succeeded, {1} failed", success, failed);
-        if (failed > 0 || success == 0)
-            WriteAudit(overwriteExisting ? "批量AI整理（重写说明）" : "批量AI整理（补空说明）", summary + (errors.Count > 0 ? "；" + errors.Join("；") : ""));
+        var summary = skipped > 0
+            ? Localization.Translate("AI organize completed: {0} succeeded, {1} failed, {2} skipped because locked", success, failed, skipped)
+            : Localization.Translate("AI organize completed: {0} succeeded, {1} failed", success, failed);
+        if (failed > 0)
+            TableMetadataAuditService.WriteAudit("AI整理失败", summary + (errors.Count > 0 ? "；" + errors.Join("；") : ""), 0, false);
 
         return JsonRefresh(summary);
     }
@@ -334,6 +476,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             return View("Columns", BuildColumnsModel(entity));
         }
 
+        var oldValues = TableMetadataAuditService.Snapshot(entity);
         switch (mode)
         {
             case "white":
@@ -360,7 +503,7 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
             return View("Columns", BuildColumnsModel(entity));
         }
 
-        WriteAudit("字段边界", $"表 {entity.TableName}：模式 {mode ?? "all"}", entity.Id);
+        TableMetadataAuditService.WriteUpdate(entity, "字段边界", oldValues);
 
         return RedirectToAction("Index", new { configId = entity.ConfigId });
     }
@@ -379,23 +522,44 @@ public class DbTableSchemaController(DbSchemaService schemaService, TableMetadat
     #endregion
 
     #region 辅助
-    private void WriteAudit(String action, String detail, Int64 linkId = 0)
+    private (Boolean GuideChanged, Boolean SqlChanged, Boolean SqlValid, String? SqlError) ApplyOrganizeResult(DbTableSchema entity, TableOrganizeResult result)
     {
-        try
-        {
-            var provider = LogProvider.Provider;
-            if (provider == null || !provider.Enable) return;
+        var guide = result.UsageGuide?.Trim();
+        var sql = result.SqlExample?.Trim();
+        var validation = sql.IsNullOrEmpty()
+            ? (Success: true, Rows: 0, Error: (String?)null)
+            : schemaService.ValidateSqlExample(entity.ConfigId, entity.TableName ?? "", sql);
+        var guideChanged = !String.Equals(entity.UsageGuide ?? "", guide ?? "", StringComparison.Ordinal);
+        var sqlChanged = validation.Success && !sql.IsNullOrEmpty() && !String.Equals(entity.SqlExample ?? "", sql, StringComparison.Ordinal);
 
-            var category = Localization.Translate(DbTableSchema.Meta.Table.DataTable.DisplayName);
-            var entity = provider.CreateLog(category, action, true, detail);
-            entity.LinkId = linkId;
-            entity.SaveAsync();
-        }
-        catch (Exception ex)
-        {
-            log.Warn("[DbTableSchema] write audit log failed: {0}", ex.Message);
-        }
+        entity.Xml = result.Xml;
+        entity.DisplayName = result.DisplayName;
+        if (!guide.IsNullOrEmpty()) entity.UsageGuide = guide;
+        if (validation.Success && !sql.IsNullOrEmpty()) entity.SqlExample = sql;
+
+        return (guideChanged, sqlChanged, validation.Success, validation.Error);
     }
+
+    private static String BuildOrganizeAuditNote(Boolean overwriteExisting, Boolean sqlValid, String? sqlError, Boolean batch = false)
+    {
+        var parts = new List<String>();
+        if (batch) parts.Add("批量AI整理");
+        parts.Add(overwriteExisting ? "重写已有说明" : "仅补空说明");
+        if (!sqlValid) parts.Add("SQL示例未保存：" + (sqlError ?? "校验失败"));
+        return String.Join("；", parts);
+    }
+
+    private static String FormatPreview(String? value, Int32 maxLength)
+    {
+        if (value.IsNullOrWhiteSpace()) return "";
+
+        var text = value.Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+        while (text.Contains("  ")) text = text.Replace("  ", " ");
+        text = text.Trim();
+
+        return text.Length <= maxLength ? text : text[..maxLength] + "…";
+    }
+
     #endregion
 }
 
