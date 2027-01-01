@@ -175,8 +175,7 @@ public static class AttachmentContentBuilder
     /// <param name="data">附件原始字节</param>
     /// <returns>可发送给视觉模型的图片内容；SVG、损坏图片或动画 GIF 等不兼容输入返回 null</returns>
     /// <remarks>
-    /// Imaging 负责识别实际格式、MIME 并校验文件头；ChatAI 只保留视觉模型白名单和 GIF 转码。
-    /// Build 是同步入口，这里用内存流调用 Imaging 的异步探测器；内存流读取立即完成，不涉及异步 I/O。
+    /// Imaging 负责识别实际格式并校验文件头；ChatAI 只保留视觉模型白名单、MIME 映射和 GIF 转码。
     /// </remarks>
     internal static ImageContent? BuildVisionImage(Byte[]? data)
     {
@@ -184,16 +183,23 @@ public static class AttachmentContentBuilder
 
         try
         {
-            using var stream = new MemoryStream(data, false);
-            var match = ImageCodecs.TryDetectFormatAsync(stream).GetAwaiter().GetResult();
+            var format = ImageCodecs.DetectFormat(data);
 
             // 识别只看文件头特征，不保证文件结构完整；再让 Imaging 解析文件头，拒绝空壳或损坏的图片。
-            if (match == null || !ImageCodecs.TryReadInfo(data, out _)) return null;
+            if (!ImageCodecs.TryReadInfo(data, out _)) return null;
 
-            // 这四个 MIME 是视觉模型的接收白名单；MIME 本身来自 Imaging，这里不再按格式名自行映射。
-            if (match.MediaType is "image/png" or "image/jpeg" or "image/webp" or "image/bmp")
-                return new ImageContent { Data = data, MediaType = match.MediaType };
-            if (match.Format != "GIF") return null;
+            // 这四个 MIME 是视觉模型的接收白名单；格式名来自 Imaging，这里只做白名单和 MIME 映射。
+            var mediaType = format switch
+            {
+                "PNG" => "image/png",
+                "JPEG" => "image/jpeg",
+                "WEBP" => "image/webp",
+                "BMP" => "image/bmp",
+                "GIF" => "image/gif",
+                _ => null,
+            };
+            if (mediaType == null) return null;
+            if (format != "GIF") return new ImageContent { Data = data, MediaType = mediaType };
 
             // 动图只发第一帧会误导用户；帧数取 Imaging 的 GIF 元数据，单帧 GIF 转为 PNG 后发送。
             if (ImageCodecs.TryReadMetadata(data, out var metadata) && metadata.FrameCount > 1) return null;

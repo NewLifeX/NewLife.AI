@@ -132,7 +132,7 @@ public class AttachmentContentBuilderTests
     {
         var tiff = new TiffCodec().Encode(ImageFrame.Create(2, 2, PixelFormat.Rgba32));
 
-        Assert.True(ImageCodecs.TryDetectFormat(tiff, out _));
+        Assert.NotEqual("Unknown", ImageCodecs.DetectFormat(tiff));
         Assert.Null(AttachmentContentBuilder.BuildVisionImage(tiff));
     }
 
