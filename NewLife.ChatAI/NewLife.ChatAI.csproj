@@ -35,7 +35,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;AI;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>接入 TurnRun 轮次运行时与前后台 TurnHost，后台生成记录事件与终态，助手消息记录轮次状态；消息持久化、用量、标题与学习迁移到轮次贡献者与完成处理器，共享缓存阻止多实例重复发送，推荐问题缓存跨用户共享；支持工具按需装载、参数分级审批、call_tool 按真实目标审批与延迟审批整轮恢复，取消默认工具循环轮次上限；新增 Word 版式引擎、PPT 九种语义布局与 Excel 报表看板主题化，附件有界预览与云文件流式读取；新增 ChatUI 登录接口（账号密码/验证码/MFA）、附件上传限制配置与定时任务 Schedule 来源；对齐官方模型 ID 并保留历史别名，支持全局联网搜索模式与 DeepSeek 历史内系统提示词增量；恢复网关 JSON 输出重试与错误语义、用量缓存命中率，复用 NewLife.Imaging 校验附件真实格式；升级 NewLife.Core 12.2.2027.101，NewLife.XCode、MySql、Office、Cube.Core、Imaging 全部切换到最新正式版</PackageReleaseNotes>
+    <PackageReleaseNotes>接入 TurnRun 轮次运行时与前后台 TurnHost，后台生成记录事件与终态，助手消息记录轮次状态；消息持久化、用量、标题与学习迁移到轮次贡献者与完成处理器，共享缓存阻止多实例重复发送，推荐问题缓存跨用户共享；支持工具按需装载、参数分级审批、call_tool 按真实目标审批与延迟审批整轮恢复，取消默认工具循环轮次上限，表元数据支持 AI 维护说明与 SQL 示例、选择对话模型整理、中文名匹配展示、AI 锁定与批量启锁、统一审计日志，搜表返回使用说明与连接经验；新增 Word 版式引擎、PPT 九种语义布局与 Excel 报表看板主题化，附件有界预览与云文件流式读取；新增 ChatUI 登录接口（账号密码/验证码/MFA）、附件上传限制配置与定时任务 Schedule 来源；对齐官方模型 ID 并保留历史别名，支持全局联网搜索模式与 DeepSeek 历史内系统提示词增量；恢复网关 JSON 输出重试与错误语义、用量缓存命中率，复用 NewLife.Imaging 校验附件真实格式；升级 NewLife.Core 12.2.2027.101、NewLife.Holiday 1.7.2027.101、NewLife.MySql 1.7.2027.101 与 NewLife.Imaging 1.1.2027.101，NewLife.Cube.Core 按跨周期约定保持 6.17.2026.1202</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

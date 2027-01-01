@@ -13,12 +13,15 @@
 - **审批增强**：支持按工具参数细化审批档位，call_tool 按真实目标审批并恢复工具装配，延迟审批挂起后支持整轮恢复
 - **技能与上下文**：技能支持按需读取流程参考、受控技能指令区与轮次输入准备，新增可回放的追加式上下文提醒，绑定技能与已调用工具跨轮保留
 - **智能体能力**：新增子智能体独立流程来源与工具白名单、模型请求能力声明与系统消息回退、模型步骤生命周期观察者与仅事件模式快照停写
+- **表元数据智能维护**：AI 可维护表的业务说明、字段说明与 SQL 示例及中文名，支持选择对话模型整理输出、AI 锁定与批量启锁、变更统一写入审计日志；搜表匹配中文名并返回使用说明、SQL 示例与连接经验
+- **工具调用观测与健壮性**：工具调用事件实时携带毫秒耗时，工具错误保留受众并补充技术原因，参数 JSON 语法错误时按字段名后备解析，修复字符串字段被解析为空
 
 ### 协议、网关与用量
 - **协议适配**：Anthropic 支持原生历史内工具追加，DeepSeek 支持历史内系统提示词增量与全局联网搜索模式，OpenAI Responses、Ollama、DashScope 等客户端兼容性修复
 - **网关可靠性**：捕获上游 Retry-After 并保留限流、超时与鉴权失败语义，恢复 JSON 输出重试，补齐保活、别名、协议计费与流式工具回归
 - **用量与结果**：统一内部工具事件、系统更新与用量记账，合并续段用量并保留重生成快照代次，重生成清除旧引用并区分用量来源
 - **模型别名**：对齐官方模型 ID 并保留历史别名，仅对 Flash 发送内联标题，非思考模式不自动触发 DeepSeek 联网工具
+- **模型价格元数据**：同步客户端模型价格元数据，供模型选择与用量计价使用
 
 ### 办公文档与附件
 - **Word 版式引擎**：新增纸感卡片令牌与 Word 版式引擎、PPT 九种语义布局与纸感演示编排，办公文档生成备注携带会话标记并登记制品
@@ -31,11 +34,12 @@
 - **消息与缓存**：共享缓存阻止多实例重复发送，推荐问题缓存跨用户共享并按模型、思考模式与附件联网作用域校验，编辑重发裁剪后续消息并原位重新生成
 - **登录与配置**：新增 ChatUI 登录接口（账号密码、验证码、MFA）、附件上传限制配置接口，保存客户端请求编号并支持按编号查询助手消息
 - **工具与任务**：增加定时任务 Schedule 来源，完善共享工具循环与网关入口，渠道工具按公开身份安全获取当前用户，修复工具链健壮性与用量兜底
+- **表元数据管理**：完善表元数据后台管理、连接经验与审计入口，AI 整理输出支持选择对话模型，搜表展示中文名与使用说明，修复操作按钮相对地址
 
 ### 兼容与扩展
 - **客户端扩展**：接入 HuggingFace TEI 嵌入与重排客户端，适配 Mindie 文本工具协议，ToolHelper 在 .NET 5.0 及以上使用 SocketsHttpHandler
 - **AOT 与框架**：服务商注册新增 AOT 首选重载，保持 net45/netstandard2.0/netstandard2.1 与 net8.0/net10.0/net11.0 多目标兼容
-- **多语言**：补齐 search_table 等日志词条，用户可见消息与运行日志译文同步更新
+- **多语言**：补齐 search_table 等日志词条、show_widget 说明中文译文与 ChatAI 本地化快捷入口，用户可见消息与运行日志译文同步更新
 
 ### VS Code 扩展
 - **多协议**：新增 Responses、Anthropic 与 Gemini 三套协议实现，服务商配置支持接口协议并按协议分流请求，运行时快照带出生效协议
@@ -43,17 +47,18 @@
 - **联网与会话**：支持 DeepSeek 联网搜索与网页抓取，接入 Copilot 会话库读取与请求归属，新增账本保留期、诊断命令与地址变量
 
 ### 测试与文档
-- **测试**：补充轮次插件、工具循环、网关协议、MCP 传输、办公文档与附件等回归测试；前端与 VS Code 扩展测试同步扩充
+- **测试**：补充轮次插件、工具循环、网关协议、MCP 传输、办公文档与附件、工具参数后备解析、模型价格与工具耗时等回归测试；前端与 VS Code 扩展测试同步扩充
 - **文档**：同步多语言 README、生态版图与 NuGet 包说明，补充 AOT 与多语言文档
 
 ### 依赖更新
 - **NewLife.AI 与公共依赖**：NewLife.Core 12.2.2027.101；Microsoft.SourceLink.GitHub 11.0.101
-- **NewLife.ChatAI**：NewLife.Cube.Core 6.17.2026.1202、NewLife.MySql 1.7.2026.1201、NewLife.Office 1.6.2026.1201、NewLife.Imaging 1.0.2026.1209、NewLife.XCode 12.4.2026.1201；NewLife.Holiday 1.6.2026.1201 已是最新正式版
+- **NewLife.ChatAI**：NewLife.Holiday 1.7.2027.101、NewLife.MySql 1.7.2027.101、NewLife.Imaging 1.1.2027.101；跨周期固定引用 NewLife.Cube.Core 6.17.2026.1202；已移除对 NewLife.Office 与 NewLife.XCode 的直接引用
 - **测试与示例**：NewLife.Stardust.Extensions 3.11.2026.1201、Microsoft.NET.Test.Sdk 18.13.0、ModelContextProtocol 2.5.0、xunit.runner.visualstudio 4.0.2、Microsoft.AspNetCore.Mvc.Testing 10.0.16、Microsoft.Extensions.DependencyInjection 11.0.1；xunit 2.9.3、xunit.assert 2.9.3、NewLife.UnitTest 1.2.2026.1201、BenchmarkDotNet 0.15.8 已是最新正式版
 - 全部依赖已升级到适用的最新正式版，无预发布版本；Microsoft.AspNetCore.Mvc.Testing 采用支持 net10.0 的最新正式版 10.0.16（11.0.1 仅提供 net11.0 资产）
+- 合并远端更新时，远端提交引入的 NewLife 依赖测试版已全部切回上述最新正式版；NewLife.Cube.Core 6.17.2026.1202 为人工批准的跨周期固定正式版
 
 ### 发版说明
-- 本次同步发布 NewLife.AI、NewLife.AI.Extensions 与 NewLife.ChatAI；NewLife.ChatAI 原先依赖的 NewLife.* 预发布版已全部替换为最新正式版
+- 本次同步发布 NewLife.AI、NewLife.AI.Extensions 与 NewLife.ChatAI，并纳入远端工具元数据、模型价格与日志本地化更新；NewLife.ChatAI 原先依赖的 NewLife.* 预发布版已全部替换为最新正式版
 
 ---
 

@@ -35,7 +35,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;AI;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>重构消息流为 IMessageFlow 薄通道与 TurnRun 轮次运行时，新增十类轮次插件位、前后台 TurnHost 与请求观察者（破坏性变更：移除旧 IChatHandler/IChatFilter 扩展链）；重构工具循环为 ToolStepLoop 与 IToolExecutor，新增步骤预算、去重、失败、上下文折叠、审批与结果策略及观察者；支持按需工具装载、稳定工具集投影、参数分级审批、延迟审批整轮恢复与 call_tool 按真实目标审批；新增受控技能指令区、按需读取技能流程参考、可回放追加式上下文提醒与绑定技能跨轮保留；支持 Anthropic 历史内工具追加、DeepSeek 历史内系统提示词增量与全局联网搜索模式；新增子智能体独立流程来源与工具白名单、模型请求能力声明与系统消息回退、定时任务 Schedule 来源；新增 HuggingFace TEI 嵌入与重排客户端、Mindie 文本工具协议适配与渠道扩展契约；升级 NewLife.Core 12.2.2027.101，补齐网关错误重试语义、用量记账与多语言词条</PackageReleaseNotes>
+    <PackageReleaseNotes>重构消息流为 IMessageFlow 薄通道与 TurnRun 轮次运行时，新增十类轮次插件位、前后台 TurnHost 与请求观察者（破坏性变更：移除旧 IChatHandler/IChatFilter 扩展链）；重构工具循环为 ToolStepLoop 与 IToolExecutor，新增步骤预算、去重、失败、上下文折叠、审批与结果策略及观察者；支持按需工具装载、稳定工具集投影、参数分级审批、延迟审批整轮恢复与 call_tool 按真实目标审批，工具调用事件携带毫秒耗时、工具错误保留技术原因、参数 JSON 语法错误时字段后备解析更稳健；新增受控技能指令区、按需读取技能流程参考、可回放追加式上下文提醒与绑定技能跨轮保留；支持 Anthropic 历史内工具追加、DeepSeek 历史内系统提示词增量与全局联网搜索模式；新增子智能体独立流程来源与工具白名单、模型请求能力声明与系统消息回退、定时任务 Schedule 来源；新增 HuggingFace TEI 嵌入与重排客户端、Mindie 文本工具协议适配与渠道扩展契约，同步客户端模型价格元数据；升级 NewLife.Core 12.2.2027.101，补齐网关错误重试语义、用量记账与多语言词条</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
