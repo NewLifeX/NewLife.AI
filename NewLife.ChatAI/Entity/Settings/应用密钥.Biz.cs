@@ -76,7 +76,7 @@ public partial class AppKey : Entity<AppKey>, IAppKey
             Name = "NewLifeTest",
             Secret = "sk-NewLifeAI2026",
             Enable = true,
-            ExpireTime = new DateTime(2027, 1, 1),
+            ExpireTime = new DateTime(2099, 12, 31),
         };
         entity.Insert();
 
