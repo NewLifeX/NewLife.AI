@@ -35,7 +35,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;AI;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>新增 OpenAI Responses、Anthropic Messages、Gemini 原生协议与网关多协议端点；新增 call_tool 通用工具调度与自定义工具（SQL/HTTP），run_sql 默认只读；新增运行循环、任务检查点、运行预算与工具审批恢复；模型能力家族化、最大输出长度与价格系数，新增 LiteLLM 模型发现；DeepSeek 服务端联网工具与内联会话标题，推理强度归一化并按模型能力降级，拒答完成原因与错误可重试标记，系统提示词环境锚点；用量字节统计与缓存 Token 口径归一，稳定上下文前缀提升前缀缓存命中；工具结果超限写盘、附件文本缓存与有界预览；补齐 30 种语言用户可见消息与运行日志译文（31 个词表 463 条）</PackageReleaseNotes>
+    <PackageReleaseNotes>重构消息流为 IMessageFlow 薄通道与 TurnRun 轮次运行时，新增十类轮次插件位、前后台 TurnHost 与请求观察者（破坏性变更：移除旧 IChatHandler/IChatFilter 扩展链）；重构工具循环为 ToolStepLoop 与 IToolExecutor，新增步骤预算、去重、失败、上下文折叠、审批与结果策略及观察者；支持按需工具装载、稳定工具集投影、参数分级审批、延迟审批整轮恢复与 call_tool 按真实目标审批；新增受控技能指令区、按需读取技能流程参考、可回放追加式上下文提醒与绑定技能跨轮保留；支持 Anthropic 历史内工具追加、DeepSeek 历史内系统提示词增量与全局联网搜索模式；新增子智能体独立流程来源与工具白名单、模型请求能力声明与系统消息回退、定时任务 Schedule 来源；新增 HuggingFace TEI 嵌入与重排客户端、Mindie 文本工具协议适配与渠道扩展契约；升级 NewLife.Core 12.2.2027.101，补齐网关错误重试语义、用量记账与多语言词条</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

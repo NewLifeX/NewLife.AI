@@ -40,7 +40,7 @@
     <RepositoryUrl>https://github.com/NewLifeX/NewLife.AI</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>新生命团队;X组件;NewLife;$(AssemblyName)</PackageTags>
-    <PackageReleaseNotes>与 NewLife.AI v1.8 基础库同步更新；MCP 服务端支持自定义令牌校验器；新增 net11.0 目标框架；NativeAOT 就绪并支持随包保根</PackageReleaseNotes>
+    <PackageReleaseNotes>与 NewLife.AI v2.0 基础库同步更新；完善 MCP 传输取消并修复渠道发送；升级 NewLife.Core 12.2.2027.101 与 Microsoft.SourceLink.GitHub 11.0.101</PackageReleaseNotes>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
